@@ -598,7 +598,7 @@ class TestQueryServiceSnapshots:
 
     def test_a_failed_training_dataset_write_is_raised(self):
         client = object.__new__(arrow_flight_client.ArrowFlightClient)
-        client._client = SimpleNamespace(_project_name="p")
+        client._client = SimpleNamespace(_project_name="p", _project_backing_name="p")
         client._timeout = 10
         client._max_connection_age = 0
         client._server_version = None

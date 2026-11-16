@@ -616,3 +616,30 @@ class TestDatasetApiReadContent:
             "with_auth",
             expected,
         ]
+
+
+class TestDatasetApiList:
+    def test_a_hopsworks_path_stays_posix_on_windows(self, mocker):
+        import ntpath
+
+        mocker.patch("hopsworks_common.core.dataset_api.client._get_instance")
+        mocker.patch("hopsworks_common.core.dataset_api.os.path", ntpath)
+        listed = mocker.patch.object(
+            DatasetApi, "_list_dataset_path", return_value=(0, [])
+        )
+
+        DatasetApi().list("Resources/ontology/sales/graph")
+
+        assert listed.call_args.args[0] == "Resources/ontology/sales/graph"
+
+
+class TestShareFeatureStore:
+    @pytest.mark.parametrize("action", ["share", "unshare"])
+    def test_a_feature_store_path_points_to_the_feature_store_share(self, action):
+        with pytest.raises(
+            ValueError,
+            match=rf"project\.get_feature_store\(\)\.{action}\(target_project\)",
+        ):
+            getattr(DatasetApi(), action)(
+                "5cad0i9r254v_featurestore.db", target_project="blah"
+            )

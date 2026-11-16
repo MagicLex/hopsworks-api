@@ -311,7 +311,7 @@ def _job_config(
 @click.option(
     "--type",
     "job_type",
-    type=click.Choice(["PYTHON", "PYSPARK", "SPARK", "DOCKER"], case_sensitive=False),
+    type=click.Choice(["PYTHON", "PYSPARK", "SPARK"], case_sensitive=False),
     required=True,
     help="Job type.",
 )
@@ -360,7 +360,7 @@ def job_create(
     Args:
         ctx: Click context.
         name: Job name.
-        job_type: One of `PYTHON`/`PYSPARK`/`SPARK`/`DOCKER`.
+        job_type: One of `PYTHON`/`PYSPARK`/`SPARK`.
         app_path: HopsFS path to the script or JAR.
         environment: Python environment the job runs in; the type's default when omitted.
         main_class: JVM entry class for a Spark JAR.
@@ -389,7 +389,7 @@ def job_create(
 @click.option(
     "--type",
     "job_type",
-    type=click.Choice(["PYTHON", "PYSPARK", "SPARK", "DOCKER"], case_sensitive=False),
+    type=click.Choice(["PYTHON", "PYSPARK", "SPARK"], case_sensitive=False),
     default="PYTHON",
     show_default=True,
     help="Job type.",
@@ -475,7 +475,7 @@ def job_deploy(
         ctx: Click context.
         name: Job name (created or updated).
         script: Local file to upload, or an existing HopsFS path.
-        job_type: One of PYTHON/PYSPARK/SPARK/DOCKER.
+        job_type: One of PYTHON/PYSPARK/SPARK.
         environment: Python environment name; the type default if omitted.
         main_class: JVM entry class for a Spark JAR.
         app_args: Argument string passed to the job.
