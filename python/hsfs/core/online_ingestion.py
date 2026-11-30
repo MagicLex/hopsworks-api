@@ -48,8 +48,11 @@ class OnlineIngestion:
     including progress tracking and log retrieval.
     """
 
-    # A wait whose processed rows have not grown for this long reads the project's quotas once.
+    # A wait whose processed rows have not grown for this long reads the project's quotas.
     _STALL = timedelta(seconds=30)
+    # A second read follows this long after the first if the rows still have not grown: the usage the first saw
+    # can be up to a cache TTL (60 s) old.
+    _REREAD = timedelta(seconds=60)
 
     def __init__(
         self,
@@ -203,7 +206,7 @@ class OnlineIngestion:
         timeout_delta = timedelta(seconds=timeout)
         started = datetime.now()
         timeout_time = started + timeout_delta
-        rows_seen, grown_at, quotas_read = 0, started, False
+        rows_seen, grown_at, quota_reads, first_read = 0, started, 0, started
 
         with tqdm(
             total=self.num_entries,
@@ -231,9 +234,15 @@ class OnlineIngestion:
                 now = datetime.now()
                 if rows_processed > rows_seen:
                     rows_seen, grown_at = rows_processed, now
-                elif not quotas_read and now - grown_at >= self._STALL:
+                elif (quota_reads == 0 and now - grown_at >= self._STALL) or (
+                    quota_reads == 1
+                    and grown_at <= first_read
+                    and now - first_read >= self._REREAD
+                ):
                     # RonDB refuses writes over the quota and OnlineFS retries them without recording why
-                    quotas_read = True
+                    quota_reads += 1
+                    if quota_reads == 1:
+                        first_read = now
                     paused = self._online_quota_reached()
                     if paused:
                         raise OnlineIngestionException(paused)

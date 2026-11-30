@@ -73,7 +73,7 @@ def _quotas(ron_db):
 class _HopsworksHandler(BaseHTTPRequestHandler):
     def do_GET(self):
         self.server.paths.append(self.path)
-        status, body = self.server.answer
+        status, body = self.server.queued.pop(0) if self.server.queued else self.server.answer
         payload = json.dumps(body).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
@@ -89,7 +89,7 @@ class _HopsworksHandler(BaseHTTPRequestHandler):
 def hopsworks(mocker):
     """A local HTTP server in Hopsworks' place, reached through the SDK's own client; it answers `answer`."""
     server = ThreadingHTTPServer(("127.0.0.1", 0), _HopsworksHandler)
-    server.paths, server.answer = [], (200, _quotas(RONDB_NO_QUOTA))
+    server.paths, server.answer, server.queued = [], (200, _quotas(RONDB_NO_QUOTA)), []
     threading.Thread(
         target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
     ).start()
@@ -413,8 +413,28 @@ class TestOnlineIngestion:
             "Timeout of 0:02:00 was exceeded while waiting for online ingestion completion."
         ]
         assert ended
-        # read once, however long the stall
-        assert hopsworks.paths == ["/hopsworks-api/api/project/119/quotas"]
+        # read twice, 60 s apart, however long the stall
+        assert hopsworks.paths == ["/hopsworks-api/api/project/119/quotas"] * 2
+
+    def test_a_stall_under_the_quota_at_first_read_raises_at_the_second(
+        self, mocker, hopsworks
+    ):
+        # Arrange
+        # the first answer is a stale usage, the second is past the limit
+        hopsworks.queued = [
+            (200, _quotas(RONDB_UNDER_QUOTA)),
+            (200, _quotas(RONDB_OVER_QUOTA)),
+        ]
+        self._patch_wait(mocker)
+        ingestion = online_ingestion.OnlineIngestion(id=5, num_entries=10)
+
+        # Act
+        with pytest.raises(OnlineIngestionException) as raised:
+            self._wait(ingestion, {"timeout": 0})
+
+        # Assert
+        assert str(raised.value).startswith("Online writes paused")
+        assert hopsworks.paths == ["/hopsworks-api/api/project/119/quotas"] * 2
 
     def test_growing_rows_do_not_read_the_quotas(self, mocker, hopsworks):
         # Arrange
