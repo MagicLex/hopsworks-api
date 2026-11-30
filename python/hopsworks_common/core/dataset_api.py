@@ -22,6 +22,7 @@ import math
 import os
 import shutil
 import time
+import uuid
 from concurrent.futures import ThreadPoolExecutor, wait
 from typing import TYPE_CHECKING, Literal
 
@@ -482,11 +483,13 @@ class DatasetApi:
             pbar.update(query_params["flowCurrentChunkSize"])
 
     def _get_flow_base_params(self, file_name, num_chunks, size, chunk_size):
+        # The uuid is per call, so every chunk of one attempt shares it and a retry cannot
+        # join the flow of an aborted attempt.
         return {
             "templateId": -1,
             "flowChunkSize": chunk_size,
             "flowTotalSize": size,
-            "flowIdentifier": str(size) + "_" + file_name,
+            "flowIdentifier": f"{size}_{file_name}_{uuid.uuid4().hex}",
             "flowFilename": file_name,
             "flowRelativePath": file_name,
             "flowTotalChunks": num_chunks,

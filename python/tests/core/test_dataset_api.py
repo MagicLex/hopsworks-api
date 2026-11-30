@@ -352,6 +352,32 @@ class TestDatasetApiUploadReadBack:
         get.assert_not_called()
 
 
+class TestDatasetApiFlowIdentifier:
+    def _identifiers(self, mocker, tmp_path, content: bytes):
+        api = DatasetApi()
+        sent = mocker.patch.object(api, "_upload_request")
+        mocker.patch.object(
+            api, "_get", return_value={"attributes": {"size": len(content)}}
+        )
+        local = tmp_path / "data.bin"
+        local.write_bytes(content)
+        api._upload_file("data.bin", str(local), "/Projects/p/Resources", 4, 2, 0, 0)
+        return [call.args[0]["flowIdentifier"] for call in sent.call_args_list]
+
+    def test_chunks_of_one_upload_share_one_identifier(self, mocker, tmp_path):
+        ids = self._identifiers(mocker, tmp_path, b"0123456789")
+
+        assert len(ids) == 3
+        assert len(set(ids)) == 1
+        assert ids[0].startswith("10_data.bin_")
+
+    def test_two_uploads_of_the_same_file_differ(self, mocker, tmp_path):
+        first = self._identifiers(mocker, tmp_path, b"0123456789")
+        second = self._identifiers(mocker, tmp_path, b"0123456789")
+
+        assert first[0] != second[0]
+
+
 class TestDatasetApiTags:
     def _patch_client(self, mocker, send_request_return) -> MagicMock:
         client_instance = MagicMock()
