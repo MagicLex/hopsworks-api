@@ -436,6 +436,44 @@ class TestOnlineIngestion:
         assert str(raised.value).startswith("Online writes paused")
         assert hopsworks.paths == ["/hopsworks-api/api/project/119/quotas"] * 2
 
+    def test_the_default_timeout_reads_the_quotas_a_second_time_before_giving_up(
+        self, mocker, hopsworks
+    ):
+        # Arrange
+        # first read at 30 s is a stale usage; the 60 s timeout comes before the 60 s re-read is due
+        hopsworks.queued = [
+            (200, _quotas(RONDB_UNDER_QUOTA)),
+            (200, _quotas(RONDB_OVER_QUOTA)),
+        ]
+        self._patch_wait(mocker)
+        ingestion = online_ingestion.OnlineIngestion(id=5, num_entries=10)
+
+        # Act
+        with pytest.raises(OnlineIngestionException) as raised:
+            self._wait(ingestion, {})
+
+        # Assert
+        assert str(raised.value).startswith("Online writes paused")
+        assert hopsworks.paths == ["/hopsworks-api/api/project/119/quotas"] * 2
+
+    def test_the_default_timeout_with_both_reads_under_the_quota_keeps_the_timeout_text(
+        self, mocker, hopsworks
+    ):
+        # Arrange
+        hopsworks.answer = (200, _quotas(RONDB_UNDER_QUOTA))
+        self._patch_wait(mocker)
+        ingestion = online_ingestion.OnlineIngestion(id=5, num_entries=10)
+
+        # Act
+        messages, ended = self._wait(ingestion, {})
+
+        # Assert
+        assert messages == [
+            "Timeout of 0:01:00 was exceeded while waiting for online ingestion completion."
+        ]
+        assert ended
+        assert hopsworks.paths == ["/hopsworks-api/api/project/119/quotas"] * 2
+
     def test_growing_rows_do_not_read_the_quotas(self, mocker, hopsworks):
         # Arrange
         hopsworks.answer = (200, _quotas(RONDB_OVER_QUOTA))

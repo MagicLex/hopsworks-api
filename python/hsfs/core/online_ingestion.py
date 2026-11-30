@@ -249,6 +249,11 @@ class OnlineIngestion:
 
                 # Check if the timeout has been reached (if timeout is 0 we will wait indefinitely)
                 if timeout_delta != timedelta(0) and now >= timeout_time:
+                    if quota_reads == 1 and grown_at <= first_read:
+                        # The timeout ends the wait before the re-read is due: the first read may have seen a stale usage.
+                        paused = self._online_quota_reached()
+                        if paused:
+                            raise OnlineIngestionException(paused)
                     warnings.warn(
                         f"Timeout of {timeout_delta} was exceeded while waiting for online ingestion completion.",
                         stacklevel=1,
