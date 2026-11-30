@@ -391,6 +391,7 @@ class FeatureGroupBase:
         ttl_enabled:
             Whether to enable time-to-live (TTL) for this feature group.
             Defaults to True if `ttl` is set.
+            If neither is set, the cluster default applies.
         online_disk:
             Whether to enable online disk storage for this feature group.
             Overrides `online_config.table_space`.
@@ -478,7 +479,12 @@ class FeatureGroupBase:
         self._variable_api: VariableApi = VariableApi()
         self._alert_api = alerts_api.AlertsApi()
         self.ttl = ttl
-        self._ttl_enabled = ttl_enabled if ttl_enabled is not None else ttl is not None
+        # Neither set: None, so the cluster's online_fg_default_ttl_seconds decides at create.
+        self._ttl_enabled = (
+            ttl_enabled
+            if ttl_enabled is not None
+            else (True if ttl is not None else None)
+        )
         self._sink_enabled = sink_enabled
         self._missing_mandatory_tags = missing_mandatory_tags or []
 
@@ -3442,10 +3448,11 @@ class FeatureGroupBase:
 
     @public
     @property
-    def ttl_enabled(self) -> bool:
+    def ttl_enabled(self) -> bool | None:
         """Get whether TTL (time-to-live) is enabled for this feature group.
 
         Returns `True` if TTL is enabled, `False` otherwise.
+        `None` on a feature group not yet saved that sets neither `ttl` nor `ttl_enabled`.
         """
         return self._ttl_enabled
 
