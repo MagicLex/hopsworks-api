@@ -941,10 +941,11 @@ class FeatureStore:
                 This ttl value is added to the event time of the feature group and when the system time exceeds the event time + ttl, the entries will be automatically removed.
                 The system time zone is in UTC.
 
-                By default, no TTL is set.
+                By default, no TTL is set unless the cluster sets a default (see `ttl_enabled`).
             ttl_enabled:
                 Optionally, enable TTL for this feature group.
                 Defaults to True if ttl is set.
+                If neither is set, the cluster default applies to an online feature group with an event time and an offline copy.
             online_disk:
                 Optionally, specify online data storage for this feature group.
                 When set to True data will be stored on disk, instead of in memory.
@@ -1225,10 +1226,11 @@ class FeatureStore:
                 This ttl value is added to the event time of the feature group and when the system time exceeds the event time + ttl, the entries will be automatically removed.
                 The system time zone is in UTC.
 
-                By default, no TTL is set.
+                By default, no TTL is set unless the cluster sets a default (see `ttl_enabled`).
             ttl_enabled:
                 Optionally, enable TTL for this feature group.
                 Defaults to True if ttl is set.
+                If neither is set, the cluster default applies to an online feature group with an event time and an offline copy.
             online_disk:
                 Optionally, specify online data storage for this feature group.
                 When set to True data will be stored on disk, instead of in memory.

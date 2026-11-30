@@ -136,7 +136,6 @@ def _unauthorized() -> RestAPIError:
         (270369, "This project reached its online table limit."),
         (130087, "This project reached its compute quota."),
         (540016, "This project reached its Trino catalog limit."),
-        (110059, "This project reached its storage quota."),
     ],
 )
 def test_quota_codes_name_the_limit_and_show_the_server_message(code, limit):
@@ -149,6 +148,27 @@ def test_quota_codes_name_the_limit_and_show_the_server_message(code, limit):
     text = _explain_rest_error(_rest_error(412, body, reason="Precondition Failed"))
 
     assert text == f"{limit} {message}"
+
+
+def test_storage_quota_prints_the_server_text_once():
+    message = (
+        "Project demo reached its storage quota of 10.00 GiB. "
+        "Ask for more: https://example.test/billing"
+    )
+    body = {"errorCode": 110059, "usrMsg": message}
+
+    text = _explain_rest_error(_rest_error(412, body, reason="Precondition Failed"))
+
+    assert text == message + "."
+    assert text.count("reached its storage quota") == 1
+
+
+def test_storage_quota_without_server_text_names_the_limit():
+    body = {"errorCode": 110059}
+
+    text = _explain_rest_error(_rest_error(412, body, reason="Precondition Failed"))
+
+    assert text.startswith("This project reached its storage quota.")
 
 
 def test_quota_message_without_a_final_period_gets_one():
@@ -165,10 +185,8 @@ def test_quota_error_on_a_real_command_reads_as_one_line(tmp_home):
     result = _run_command_raising(tmp_home, _rest_error(412, body))
 
     assert result.exit_code == 1
-    assert (
-        "Error: This project reached its storage quota. "
-        "Project demo reached its storage quota." in result.output
-    )
+    assert "Error: Project demo reached its storage quota." in result.output
+    assert "This project reached its storage quota." not in result.output
     assert "Traceback" not in result.output
 
 

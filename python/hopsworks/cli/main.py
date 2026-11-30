@@ -88,6 +88,7 @@ _QUOTA_LIMITS = {
     540016: "This project reached its Trino catalog limit.",
     110059: "This project reached its storage quota.",
 }
+_QUOTA_TEXT_FROM_SERVER = {110059}
 
 
 def _project_owner(ctx: click.Context) -> str | None:
@@ -210,6 +211,14 @@ def _explain_rest_error(
             owner or "the project's Data owner"
         )
     if code in _QUOTA_LIMITS:
+        server_text = body.get("usrMsg") or ""
+        if code in _QUOTA_TEXT_FROM_SERVER and server_text:
+            # Hopsworks' own text already names the project, the quota and the ask link.
+            return (
+                server_text
+                if server_text.endswith((".", "!", "?"))
+                else server_text + "."
+            )
         return f"{_QUOTA_LIMITS[code]} {detail}".rstrip() + (
             "" if not detail or detail.endswith((".", "!", "?")) else "."
         )
