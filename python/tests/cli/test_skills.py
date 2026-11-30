@@ -169,13 +169,16 @@ def test_playbook_asks_one_question_after_a_connect():
         SKILLS_ROOT.parent / "cli" / "templates" / "hops.md",
     ]:
         text = " ".join(p.read_text("utf-8").split())
-        assert "never a second one for the tables" in text, p
         for option in (
-            "**Preview all tables**",
-            "**Preview one: `<table>`**",
-            "**Tell me what this data is about**",
+            "**Mount as data table**",
+            "**Ingest into Hopsworks** (a full copy",
+            "naming the tables in the question",
+            "then always ask, before any analysis",
+            "**Analyze the tables**",
+            "**Not now**",
         ):
             assert option in text, (p, option)
+        assert "Preview all tables" not in text, p
 
 
 @pytest.mark.parametrize(
