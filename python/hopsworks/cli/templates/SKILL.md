@@ -321,6 +321,8 @@ a mount. Sharing is always `hops files share` / `unshare`. A small file written 
 costs about as much as an upload, so a git work tree stays off it.
 Errno 122 (Disk quota exceeded) on a write to the project's files, in a job or a notebook, means the project's storage quota is reached: tell the user that limit is reached and how to ask for more, which a refused `hops files upload` prints. Do not retry the write.
 
+After an online insert, wait for ingestion (wait_for_online_ingestion); a PAUSED answer means the project's online storage quota is reached: tell the user, do not retry.
+
 ## Search
 
 ```bash

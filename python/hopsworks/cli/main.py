@@ -152,8 +152,8 @@ def _explain_rest_error(
     """Reduce a REST failure to the one line a user can act on.
 
     Returns None for anything that is neither the SDK's ``RestAPIError`` nor a
-    ``SemanticLayerException``, so callers can re-raise unrelated exceptions
-    untouched. A semantic layer error already reads as that one line. A missing
+    ``SemanticLayerException`` or ``OnlineIngestionException``, so callers can re-raise unrelated exceptions
+    untouched. A semantic layer or online ingestion error already reads as that one line. A missing
     API key scope names the scope the endpoint wanted and how to grant it; a
     project role refusal names the project owner to ask, read from ``ctx``'s
     project; every other REST error keeps the status, the error code and the
@@ -164,7 +164,9 @@ def _explain_rest_error(
         exceptions,  # noqa: PLC0415 - loaded once the SDK has raised
     )
 
-    if isinstance(exc, exceptions.SemanticLayerException):
+    if isinstance(
+        exc, (exceptions.SemanticLayerException, exceptions.OnlineIngestionException)
+    ):
         return str(exc)
     # The SDK wraps some refusals in its own exception, e.g. ProjectException
     # ("Could not find project") around a key without the PROJECT scope.

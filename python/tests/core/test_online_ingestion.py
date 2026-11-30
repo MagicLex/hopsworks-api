@@ -17,6 +17,8 @@ import itertools
 import warnings
 from datetime import datetime, timedelta
 
+import pytest
+from hopsworks_common.client.exceptions import OnlineIngestionException
 from hsfs.core import online_ingestion
 from hsfs.core.online_ingestion_failure import OnlineIngestionFailure
 from hsfs.core.online_ingestion_result import OnlineIngestionResult
@@ -267,6 +269,47 @@ class TestOnlineIngestion:
         assert messages == []
         assert ended
         sleep.assert_not_called()
+
+    def test_wait_for_completion_raises_on_a_paused_ingestion(self, mocker):
+        # Arrange
+        # OnlineFS writes the PAUSED row with rows = 0
+        sleep = self._patch_wait(
+            mocker,
+            results_after_refresh=[
+                OnlineIngestionResult(online_ingestion_id=5, status="PAUSED", rows=0)
+            ],
+        )
+        ingestion = online_ingestion.OnlineIngestion(id=5, num_entries=10)
+
+        # Act
+        with pytest.raises(OnlineIngestionException) as raised:
+            self._wait(ingestion, {"timeout": 0})
+
+        # Assert
+        assert str(raised.value) == (
+            "Online writes paused: the project's online storage quota is reached; "
+            "ask for a higher online storage quota."
+        )
+        assert sleep.call_count == 1
+
+    def test_a_paused_row_next_to_a_complete_ingestion_does_not_raise(self, mocker):
+        # Arrange
+        # the PAUSED row carries rows = 0, so a batch that went through after the pause still completes
+        self._patch_wait(
+            mocker,
+            results_after_refresh=[
+                OnlineIngestionResult(online_ingestion_id=5, status="UPSERTED", rows=10),
+                OnlineIngestionResult(online_ingestion_id=5, status="PAUSED", rows=0),
+            ],
+        )
+        ingestion = online_ingestion.OnlineIngestion(id=5, num_entries=10)
+
+        # Act
+        messages, ended = self._wait(ingestion, {"timeout": 0})
+
+        # Assert
+        assert messages == []
+        assert ended
 
     def test_wait_for_completion_with_entry_count_waits_until_ingested(self, mocker):
         # Arrange

@@ -363,3 +363,17 @@ def test_a_sdk_error_wrapping_a_scope_refusal_names_the_scope(tmp_home):
     assert result.exit_code == 1
     assert "the PROJECT scope, and yours does not have it" in result.output
     assert "Traceback" not in result.output
+
+
+def test_a_paused_online_ingestion_prints_its_message(tmp_home):
+    from hopsworks_common.client.exceptions import OnlineIngestionException
+
+    message = (
+        "Online writes paused: the project's online storage quota is reached; "
+        "ask for a higher online storage quota."
+    )
+
+    result = _run_command_raising(tmp_home, OnlineIngestionException(message))
+
+    assert result.exit_code == 1
+    assert result.output == f"Error: {message}\n"
