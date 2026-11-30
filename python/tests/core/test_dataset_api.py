@@ -320,6 +320,38 @@ class TestDatasetApiUploadChunk:
         mock_profile.assert_not_called()
 
 
+class TestDatasetApiUploadReadBack:
+    """A quota refusal the server lost used to answer 200 with an empty file."""
+
+    def _upload(self, mocker, tmp_path, content: bytes, stored_size: int):
+        api = DatasetApi()
+        mocker.patch.object(api, "_upload_request")
+        get = mocker.patch.object(
+            api, "_get", return_value={"attributes": {"size": stored_size}}
+        )
+        local = tmp_path / "data.bin"
+        local.write_bytes(content)
+        api._upload_file("data.bin", str(local), "/Projects/p/Resources", 4, 2, 0, 0)
+        return get
+
+    def test_size_mismatch_raises(self, mocker, tmp_path):
+        with pytest.raises(DatasetException) as exc_info:
+            self._upload(mocker, tmp_path, b"0123456789", 0)
+
+        assert "/Projects/p/Resources/data.bin" in str(exc_info.value)
+        assert "0 of 10 bytes" in str(exc_info.value)
+
+    def test_matching_size_reads_back_once(self, mocker, tmp_path):
+        get = self._upload(mocker, tmp_path, b"0123456789", 10)
+
+        get.assert_called_once_with("/Projects/p/Resources/data.bin")
+
+    def test_empty_file_skips_the_read_back(self, mocker, tmp_path):
+        get = self._upload(mocker, tmp_path, b"", 0)
+
+        get.assert_not_called()
+
+
 class TestDatasetApiTags:
     def _patch_client(self, mocker, send_request_return) -> MagicMock:
         client_instance = MagicMock()

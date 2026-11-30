@@ -413,6 +413,16 @@ class DatasetApi:
             else:
                 self._log.info("Upload finished")
 
+        # An older server answers 200 when HopsFS refused the bytes at the quota edge, leaving an empty file.
+        if file_size > 0:
+            remote_path = upload_path + "/" + file_name
+            stored_size = int(self._get(remote_path)["attributes"]["size"])
+            if stored_size != file_size:
+                raise DatasetException(
+                    f"Upload failed: {remote_path} holds {stored_size} of {file_size} bytes. "
+                    "The project's storage quota may be reached."
+                )
+
     def _upload_chunk(
         self,
         base_params,
