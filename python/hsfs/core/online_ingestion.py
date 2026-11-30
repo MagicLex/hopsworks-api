@@ -27,6 +27,7 @@ from typing import (
 import humps
 from hopsworks_apigen import public
 from hopsworks_common import client, util
+from hopsworks_common.client.exceptions import OnlineIngestionException
 from hsfs.core import online_ingestion_failure, online_ingestion_result
 from hsfs.core.opensearch import OpenSearchClientSingleton
 from tqdm.auto import tqdm
@@ -179,6 +180,7 @@ class OnlineIngestion:
 
         Raises:
             Warning: If the timeout is exceeded before completion.
+            hopsworks.client.exceptions.OnlineIngestionException: If the ingestion is paused because the project's online storage quota is reached.
         """
         if options is None:
             options = {}
@@ -217,6 +219,13 @@ class OnlineIngestion:
                 # Check if the online ingestion is complete
                 if self.num_entries is not None and rows_processed >= self.num_entries:
                     break
+
+                # OnlineFS holds the batch back and reports it as PAUSED; waiting for it only runs into the timeout
+                if any(result.status == "PAUSED" for result in self.results):
+                    raise OnlineIngestionException(
+                        "Online writes paused: the project's online storage quota is reached; "
+                        "ask for a higher online storage quota."
+                    )
 
                 # Check if the timeout has been reached (if timeout is 0 we will wait indefinitely)
                 if timeout_delta != timedelta(0) and datetime.now() >= timeout_time:
