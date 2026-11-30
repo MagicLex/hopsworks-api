@@ -387,8 +387,8 @@ def test_a_paused_online_ingestion_prints_its_message(tmp_home):
     from hopsworks_common.client.exceptions import OnlineIngestionException
 
     message = (
-        "Online writes paused: the project's online storage quota is reached; "
-        "ask for a higher online storage quota."
+        "Online writes paused: the project's online storage quota is reached "
+        "(2.4 of 2 MB)."
     )
 
     result = _run_command_raising(tmp_home, OnlineIngestionException(message))

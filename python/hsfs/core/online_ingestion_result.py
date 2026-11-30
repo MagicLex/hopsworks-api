@@ -42,7 +42,7 @@ class OnlineIngestionResult:
 
         Parameters:
             online_ingestion_id: The unique identifier for the online ingestion batch.
-            status: The status of the ingestion batch: "UPSERTED", "DELETED", "IGNORED", "FAILED" or "PAUSED" (the project's online storage quota is reached; its rows is 0).
+            status: The status of the ingestion batch: "UPSERTED", "DELETED", "IGNORED" or "FAILED".
             rows: The number of rows processed in this batch.
         """
         self._online_ingestion_id = online_ingestion_id

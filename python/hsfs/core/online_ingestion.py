@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import time
 import warnings
 from datetime import datetime, timedelta
@@ -36,6 +37,8 @@ from tqdm.auto import tqdm
 if TYPE_CHECKING:
     from hsfs import feature_group as fg_mod
 
+_logger = logging.getLogger(__name__)
+
 
 @public
 class OnlineIngestion:
@@ -44,6 +47,9 @@ class OnlineIngestion:
     This class encapsulates the state and results of an online ingestion operation,
     including progress tracking and log retrieval.
     """
+
+    # A wait whose processed rows have not grown for this long reads the project's quotas once.
+    _STALL = timedelta(seconds=30)
 
     def __init__(
         self,
@@ -180,7 +186,7 @@ class OnlineIngestion:
 
         Raises:
             Warning: If the timeout is exceeded before completion.
-            hopsworks.client.exceptions.OnlineIngestionException: If the ingestion is paused because the project's online storage quota is reached.
+            hopsworks.client.exceptions.OnlineIngestionException: If the processed rows have not grown for 30 seconds and the project's online storage quota is reached.
         """
         if options is None:
             options = {}
@@ -195,7 +201,9 @@ class OnlineIngestion:
 
         # Set timeout time
         timeout_delta = timedelta(seconds=timeout)
-        timeout_time = datetime.now() + timeout_delta
+        started = datetime.now()
+        timeout_time = started + timeout_delta
+        rows_seen, grown_at, quotas_read = 0, started, False
 
         with tqdm(
             total=self.num_entries,
@@ -220,15 +228,18 @@ class OnlineIngestion:
                 if self.num_entries is not None and rows_processed >= self.num_entries:
                     break
 
-                # OnlineFS holds the batch back and reports it as PAUSED; waiting for it only runs into the timeout
-                if any(result.status == "PAUSED" for result in self.results):
-                    raise OnlineIngestionException(
-                        "Online writes paused: the project's online storage quota is reached; "
-                        "ask for a higher online storage quota."
-                    )
+                now = datetime.now()
+                if rows_processed > rows_seen:
+                    rows_seen, grown_at = rows_processed, now
+                elif not quotas_read and now - grown_at >= self._STALL:
+                    # RonDB refuses writes over the quota and OnlineFS retries them without recording why
+                    quotas_read = True
+                    paused = self._online_quota_reached()
+                    if paused:
+                        raise OnlineIngestionException(paused)
 
                 # Check if the timeout has been reached (if timeout is 0 we will wait indefinitely)
-                if timeout_delta != timedelta(0) and datetime.now() >= timeout_time:
+                if timeout_delta != timedelta(0) and now >= timeout_time:
                     warnings.warn(
                         f"Timeout of {timeout_delta} was exceeded while waiting for online ingestion completion.",
                         stacklevel=1,
@@ -239,6 +250,36 @@ class OnlineIngestion:
                 time.sleep(options.get("period", 1))
 
                 self.refresh()
+
+    def _online_quota_reached(self) -> str | None:
+        """Return the paused text if the project's RonDB usage is at its quota, else None.
+
+        Hopsworks reports the usage from a cached ndbinfo snapshot, up to `rondb_usage_cache_ttl_seconds` (60 by default) old,
+        so a pause just past the limit can still read as under it.
+        """
+        try:
+            _client = client._get_instance()
+            quotas = _client._send_request(
+                "GET", ["project", _client._project_id, "quotas"]
+            )
+        except Exception as e:
+            # The read only explains a stall; failing it (a job's token may not read quotas) leaves the wait as it was.
+            _logger.debug(f"Could not read the project's quotas: {e}")
+            return None
+        ron_db = quotas.get("ronDb") or {}
+        if not ron_db.get("quotaSet"):
+            return None
+        for used, limit, unit in (
+            (ron_db.get("inMemoryUsageMB"), ron_db.get("inMemorySizeMB"), "MB"),
+            (ron_db.get("diskSpaceUsageGB"), ron_db.get("diskSpaceSizeGB"), "GB"),
+        ):
+            # A limit of 0 is no limit
+            if used is not None and limit and used >= limit:
+                return (
+                    "Online writes paused: the project's online storage quota is reached "
+                    f"({used:.1f} of {limit} {unit})."
+                )
+        return None
 
     def _search_logs(
         self, must: list[dict[str, Any]], size: int
