@@ -142,7 +142,7 @@ def _unauthorized() -> RestAPIError:
 def test_quota_codes_name_the_limit_and_show_the_server_message(code, limit):
     message = (
         "Project demo reached its limit: 5 of 5 used. "
-        "Ask for more: https://example.test/billing"
+        "Ask for more: https://example.test/billing."
     )
     body = {"errorCode": code, "usrMsg": message}
 
