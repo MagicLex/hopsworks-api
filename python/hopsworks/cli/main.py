@@ -78,6 +78,16 @@ _VERIFY_HELP = (
 _TAG_SCHEMA_NOT_DEFINED = 370000
 # RESTCodes.ProjectErrorCode: the caller's project role does not allow the action.
 _PROJECT_ROLE_FORBIDDEN = 150068
+# Quota refusals (HTTP 412): the limit that was reached. The server's message
+# follows, with the value and the cluster's ask text.
+_QUOTA_LIMITS = {
+    150002: "You reached the limit on the number of projects you can own.",
+    190004: "This project reached its Kafka topic limit.",
+    270369: "This project reached its online table limit.",
+    130087: "This project reached its compute quota.",
+    540016: "This project reached its Trino catalog limit.",
+    110059: "This project reached its storage quota.",
+}
 
 
 def _project_owner(ctx: click.Context) -> str | None:
@@ -196,6 +206,10 @@ def _explain_rest_error(
         owner = _project_owner(ctx) if ctx is not None else None
         return "Only the project's Data owner can do this: ask " + (
             owner or "the project's Data owner"
+        )
+    if code in _QUOTA_LIMITS:
+        return f"{_QUOTA_LIMITS[code]} {detail}".rstrip() + (
+            "" if not detail or detail.endswith((".", "!", "?")) else "."
         )
     status = getattr(response, "status_code", None)
     where = f"HTTP {status}" + (f", error {code}" if code else "")

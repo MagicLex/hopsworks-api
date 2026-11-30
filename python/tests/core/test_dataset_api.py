@@ -104,6 +104,44 @@ class TestDatasetApiUploadChunk:
         # DatasetErrorCode range=110000, UPLOAD_DISK_SPACE_ERROR code=55
         assert DatasetApi.DATASET_ERROR_CODE_UPLOAD_DISK_SPACE == 110055
 
+    def test_project_quota_error_carries_the_server_message(self, mocker):
+        api = DatasetApi()
+        message = (
+            "Project demo reached its storage quota: 10.0 of 10 GiB used in "
+            "Resources. Ask for more: https://example.test/billing"
+        )
+        error = _make_rest_api_error(
+            DatasetApi.DATASET_ERROR_CODE_PROJECT_STORAGE_QUOTA, status_code=412
+        )
+        error.response.json.return_value["usrMsg"] = message
+        error.user_message = message
+        mocker.patch.object(api, "_upload_request", side_effect=error)
+        chunk = Chunk(b"data", 1, "pending")
+
+        with pytest.raises(DatasetException) as exc_info:
+            api._upload_chunk({}, "/test/path", "file.txt", chunk, None, 3, 0)
+
+        assert message in str(exc_info.value)
+        assert "storage is full" not in str(exc_info.value).lower()
+        assert chunk.status == "failed"
+
+    def test_project_quota_error_is_not_retried(self, mocker):
+        api = DatasetApi()
+        error = _make_rest_api_error(
+            DatasetApi.DATASET_ERROR_CODE_PROJECT_STORAGE_QUOTA, status_code=412
+        )
+        mock_upload = mocker.patch.object(api, "_upload_request", side_effect=error)
+        chunk = Chunk(b"data", 1, "pending")
+
+        with pytest.raises(DatasetException):
+            api._upload_chunk({}, "/test/path", "file.txt", chunk, None, 3, 0)
+
+        assert mock_upload.call_count == 1
+
+    def test_dataset_error_code_project_storage_quota_constant(self):
+        # DatasetErrorCode range=110000, PROJECT_STORAGE_QUOTA_EXCEEDED code=59
+        assert DatasetApi.DATASET_ERROR_CODE_PROJECT_STORAGE_QUOTA == 110059
+
     def test_upload_not_allowed_error_names_the_policy(self, mocker):
         # Arrange
         api = DatasetApi()

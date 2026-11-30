@@ -13,6 +13,7 @@ import json
 from unittest import mock
 
 import click
+import pytest
 import requests
 from click.testing import CliRunner
 from hopsworks.cli import config
@@ -125,6 +126,50 @@ def test_other_rest_errors_keep_status_code_and_server_message(tmp_home):
 def _unauthorized() -> RestAPIError:
     body = {"errorCode": 200003, "usrMsg": "Invalid API key."}
     return _rest_error(401, body, reason="Unauthorized")
+
+
+@pytest.mark.parametrize(
+    ("code", "limit"),
+    [
+        (150002, "You reached the limit on the number of projects you can own."),
+        (190004, "This project reached its Kafka topic limit."),
+        (270369, "This project reached its online table limit."),
+        (130087, "This project reached its compute quota."),
+        (540016, "This project reached its Trino catalog limit."),
+        (110059, "This project reached its storage quota."),
+    ],
+)
+def test_quota_codes_name_the_limit_and_show_the_server_message(code, limit):
+    message = (
+        "Project demo reached its limit: 5 of 5 used. "
+        "Ask for more: https://example.test/billing"
+    )
+    body = {"errorCode": code, "usrMsg": message}
+
+    text = _explain_rest_error(_rest_error(412, body, reason="Precondition Failed"))
+
+    assert text == f"{limit} {message}"
+
+
+def test_quota_message_without_a_final_period_gets_one():
+    body = {"errorCode": 190004, "usrMsg": "5 of 5 topics used"}
+
+    text = _explain_rest_error(_rest_error(412, body, reason="Precondition Failed"))
+
+    assert text == "This project reached its Kafka topic limit. 5 of 5 topics used."
+
+
+def test_quota_error_on_a_real_command_reads_as_one_line(tmp_home):
+    body = {"errorCode": 110059, "usrMsg": "Project demo reached its storage quota."}
+
+    result = _run_command_raising(tmp_home, _rest_error(412, body))
+
+    assert result.exit_code == 1
+    assert (
+        "Error: This project reached its storage quota. "
+        "Project demo reached its storage quota." in result.output
+    )
+    assert "Traceback" not in result.output
 
 
 def test_unauthorized_names_the_config_file_profile(tmp_home):

@@ -76,10 +76,13 @@ class DatasetApi:
     DEFAULT_UPLOAD_MAX_CHUNK_RETRIES = 1
 
     DEFAULT_DOWNLOAD_FLOW_CHUNK_SIZE = 1024 * 1024
-    FLOW_PERMANENT_ERRORS = [404, 413, 415, 500, 501]
+    FLOW_PERMANENT_ERRORS = [404, 412, 413, 415, 500, 501]
 
     # Backend error code for DatasetErrorCode.UPLOAD_DISK_SPACE_ERROR (110000 + 55)
     DATASET_ERROR_CODE_UPLOAD_DISK_SPACE = 110055
+
+    # Backend error code for DatasetErrorCode.PROJECT_STORAGE_QUOTA_EXCEEDED (110000 + 59)
+    DATASET_ERROR_CODE_PROJECT_STORAGE_QUOTA = 110059
 
     # Backend error code for DatasetErrorCode.UPLOAD_NOT_ALLOWED (110000 + 56)
     DATASET_ERROR_CODE_UPLOAD_NOT_ALLOWED = 110056
@@ -438,6 +441,14 @@ class DatasetApi:
                     or chunk.retries > max_chunk_retries
                 ):
                     chunk.status = "failed"
+                    if (
+                        re.error_code
+                        == DatasetApi.DATASET_ERROR_CODE_PROJECT_STORAGE_QUOTA
+                    ):
+                        raise DatasetException(
+                            re.user_message
+                            or "Upload failed: the project's storage quota is reached."
+                        ) from re
                     if re.error_code == DatasetApi.DATASET_ERROR_CODE_UPLOAD_DISK_SPACE:
                         raise DatasetException(
                             "Upload failed: HopsFS storage is full. "
