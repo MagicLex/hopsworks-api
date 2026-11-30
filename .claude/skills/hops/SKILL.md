@@ -281,7 +281,7 @@ read and write the project's files under that path with plain file tools (`ls`, 
 state, no such file, or another mountpoint: use `hops files`. A `/Projects` directory alone is not
 a mount. Sharing is always `hops files share` / `unshare`. A small file written through the mount
 costs about as much as an upload, so a git work tree stays off it.
-Errno 122 on a write under `/Projects` means the project's storage quota is reached: read the use with `hops files ls`, and tell the user the limit and the ask link, which a refused `hops files upload` prints.
+Errno 122 (Disk quota exceeded) on a write to the project's files, in a job or a notebook, means the project's storage quota is reached: tell the user that limit is reached and how to ask for more, which a refused `hops files upload` prints. Do not retry the write.
 
 ## Search
 
