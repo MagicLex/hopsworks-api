@@ -213,6 +213,31 @@ def test_a_500_is_not_retried(wire):
     assert len(wire.sent) == 1 and wire.clock.slept == []
 
 
+def test_a_refusal_carries_the_upstream_words_the_time_and_the_attempts(wire):
+    wire.script.append(_response(429, headers={"Retry-After": "2"}))
+    wire.script.append(_response(502, {"detail": "lex-embed did not answer: ConnectTimeoutError"}))
+    with pytest.raises(embed.EmbedError) as caught:
+        embed.embed_query("q")
+    text = str(caught.value)
+    assert "'embedder' answered HTTP 502 after " in text
+    assert "2 attempts: lex-embed did not answer: ConnectTimeoutError. Not retried." in text
+
+
+def test_a_long_refusal_is_cut_to_its_bound(wire):
+    wire.script.append(_response(500, {"errorMsg": "x" * 1000}))
+    with pytest.raises(embed.EmbedError) as caught:
+        embed.embed_query("q")
+    words = str(caught.value).split(": ", 1)[1]
+    assert words.startswith("x" * 10) and ("x" * embed.ANSWER_TEXT_MAX) not in words
+    assert words.endswith(".... Not retried.")
+
+
+def test_an_empty_refusal_says_so(wire):
+    wire.script.append(_response(503, {}))
+    with pytest.raises(embed.EmbedError, match="HTTP 503 after .*: no answer body. Not retried."):
+        embed.embed_query("q")
+
+
 @pytest.mark.parametrize("status", [502, 503, 504])
 def test_a_gateway_error_is_not_retried_by_the_transport_or_by_us(wire, status):
     wire.script.append(_response(status))
