@@ -704,7 +704,17 @@ def test_datasource_preview_names_the_listed_tables_when_the_name_is_not_one(
         )
 
     assert result.exit_code != 0
-    assert "270136" in result.output
-    assert "It lists no table 'clients.csv'; its tables: customers, orders." in (
-        result.output
+    assert (
+        "error 270136. It lists no table 'clients.csv'; its tables: customers, orders."
+        in result.output
+    )
+
+
+def test_the_hint_names_a_table_with_its_schema():
+    from hopsworks.cli.commands.datasource import _unlisted_hint
+
+    source = _listing("sales", "archive")
+    listed = source.get_tables()
+    assert _unlisted_hint([("order", source)], listed) == (
+        " It lists no table 'order'; its tables: archive.orders, sales.orders."
     )

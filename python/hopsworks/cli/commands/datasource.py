@@ -2708,7 +2708,15 @@ def _unlisted_hint(reads: list, listed: list) -> str:
     A read that failed on a name the listing lacks is most often a misspelt
     table: the names the source does list say what to pass.
     """
-    names = sorted({entry.table for entry in listed if getattr(entry, "table", None)})
+    names = sorted(
+        {
+            f"{entry.group}.{entry.table}"
+            if getattr(entry, "group", None)
+            else entry.table
+            for entry in listed
+            if getattr(entry, "table", None)
+        }
+    )
     asked = [table for table, read in reads if not any(read is e for e in listed)]
     if not names or not asked:
         return ""
@@ -2825,8 +2833,11 @@ def connector_preview(
         datas = _read_previews(ds, [read for _, read in reads])
     except Exception as exc:  # noqa: BLE001
         hint = _unlisted_hint(reads, listed) if tables else ""
+        reason = str(exc).rstrip()
+        if hint and not reason.endswith("."):
+            reason += "."
         raise click.ClickException(
-            f"Could not preview data source '{name}': {exc}{hint}"
+            f"Could not preview data source '{name}': {reason}{hint}"
         ) from exc
     shown = [
         _show_preview(name, table, read, data, limit, len(reads) > 1)
