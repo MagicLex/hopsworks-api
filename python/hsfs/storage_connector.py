@@ -4246,7 +4246,7 @@ class SqlConnector(StorageConnector):
             user: The database username, stored in your account as an env var when you save it.
             password: The database password, stored in your account as a secret when you save it.
             wallet_path:
-                An Oracle wallet zip already uploaded to your home directory in this project, under `/Projects/<project>/Users/<username>/.datasources/<name>/`, where `<name>` is the lower-cased form of `<NAME>`.
+                An Oracle wallet zip already uploaded to your home directory in this project, under `/Projects/<backing name>/Users/<username>/.datasources/<name>/`, where `<name>` is the lower-cased form of `<NAME>`.
                 The wallet has to be in HopsFS for the test to read it.
                 Defaults to the wallet already bound.
             wallet_password: The password of the wallet, when it has one.
@@ -4322,7 +4322,7 @@ class SqlConnector(StorageConnector):
             user: The database username, stored in your account as an env var.
             password: The database password, stored in your account as a secret.
             wallet_path:
-                An Oracle wallet zip already uploaded to your home directory in this project, under `/Projects/<project>/Users/<username>/.datasources/<name>/`, where `<name>` is the lower-cased form of `<NAME>`.
+                An Oracle wallet zip already uploaded to your home directory in this project, under `/Projects/<backing name>/Users/<username>/.datasources/<name>/`, where `<name>` is the lower-cased form of `<NAME>`.
                 A wallet anywhere else is refused.
                 Defaults to the wallet already bound; to drop a bound wallet, call `delete_credentials()` first.
             wallet_password: The password of the wallet, when it has one.
@@ -6721,10 +6721,16 @@ class RestConnectorAuthConfig:
         client_secret: str | None = None,
         access_token_request_params: list[dict[str, Any]] | None = None,
         default_token_timeout_minutes: int | None = None,
+        name: str | None = None,
+        location: str | None = None,
+        **kwargs,
     ) -> None:
         self._auth_type = self._normalize_auth_type(auth_type)
         self._bearer_token = bearer_token
         self._api_key = api_key
+        # API_KEY only: the header or query parameter that carries the key (default Authorization, header).
+        self._name = name
+        self._location = location
         self._username = username
         self._password = password
         self._access_token = access_token
@@ -6818,6 +6824,8 @@ class RestConnectorAuthConfig:
             "clientSecret": self._client_secret,
             "accessTokenRequestParams": access_token_request_params,
             "defaultTokenTimeoutMinutes": self._default_token_timeout_minutes,
+            "name": self._name,
+            "location": self._location,
         }
         return {key: value for key, value in payload.items() if value is not None}
 

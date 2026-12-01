@@ -77,7 +77,7 @@ class TestExecution:
             job=mock.Mock(),
         )
 
-        assert ex.app_url == "https://myhost:443/hopsworks-api/pythonapp/proj/my_app/"
+        assert ex.app_url == "https://myhost/hopsworks-api/pythonapp/proj/my_app/"
 
     def test_app_url_when_running_with_prefixed_monitoring_path(self, mocker):
         mock_client = mocker.patch("hopsworks_common.client._get_instance")
@@ -89,7 +89,7 @@ class TestExecution:
             job=mock.Mock(),
         )
 
-        assert ex.app_url == "https://myhost:443/hopsworks-api/pythonapp/proj/my_app/"
+        assert ex.app_url == "https://myhost/hopsworks-api/pythonapp/proj/my_app/"
 
     def test_app_url_none_when_not_running(self, mocker):
         mocker.patch("hopsworks_common.client._get_instance")
@@ -128,7 +128,7 @@ class TestExecution:
             job=mock.Mock(),
         )
 
-        assert ex.app_url == "https://myhost:443/hopsworks-api/pythonapp/proj/my_app/"
+        assert ex.app_url == "https://myhost/hopsworks-api/pythonapp/proj/my_app/"
 
 
 class TestExecutionPerTable:
@@ -242,6 +242,21 @@ class TestExecutionPerTable:
         )
 
         assert ex.files_progress is None
+
+    def test_total_ingested_records_is_read_from_the_backend_json(self):
+        ex = execution.Execution.from_response_json(
+            {"id": 1, "state": "FINISHED", "totalIngestedRecords": 128},
+            job=mock.Mock(),
+        )
+
+        assert ex.total_ingested_records == 128
+
+    def test_total_ingested_records_none_without_it(self):
+        ex = execution.Execution.from_response_json(
+            {"id": 1, "state": "FINISHED"}, job=mock.Mock()
+        )
+
+        assert ex.total_ingested_records is None
 
 
 class TestExecutionAttemptLogs:
@@ -416,3 +431,16 @@ class TestExecutionAttemptLogs:
         engine = self._engine(fresh=ex, existing=set())
 
         assert engine._download_logs(ex, str(tmp_path), attempt=3) == (None, None)
+
+
+def test_success_of_an_execution_whose_job_has_no_type():
+    job = mock.Mock(job_type=None)
+    assert Execution(state="FAILED", final_status="FAILED", job=job).success is False
+    assert Execution(state="RUNNING", final_status="UNDEFINED", job=job).success is None
+
+
+@pytest.mark.parametrize("job_type", ["SPARK", "PYSPARK", "PYTHON"])
+@pytest.mark.parametrize("state", ["INITIALIZATION_FAILED", "APP_MASTER_START_FAILED"])
+def test_a_start_failure_without_a_final_status_is_a_failure(job_type, state):
+    job = mock.Mock(job_type=job_type)
+    assert Execution(state=state, final_status="UNDEFINED", job=job).success is False
