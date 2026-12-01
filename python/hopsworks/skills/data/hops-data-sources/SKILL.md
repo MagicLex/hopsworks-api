@@ -68,7 +68,7 @@ hops datasource preview <rest connector> --endpoint api/websites/<id>/stats --pa
 hops fg ingest website_stats --connector <rest connector> --endpoint api/websites/<id>/stats --param unit=day --primary-key day
 ```
 
-An API that needs a key is a REST data source (`hops datasource create rest <name> --base-url ... --auth-type API_KEY|BEARER_TOKEN|HTTP_BASIC --test`), read this way: never a job or an app that calls the API itself.
+An API that needs a key is a REST data source, read this way: never a job or an app that calls the API itself. `hops datasource create rest <name> --base-url <root> --auth-type API_KEY --api-key - < key.txt` sends the key in an Authorization header; `--api-key-name x-api-key` names the header the API reads it from, and `--api-key-location query` puts it in the query instead. `--auth-type BEARER_TOKEN` sends `Authorization: Bearer <token>`. `--test` sends one GET of the base URL with that auth; a 404 there still proves the host answers and takes the key.
 
 Preview only the tables the request names; the listing above is the one call that shows the rest. These sources cannot be mounted (`hops fg create-external` refuses a CRM source), so `hops datasource preview` reads a named table's rows here. A named table of a SQL, warehouse or object-store source is mounted instead (Mount a table as an external feature group) and read with `hops fg preview <fg> --limit 20`. A loop of previews over every table reads tables nobody asked about, one call each.
 
