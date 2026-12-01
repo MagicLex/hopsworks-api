@@ -132,6 +132,11 @@ def test_a_test_warns_when_the_sources_port_is_closed():
         result.output
     )
     assert "Connection to n works" in result.output
+    # A passing test creates nothing, and says so (HABLE-330: an agent previewed a source --test never made).
+    assert (
+        "Nothing was created: run the same command without --test to create it."
+        in result.output
+    )
 
 
 def test_a_test_says_nothing_when_the_port_is_open_or_the_read_fails():
