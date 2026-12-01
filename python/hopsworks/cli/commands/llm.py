@@ -1,8 +1,11 @@
-"""``hops llm``: the LLM provider keys of the current user.
+"""``hops llm``: the LLM provider keys of the current user, and the project's LLM gateway.
 
 Each key is the user's private Hopsworks secret for that provider, read by the
 Hopsworks terminal and by Hopsable. A key is read from stdin only, never from an
 argument, and is never printed.
+
+``hops llm gateway`` reads and switches the project's access to external provider
+models through its LLM gateway, and prints the gateway's base URLs.
 """
 
 from __future__ import annotations
@@ -16,7 +19,7 @@ from hopsworks.cli import output, session
 
 @click.group("llm")
 def llm_group() -> None:
-    """Save, test and remove your LLM provider keys."""
+    """Your LLM provider keys, and the project's LLM gateway."""
 
 
 def _login(ctx: click.Context):
@@ -164,3 +167,133 @@ def llm_remove_key(ctx: click.Context, provider: str, yes: bool) -> None:
     if _provider(rest, p["id"]).get("hasKey"):
         raise click.ClickException(f"Hopsworks still lists a {p.get('label')} key.")
     output.success("✓ %s key removed", p.get("label"))
+
+
+# Why a project's calls to external provider models are blocked, as the LLM gateway's
+# externalAccess.reason names it.
+_BLOCK_REASONS = {
+    "credit": "The project's credit is used up.",
+    "cap": "The project reached its usage cap for this month.",
+    "metering": "Usage metering is behind; calls resume once it catches up.",
+    "admin": "A cluster administrator blocked external model calls.",
+    "budget": "The project reached its budget.",
+    "off": "A Data owner of the project turned access off. `hops llm gateway access on` turns it on.",
+}
+
+
+@llm_group.group("gateway")
+def gateway_group() -> None:
+    """The project's LLM gateway: access to external provider models and its base URLs."""
+
+
+def _gateway_rest(ctx: click.Context, project: str | None):
+    if project:
+        session.get_config(ctx).project = project
+    return _login(ctx)
+
+
+def _gateway_request(rest, method: str, *path: str, **kwargs):
+    from hopsworks_common.client.exceptions import RestAPIError  # noqa: PLC0415
+
+    try:
+        return rest._send_request(
+            method,
+            ["project", rest._project_id, "serving", "llmGateway", *path],
+            timeout=_TIMEOUT,
+            **kwargs,
+        )
+    except RestAPIError as exc:
+        status = getattr(exc.response, "status_code", None)
+        if status == RestAPIError.STATUS_CODE_NOT_FOUND:
+            raise click.ClickException(
+                "This Hopsworks cluster does not support LLM gateway access control."
+            ) from exc
+        if status == RestAPIError.STATUS_CODE_FORBIDDEN and method == "PUT":
+            raise click.ClickException(
+                "Only a Data owner of the project can change LLM gateway access."
+            ) from exc
+        raise click.ClickException(
+            f"Could not reach the LLM gateway: {exc.user_message or exc}"
+        ) from exc
+
+
+def _gateway_state(rest) -> dict:
+    gateway = _gateway_request(rest, "GET") or {}
+    if "ownerEnabled" not in gateway:
+        raise click.ClickException(
+            "This Hopsworks cluster does not support LLM gateway access control."
+        )
+    external = gateway.get("externalAccess")
+    if external is None:
+        access, reason = "unknown", None
+        message = "Hopsworks could not read the block state from the cluster."
+    elif external.get("blocked"):
+        access, reason = "off", external.get("reason")
+        message = _BLOCK_REASONS.get(reason, f"Blocked ({reason}).")
+    else:
+        access, reason, message = "on", None, None
+    urls = gateway.get("baseUrls") or {}
+    return {
+        "access": access,
+        "ownerEnabled": bool(gateway["ownerEnabled"]),
+        "reason": reason,
+        "message": message,
+        "baseUrls": {"openai": urls.get("openai"), "anthropic": urls.get("anthropic")},
+        "defaultModel": gateway.get("defaultModel"),
+    }
+
+
+def _print_state(state: dict) -> None:
+    if output.JSON_MODE:
+        output.print_json(state)
+        return
+    rows = [
+        ["Access", state["access"]],
+        ["Owner switch", "on" if state["ownerEnabled"] else "off"],
+    ]
+    if state["message"]:
+        reason = f"{state['reason']}: " if state["reason"] else ""
+        rows.append(["Blocked", reason + state["message"]])
+    rows += [
+        ["OpenAI base URL", state["baseUrls"]["openai"] or "-"],
+        ["Anthropic base URL", state["baseUrls"]["anthropic"] or "-"],
+    ]
+    if state["defaultModel"]:
+        rows.append(["Default model", state["defaultModel"]])
+    output.print_table(["FIELD", "VALUE"], rows)
+
+
+@gateway_group.command("status")
+@click.option("--project", help="Project to show; the active project when not given.")
+@click.pass_context
+def gateway_status(ctx: click.Context, project: str | None) -> None:
+    """Show whether the project can call external models, and the gateway's base URLs."""
+    _print_state(_gateway_state(_gateway_rest(ctx, project)))
+
+
+@gateway_group.command("access")
+@click.argument("state", type=click.Choice(["on", "off"]))
+@click.option("--project", help="Project to change; the active project when not given.")
+@click.pass_context
+def gateway_access(ctx: click.Context, state: str, project: str | None) -> None:
+    """Turn the project's access to external models on or off (Data owner only).
+
+    An administrator's block (credit, cap, metering, admin, budget) stays in force
+    whatever this switch says.
+    """
+    rest = _gateway_rest(ctx, project)
+    enabled = state == "on"
+    _gateway_request(
+        rest,
+        "PUT",
+        "externalAccess",
+        headers=_JSON,
+        data=json.dumps({"enabled": enabled}),
+    )
+    current = _gateway_state(rest)
+    if current["ownerEnabled"] != enabled:
+        raise click.ClickException(
+            f"Hopsworks still reads the owner switch as {'on' if current['ownerEnabled'] else 'off'}."
+        )
+    output.success("✓ Owner switch %s", state)
+    _print_state(current)
