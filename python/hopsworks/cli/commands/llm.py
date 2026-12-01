@@ -11,7 +11,7 @@ import json
 import sys
 
 import click
-from hopsworks.cli import auth, output, session
+from hopsworks.cli import output, session
 
 
 @click.group("llm")
@@ -20,8 +20,7 @@ def llm_group() -> None:
 
 
 def _login(ctx: click.Context):
-    cfg = session.require_auth(ctx)
-    auth.login(host=cfg.host or "", api_key_value=cfg.api_key, project=cfg.project)
+    session.get_project(ctx)
     from hopsworks_common import client  # noqa: PLC0415 - keeps `hops --help` light
 
     return client._get_instance()
