@@ -241,13 +241,19 @@ def _gateway_state(rest) -> dict:
         else:
             access, reason, message = "on", None, None
     urls = urls or {}
+    default = gateway.get("defaultModel") or {}
     return {
         "access": access,
         "ownerEnabled": owner,
         "reason": reason,
         "message": message,
         "baseUrls": {"openai": urls.get("openai"), "anthropic": urls.get("anthropic")},
-        "defaultModel": gateway.get("defaultModel"),
+        "defaultModel": (
+            {"source": default.get("source"), "id": default["id"]}
+            if default.get("id")
+            else None
+        ),
+        "defaultRoutable": bool(gateway.get("defaultRoutable")),
         "externalModels": [
             m["name"] for m in gateway.get("externalModels") or [] if m.get("name")
         ],
@@ -276,7 +282,10 @@ def _print_state(state: dict) -> None:
         ["Anthropic base URL", state["baseUrls"]["anthropic"] or "-"],
     ]
     if state["defaultModel"]:
-        rows.append(["Default model", state["defaultModel"]])
+        default = state["defaultModel"]
+        source = f" ({default['source']})" if default["source"] else ""
+        rows.append(["Default model", default["id"] + source])
+        rows.append(["Default routes", "yes" if state["defaultRoutable"] else "no"])
     rows.append(["External models", ", ".join(state["externalModels"]) or "-"])
     output.print_table(["FIELD", "VALUE"], rows)
 

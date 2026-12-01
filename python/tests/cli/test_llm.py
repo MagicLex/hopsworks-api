@@ -57,7 +57,9 @@ def _unreadable_block(**extra):
 
 def test_status_reads_the_project_gateway(rest):
     rest._send_request.return_value = _gateway(
-        defaultModel="hopsable-anthropic/x", externalModels=_MODELS
+        defaultModel={"source": "hopsable", "id": "claude-sonnet-5-5"},
+        defaultRoutable=True,
+        externalModels=_MODELS,
     )
 
     result = CliRunner().invoke(cli, ["llm", "gateway", "status"])
@@ -74,7 +76,8 @@ def test_status_reads_the_project_gateway(rest):
     assert rows["Owner switch"] == "on"
     assert rows["OpenAI base URL"] == _URLS["openai"]
     assert rows["Anthropic base URL"] == _URLS["anthropic"]
-    assert rows["Default model"] == "hopsable-anthropic/x"
+    assert "Default model       claude-sonnet-5-5 (hopsable)" in result.output
+    assert rows["Default routes"] == "yes"
     assert "Blocked" not in rows
     assert (
         "External models     hopsable-anthropic/claude-sonnet-5-5, hopsable-openai/gpt-5"
@@ -118,6 +121,7 @@ def test_status_json_names_the_block_and_its_message(rest, reason, owner, words)
     assert words in state["message"]
     assert state["baseUrls"] == _URLS
     assert state["defaultModel"] is None
+    assert state["defaultRoutable"] is False
 
 
 def test_status_when_hopsworks_cannot_read_the_block_says_unavailable(rest):
@@ -266,3 +270,19 @@ def test_llm_logs_in_through_the_session(rest):
     assert result.exit_code == 0, result.output
     session.get_project.assert_called_once()
     assert json.loads(result.output)[0]["hasKey"] is True
+
+
+def test_status_says_when_the_default_model_does_not_route(rest):
+    rest._send_request.return_value = _gateway(
+        defaultModel={"source": "own", "id": "m1"}, defaultRoutable=False
+    )
+
+    result = CliRunner().invoke(cli, ["--json", "llm", "gateway", "status"])
+
+    assert result.exit_code == 0, result.output
+    state = json.loads(result.output)
+    assert state["defaultModel"] == {"source": "own", "id": "m1"}
+    assert state["defaultRoutable"] is False
+    text = CliRunner().invoke(cli, ["llm", "gateway", "status"]).output
+    assert "m1 (own)" in text
+    assert "Default routes      no" in text
