@@ -1871,3 +1871,42 @@ def test_a_reason_ending_in_null_names_no_cause(reason):
 
 def test_a_reason_with_a_cause_is_kept():
     assert not serving_engine._no_reason("ImagePullBackOff: image not found")
+
+
+class TestRestartNotice:
+    """A save or rollback the backend had to restart for warns with the backend's notice."""
+
+    NOTICE = "The deployment restarts: the project's compute quota has no room."
+
+    def _engine(self, mocker, notice):
+        eng = serving_engine.ServingEngine.__new__(serving_engine.ServingEngine)
+        eng._serving_api = mocker.Mock()
+
+        def answer(deployment_instance, *args):
+            deployment_instance._notice = notice
+            return deployment_instance
+
+        eng._serving_api._put.side_effect = answer
+        eng._serving_api._rollback.side_effect = answer
+        return eng
+
+    @staticmethod
+    def _deployment():
+        import types
+
+        return types.SimpleNamespace(predictor=None, transformer=None, _notice=None)
+
+    def test_a_save_that_restarted_warns_with_the_notice(self, mocker):
+        eng = self._engine(mocker, self.NOTICE)
+
+        with pytest.warns(UserWarning, match="The deployment restarts") as warned:
+            eng._put_and_check(self._deployment())
+
+        assert [str(w.message) for w in warned] == [self.NOTICE]
+        assert warned[0].filename == __file__
+
+    def test_a_rollback_that_restarted_warns_with_the_notice(self, mocker):
+        eng = self._engine(mocker, self.NOTICE)
+
+        with pytest.warns(UserWarning, match="The deployment restarts"):
+            eng._rollback_and_check(self._deployment(), 1)
