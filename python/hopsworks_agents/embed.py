@@ -301,16 +301,30 @@ def _answer_text(response) -> str:
         doc = None
     text = ""
     if isinstance(doc, dict):
-        for key in ("detail", "errorMsg", "usrMsg", "message", "error"):
-            if isinstance(doc.get(key), str) and doc[key].strip():
-                text = doc[key].strip()
-                break
+        words = [_words(doc.get(key)) for key in ("detail", "errorMsg", "usrMsg", "message", "error")]
+        # Hopsworks wraps a predictor's refusal as 500 250007: errorMsg is generic, usrMsg holds the predictor's body.
+        text = ": ".join(dict.fromkeys(w for w in words if w))
     if not text and doc is None:
         text = (getattr(response, "text", "") or "").strip()
     text = " ".join(text.split())
     if not text:
         return "no answer body"
     return text if len(text) <= ANSWER_TEXT_MAX else text[: ANSWER_TEXT_MAX - 3] + "..."
+
+
+def _words(value) -> str:
+    """A refusal field's text; a field that is itself a JSON body gives its own detail or message."""
+    if not isinstance(value, str) or not value.strip():
+        return ""
+    try:
+        inner = json.loads(value)
+    except ValueError:
+        return value.strip()
+    if isinstance(inner, dict):
+        for key in ("detail", "message", "error"):
+            if isinstance(inner.get(key), str) and inner[key].strip():
+                return inner[key].strip()
+    return value.strip()
 
 
 def _retry_after(response) -> float:

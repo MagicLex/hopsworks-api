@@ -223,6 +223,22 @@ def test_a_refusal_carries_the_upstream_words_the_time_and_the_attempts(wire):
     assert "2 attempts: lex-embed did not answer: ConnectTimeoutError. Not retried." in text
 
 
+def test_a_wrapped_predictor_refusal_keeps_the_predictor_words(wire):
+    body = {
+        "errorCode": 250007,
+        "errorMsg": "Serving instance internal error",
+        "usrMsg": '{"detail":"lex-embed did not answer: NewConnectionError"}',
+    }
+    wire.script.append(_response(500, body))
+    with pytest.raises(embed.EmbedError) as caught:
+        embed.embed_query("q")
+    assert (
+        "HTTP 500 after " in str(caught.value)
+        and "1 attempt: Serving instance internal error: "
+        "lex-embed did not answer: NewConnectionError. Not retried." in str(caught.value)
+    )
+
+
 def test_a_long_refusal_is_cut_to_its_bound(wire):
     wire.script.append(_response(500, {"errorMsg": "x" * 1000}))
     with pytest.raises(embed.EmbedError) as caught:
