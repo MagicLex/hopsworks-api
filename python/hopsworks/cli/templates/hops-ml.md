@@ -92,11 +92,13 @@ independent.
 - **Data.** See *Data sources* below; documents or files for retrieval count as a source.
 - **An app to try the agent?** Yes (recommended) or no. Record
   `app={wanted: <yes|no>, kind: chat, status: pending}`.
-- **Which LLM?** Run `hops deployment list` and offer any LLM deployment it shows first, then a
-  provider endpoint (OpenAI, Anthropic, or another OpenAI-compatible URL) whose key is stored as a
-  project secret: ask the secret's name, never the key. Record
-  `inference={mode: agent, agent: {llm: <{deployment: <name>} or {endpoint: <url>, model: <name>,
-  api_key_secret: <name>}>}, status: pending}`.
+- **Which LLM?** Run `hops deployment list` and offer any LLM deployment it shows first, then the
+  project's LLM gateway when `hops llm gateway status` shows `Access: on` (its base URL and model,
+  authenticated with the project's API key: no provider key to ask), then a provider endpoint
+  (OpenAI, Anthropic, or another OpenAI-compatible URL) only if the user wants their own key,
+  stored as a project secret: ask the secret's name, never the key. Record
+  `inference={mode: agent, agent: {llm: <{deployment: <name>} or {gateway: <model>} or
+  {endpoint: <url>, model: <name>, api_key_secret: <name>}>}, status: pending}`.
   Agentic systems are captured in full but v1 builds none of them: say so in one line at the end.
 
 ### Data sources
