@@ -105,6 +105,8 @@ def test_status_json_lists_the_external_model_names(rest):
         ("metering", True, "metering is behind"),
         ("admin", True, "administrator"),
         ("budget", True, "budget"),
+        ("hold", True, "account or billing check is pending"),
+        ("setup", True, "being set up"),
         ("off", False, "turned access off"),
     ],
 )
@@ -122,6 +124,59 @@ def test_status_json_names_the_block_and_its_message(rest, reason, owner, words)
     assert state["baseUrls"] == _URLS
     assert state["defaultModel"] is None
     assert state["defaultRoutable"] is False
+
+
+@pytest.mark.parametrize(
+    ("reason", "key"),
+    [
+        ("admin", "operator"),
+        ("budget", "operator"),
+        ("credit", "platform"),
+        ("cap", "platform"),
+        ("metering", "platform"),
+        ("hold", "platform"),
+        ("setup", "setup"),
+        ("off", "owner"),
+    ],
+)
+def test_status_names_the_key_holding_the_block(rest, reason, key):
+    gateway = _gateway(True, reason, reason != "off")
+    gateway["externalAccess"].update(
+        {k: None for k in ("operator", "platform", "setup", "owner")} | {key: reason}
+    )
+    rest._send_request.return_value = gateway
+
+    state = json.loads(
+        CliRunner().invoke(cli, ["llm", "gateway", "status", "--json"]).output
+    )
+    text = CliRunner().invoke(cli, ["llm", "gateway", "status"])
+
+    assert state["heldBy"] == key
+    assert state["reason"] == reason
+    assert f"{reason} ({key}): " in text.output
+
+
+def test_status_with_several_keys_names_the_one_in_force(rest):
+    gateway = _gateway(True, "hold", True)
+    gateway["externalAccess"].update(
+        {"operator": "budget", "platform": "hold", "setup": None, "owner": "off"}
+    )
+    rest._send_request.return_value = gateway
+
+    result = CliRunner().invoke(cli, ["llm", "gateway", "status", "--json"])
+
+    assert json.loads(result.output)["heldBy"] == "platform"
+
+
+def test_status_reads_an_older_answer_without_keys(rest):
+    rest._send_request.return_value = _gateway(True, "credit", True)
+
+    text = CliRunner().invoke(cli, ["llm", "gateway", "status"])
+
+    assert text.exit_code == 0, text.output
+    assert "credit: The project's credit is used up." in text.output
+    json_out = CliRunner().invoke(cli, ["llm", "gateway", "status", "--json"])
+    assert json.loads(json_out.output)["heldBy"] is None
 
 
 def test_status_when_hopsworks_cannot_read_the_block_says_unavailable(rest):
