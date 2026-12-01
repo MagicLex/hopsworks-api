@@ -8,8 +8,8 @@ Classification: ROC curve, precision-recall curve, confusion matrix at the 0.5
 threshold, calibration, score distribution per class. Regression: predicted against
 actual, residuals. Both: feature importance, when the model exposes it.
 
-The look is hops-design's: the accent for the model's series, greys for references
-and comparison, no top or right spine, a light grid, muted labels.
+The look is hops-design's chart rules: the focus colour for the model's series, grey for
+references and comparison, no top or right spine, a light grid, muted labels.
 """
 
 from __future__ import annotations
@@ -22,9 +22,10 @@ import numpy as np
 
 _logger = logging.getLogger(__name__)
 
-ACCENT = "#1eb182"
-CONTEXT = "#a0a0a0"
-LIGHT = "#cbcbcb"
+# hops-design "Chart colours": each at 3:1 or more on white, each pair apart under colour blindness.
+ACCENT = "#1b7d5e"
+CONTEXT = "#8a8a8a"
+SERIES = "#186781"
 _STYLE = {
     "font.family": ["Inter", "DejaVu Sans", "sans-serif"],
     "font.size": 10,
@@ -205,7 +206,7 @@ def save_charts(
     y = np.asarray(y_true, dtype=float).ravel()
     p = np.asarray(y_pred, dtype=float).ravel()
     try:
-        cycle = matplotlib.cycler(color=[ACCENT, CONTEXT, LIGHT])
+        cycle = matplotlib.cycler(color=[ACCENT, CONTEXT, SERIES])
         with plt.rc_context({**_STYLE, "axes.prop_cycle": cycle}):
             if task == "classification":
                 _classification(plt, y, p, out)

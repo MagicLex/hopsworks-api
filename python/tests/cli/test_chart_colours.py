@@ -1,0 +1,104 @@
+"""The hops-design chart colours meet the rules hops-design states for them.
+
+Every chart colour reaches 3:1 on its background (WCAG 2.2, SC 1.4.11), and each pair differs
+by OKLab deltaE 8 or more (x100 scale) in normal, protan and deutan vision, simulated with the
+severity 1.0 matrices of Machado, Oliveira, Fernandes (IEEE TVCG 15(6), 2009). The skeleton's
+chart-theme.js, its app.css and the hops-design table hold the same values.
+"""
+
+from __future__ import annotations
+
+import itertools
+import re
+from pathlib import Path
+
+import pytest
+
+
+SKILLS = Path(__file__).resolve().parents[2] / "hopsworks" / "skills" / "dashboards"
+THEME = SKILLS / "hops-app" / "references" / "app_skeleton" / "static" / "chart-theme.js"
+CSS = SKILLS / "hops-app" / "references" / "app_skeleton" / "static" / "app.css"
+DESIGN = SKILLS / "hops-design" / "SKILL.md"
+
+CVD = {
+    "normal": None,
+    "protan": [[0.152286, 1.052583, -0.204868], [0.114503, 0.786281, 0.099216], [-0.003882, -0.048116, 1.051998]],
+    "deutan": [[0.367322, 0.860646, -0.227968], [0.280085, 0.672501, 0.047413], [-0.011820, 0.042940, 0.968881]],
+}
+
+
+def _linear(hex_colour: str) -> list[float]:
+    out = []
+    for i in (1, 3, 5):
+        c = int(hex_colour[i : i + 2], 16) / 255
+        out.append(c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4)
+    return out
+
+
+def _contrast(a: str, b: str) -> float:
+    la, lb = (sum(w * c for w, c in zip((0.2126, 0.7152, 0.0722), _linear(x))) for x in (a, b))
+    hi, lo = max(la, lb), min(la, lb)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def _oklab(rgb: list[float]) -> tuple[float, float, float]:
+    r, g, b = rgb
+    lms = (
+        0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b,
+        0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b,
+        0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b,
+    )
+    l, m, s = (x ** (1 / 3) for x in lms)
+    return (
+        0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+        1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+        0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s,
+    )
+
+
+def _delta_e(a: str, b: str, matrix) -> float:
+    def seen(hex_colour):
+        rgb = _linear(hex_colour)
+        if matrix is None:
+            return _oklab(rgb)
+        return _oklab([min(1.0, max(0.0, sum(matrix[i][j] * rgb[j] for j in range(3)))) for i in range(3)])
+
+    return 100 * sum((x - y) ** 2 for x, y in zip(seen(a), seen(b))) ** 0.5
+
+
+def _design_table() -> dict[str, tuple[str, str]]:
+    """Token name to (light, dark) from the hops-design "Chart colours" table."""
+    rows = re.findall(r"^\| (chart [a-z0-9 ]+|danger) \| `(#[0-9a-f]{6})` \| `(#[0-9a-f]{6})` \|", DESIGN.read_text(), re.M)
+    return {name: (light, dark) for name, light, dark in rows}
+
+
+def test_design_table_lists_every_chart_colour():
+    assert set(_design_table()) == {"chart focus", "chart context", "chart series 1", "chart series 2", "danger"}
+
+
+@pytest.mark.parametrize(
+    ("column", "background"), [(0, "#ffffff"), (0, "#f5f5f5"), (1, "#171717"), (1, "#262626")]
+)
+def test_chart_colours_reach_3_to_1(column, background):
+    for name, values in _design_table().items():
+        assert _contrast(values[column], background) >= 3.0, name
+
+
+@pytest.mark.parametrize("column", [0, 1])
+def test_chart_colour_pairs_stay_apart_in_colour_blind_vision(column):
+    colours = {name: values[column] for name, values in _design_table().items()}
+    for (a, ca), (b, cb) in itertools.combinations(colours.items(), 2):
+        for vision, matrix in CVD.items():
+            assert _delta_e(ca, cb, matrix) >= 8.0, f"{a} and {b} in {vision} vision"
+
+
+def test_skeleton_uses_the_design_values():
+    table = {name: light for name, (light, _) in _design_table().items()}
+    theme = THEME.read_text()
+    assert f'focus: "{table["chart focus"]}"' in theme
+    assert f'context: "{table["chart context"]}"' in theme
+    assert f'series: ["{table["chart series 1"]}", "{table["chart series 2"]}"]' in theme
+    assert f'danger: "{table["danger"]}"' in theme
+    css = CSS.read_text()
+    for var, name in [("focus", "chart focus"), ("context", "chart context"), ("series-1", "chart series 1"), ("series-2", "chart series 2")]:
+        assert f"--chart-{var}: {table[name]};" in css
