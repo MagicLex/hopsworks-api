@@ -52,6 +52,17 @@ def schema_from_data_source(feature_group) -> list[feature.Feature]:
             " Check that the source returns data, or pass the schema"
             " explicitly as `features`."
         )
+    # A schema read from no row holds only the columns the source declares, and a
+    # feature group freezes it: later runs would drop every other column.
+    if data.sampled_rows == 0:
+        data_source = feature_group.data_source
+        connector = data_source.storage_connector
+        name = getattr(connector, "name", None) or "The data source"
+        table = data_source.table or source
+        raise FeatureStoreException(
+            f"{name} returned no row for {table}, so its columns are not known."
+            " Ingest it once it has rows."
+        )
     return [
         feature.Feature.from_response_json(feat) if isinstance(feat, dict) else feat
         for feat in data.features

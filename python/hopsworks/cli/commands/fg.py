@@ -1083,12 +1083,14 @@ def fg_ingest(
             statistics,
         )
         execution = _run_ingest(fg, wait)
+        rows = _report_rows(fg, execution, wait)
     if output.JSON_MODE:
         output.print_json(
             {
                 **_fg_to_dict(fg),
                 "job": fg.sink_job.name,
                 "execution": _execution_dict(execution),
+                "rows": rows,
             }
         )
 
@@ -1167,6 +1169,29 @@ def _run_ingest(fg, wait: bool):
     from hopsworks.cli.commands import job as job_cmd  # noqa: PLC0415 - job imports fg
 
     return job_cmd._run(fg.sink_job, fg.sink_job.name, wait, "run")
+
+
+def _report_rows(fg, execution, wait: bool) -> int | None:
+    """The rows a waited, successful ingestion loaded, said once; None when the backend gives no count."""
+    if not wait or execution is None or getattr(execution, "success", None) is not True:
+        return None
+    rows = getattr(execution, "total_ingested_records", None)
+    if rows is None:
+        # The wait may return an execution read before the job wrote its count.
+        try:
+            for fresh in fg.sink_job.get_executions() or []:
+                if fresh.id == execution.id:
+                    rows = fresh.total_ingested_records
+                    break
+        except Exception:  # noqa: BLE001
+            rows = None
+    if rows is None:
+        return None
+    if rows > 0:
+        output.success("✓ Loaded %d rows into %s v%s", rows, fg.name, fg.version)
+    else:
+        output.warn("Loaded 0 rows into %s v%s", fg.name, fg.version)
+    return rows
 
 
 def _execution_dict(execution):

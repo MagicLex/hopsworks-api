@@ -44,6 +44,7 @@ class DataSourceData:
         schema_fetch_logs: str = "",
         supported_resources: list[str] | None = None,
         column_metadata: list[dict[str, Any]] | None = None,
+        sampled_rows: int | None = None,
         **kwargs,
     ):
         # The backend returns features as raw JSON dicts and from_response_json passes
@@ -69,6 +70,7 @@ class DataSourceData:
         self._schema_fetch_logs = schema_fetch_logs
         self._supported_resources = supported_resources if supported_resources else []
         self._column_metadata = column_metadata if column_metadata else []
+        self._sampled_rows = sampled_rows
 
     @staticmethod
     def _rename_warning(names: list[str], examples: int = 3) -> str | None:
@@ -94,9 +96,13 @@ class DataSourceData:
             f" underscores): {shown}{f', and {more} more' if more > 0 else ''}."
         )
         if collisions:
-            message += " These become one feature name: " + "; ".join(
-                f"{', '.join(cols)} to {f}" for f, cols in collisions.items()
-            ) + "."
+            message += (
+                " These become one feature name: "
+                + "; ".join(
+                    f"{', '.join(cols)} to {f}" for f, cols in collisions.items()
+                )
+                + "."
+            )
         return message
 
     @staticmethod
@@ -169,3 +175,9 @@ class DataSourceData:
     def column_metadata(self) -> list[dict[str, Any]]:
         """SQL Server tables only: each source column with its `name`, `source_type`, and whether it is a FILESTREAM column (`file_stream`), can be stored as files (`file_candidate`) and is stored as files in this read (`file`)."""
         return self._column_metadata
+
+    @public
+    @property
+    def sampled_rows(self) -> int | None:
+        """Number of rows the schema was read from, or `None` when the backend does not report it."""
+        return self._sampled_rows
