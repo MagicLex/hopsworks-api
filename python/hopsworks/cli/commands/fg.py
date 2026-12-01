@@ -1127,6 +1127,13 @@ def _ingest(
             )
             fg.save()
     except Exception as exc:  # noqa: BLE001
+        if "Sink cannot be enabled for storage connector type" in str(exc):
+            raise click.ClickException(
+                f"Hopsworks does not ingest from this data source: {exc} "
+                "Mount it instead: `hops fg create-external <name> --connector "
+                "<data source>` with --path and --data-format (a file source) or "
+                "--query (a database)."
+            ) from exc
         raise click.ClickException(f"Could not create feature group: {exc}") from exc
     output.success(
         "✓ Created feature group %s v%s, ingestion job %s",
