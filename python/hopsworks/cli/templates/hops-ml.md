@@ -93,7 +93,8 @@ independent.
 - **An app to try the agent?** Yes (recommended) or no. Record
   `app={wanted: <yes|no>, kind: chat, status: pending}`.
 - **Which LLM?** Run `hops deployment list` and offer any LLM deployment it shows first, then the
-  project's LLM gateway when `hops llm gateway status` shows `Access: on` (its base URL and model,
+  project's LLM gateway when `hops llm gateway status` shows `Access: on` (its base URL and a model
+  from its `External models`, or `default` when it shows a `Default model`,
   authenticated with the project's API key: no provider key to ask), then a provider endpoint
   (OpenAI, Anthropic, or another OpenAI-compatible URL) only if the user wants their own key,
   stored as a project secret: ask the secret's name, never the key. Record

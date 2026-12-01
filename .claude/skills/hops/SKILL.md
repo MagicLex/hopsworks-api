@@ -189,13 +189,13 @@ hops job delete <name> --yes
 ## LLM gateway
 
 ```bash
-hops llm gateway status [--project <name>] [--json]   # access, block reason, base URLs, default model
+hops llm gateway status [--project <name>] [--json]   # access, block reason, base URLs, default model, external models
 hops llm gateway access on|off [--project <name>]     # Data owner only
 ```
 
-To call a model from a deployed app, agent or job, use the project's LLM gateway: the base URL (`baseUrls.openai` for OpenAI clients, `baseUrls.anthropic` for Anthropic clients) and the model from `hops llm gateway status`, or, inside the workload, the injected `HOPSWORKS_LLM_OPENAI_BASE_URL`, `HOPSWORKS_LLM_ANTHROPIC_BASE_URL` and `HOPSWORKS_LLM_MODEL`. Authenticate with the project's API key (`SERVING_API_KEY` inside the workload). Never ask the user for a provider key unless they want to use their own.
+To call a model from a deployed app, agent or job, use the project's LLM gateway: the base URL (`baseUrls.openai` for OpenAI clients, `baseUrls.anthropic` for Anthropic clients) and a model from `hops llm gateway status` (one of its `External models`, or `default` when it shows a `Default model`), or, inside the workload, the injected `HOPSWORKS_LLM_OPENAI_BASE_URL`, `HOPSWORKS_LLM_ANTHROPIC_BASE_URL` and `HOPSWORKS_LLM_MODEL`. Authenticate with the project's API key (`SERVING_API_KEY` inside the workload). These variables exist where Hopsworks injects them. Where one is missing, take the base URL from `hops llm gateway status` and pass the project's API key as a project secret, read in the workload with `hopsworks.get_secrets_api().get_secret("<name>").value`. Never ask the user for a provider key unless they want to use their own.
 
-`Access: off` names its reason: `off` is the Data owner's switch (`access on` turns it back on); `credit`, `cap`, `metering`, `admin` and `budget` are set by the platform and stay in force whatever the switch says. A 403 on `access` means the caller is not a Data owner; "does not support" means the cluster has no access switch.
+`Access: off` names its reason: `off` is the Data owner's switch (`access on` turns it back on); `credit`, `cap`, `metering`, `admin` and `budget` are set by the platform and stay in force whatever the switch says. `Access: unavailable` means Hopsworks could not read the block: run `status` again. A 403 on `access` means the caller is not the project's Data owner or the API key lacks the SERVING scope; "does not support" means the cluster has no access switch.
 
 ## Storage Connectors
 
