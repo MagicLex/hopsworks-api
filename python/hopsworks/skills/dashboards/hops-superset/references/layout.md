@@ -23,19 +23,26 @@ Node types used in `position_json`:
 
 ## Look
 
-Follow [hops-design](../../hops-design/SKILL.md): flat, light, the Hopsworks green
-for the primary series only.
+Follow [hops-design](../../hops-design/SKILL.md), its Charts rules included: flat, light,
+the focus colour for the one series a chart is about, grey for the rest.
 
 - One `HEADER` with the dashboard's name. A `MARKDOWN` cell only for a one-line
   note the charts cannot show (a data caveat, a link); no intro text, no filler. A
   cell's text runs its full width: no `max-width` in the markdown or the dashboard `css`.
 - Key figures first, as one row of `big_number_total` charts with a short
   `subheader`; then the charts that answer the dashboard's questions; tables last.
-- Title each chart with the question it answers. `show_legend` only when a chart has
-  more than one series.
-- Series colors in the dashboard's `json_metadata`: `label_colors` maps the primary
-  metric to `#1EB182` and comparison series to greys (`#A0A0A0`, `#CBCBCB`); a
-  threshold breach is the only red.
+- A Superset chart's data changes under its title, so it titles the question it answers
+  ("Is risk going up?") and the number that answers it sits in the key figures row above.
+  `y_axis_title` carries the unit (`Average risk, %`).
+- Bars from zero (`"truncateYAxis": False`), each with its value (`"show_value": True`);
+  ranking bars sorted by value. `show_legend` only when a chart has more than one series.
+- No pie or donut for a ranking or a comparison: sorted bars. A pie only for the parts of
+  one total, five slices at most, each labelled (`"label_type": "key_value"`).
+- Series colors in the dashboard's `json_metadata`: `label_colors` maps the focus metric
+  to `#1b7d5e`, comparison series to `#8a8a8a`, two equal series to `#186781` and
+  `#8449bb`; a threshold breach is the only red (`#e7000b`).
+- Every chart's numbers stay one click away: Superset's "View as table" does it; never
+  hide them with `css`.
 - `css` on the dashboard (`create_dashboard(..., css=...)`) for anything the params
   do not cover, kept short: `.dashboard-component { box-shadow: none; }` removes
   the card shadows.
