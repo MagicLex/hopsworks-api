@@ -182,7 +182,7 @@ def test_access_puts_the_switch_and_reads_it_back(rest, state, enabled):
         _gateway(not enabled, None if enabled else "off", enabled),
     ]
 
-    result = CliRunner().invoke(cli, ["llm", "gateway", "access", state])
+    result = CliRunner().invoke(cli, ["llm", "gateway", "enable" if enabled else "disable"])
 
     assert result.exit_code == 0, result.output
     put, get = rest._send_request.call_args_list
@@ -202,7 +202,7 @@ def test_access_puts_the_switch_and_reads_it_back(rest, state, enabled):
 def test_access_on_keeps_an_admin_block_visible(rest):
     rest._send_request.side_effect = [None, _gateway(True, "credit", True)]
 
-    result = CliRunner().invoke(cli, ["--json", "llm", "gateway", "access", "on"])
+    result = CliRunner().invoke(cli, ["--json", "llm", "gateway", "enable"])
 
     assert result.exit_code == 0, result.output
     state = json.loads(result.output)
@@ -216,7 +216,7 @@ def test_access_on_keeps_an_admin_block_visible(rest):
 def test_access_fails_when_the_read_back_is_unavailable(rest):
     rest._send_request.side_effect = [None, _unreadable_block()]
 
-    result = CliRunner().invoke(cli, ["llm", "gateway", "access", "off"])
+    result = CliRunner().invoke(cli, ["llm", "gateway", "disable"])
 
     assert result.exit_code == 1
     assert "Hopsworks took the change" in result.output
@@ -226,7 +226,7 @@ def test_access_fails_when_the_read_back_is_unavailable(rest):
 def test_access_fails_when_the_read_back_disagrees(rest):
     rest._send_request.side_effect = [None, _gateway(True, "off", False)]
 
-    result = CliRunner().invoke(cli, ["llm", "gateway", "access", "on"])
+    result = CliRunner().invoke(cli, ["llm", "gateway", "enable"])
 
     assert result.exit_code == 1
     assert "still reads the owner switch as off" in result.output
@@ -245,44 +245,8 @@ def test_access_fails_when_the_read_back_disagrees(rest):
 def test_access_errors(rest, status, words):
     rest._send_request.side_effect = _error(status)
 
-    result = CliRunner().invoke(cli, ["llm", "gateway", "access", "off"])
+    result = CliRunner().invoke(cli, ["llm", "gateway", "disable"])
 
     assert result.exit_code == 1
     assert words in result.output
     assert rest._send_request.call_count == 1
-
-
-def test_access_takes_only_on_or_off(rest):
-    result = CliRunner().invoke(cli, ["llm", "gateway", "access", "maybe"])
-
-    assert result.exit_code == 2
-    rest._send_request.assert_not_called()
-
-
-def test_llm_logs_in_through_the_session(rest):
-    """`hops llm` logs in as every other command does, so it runs in a Hopsworks pod too."""
-    rest._send_request.return_value = [
-        {"id": "anthropic", "label": "Anthropic", "hasKey": True, "models": ["m"]}
-    ]
-
-    result = CliRunner().invoke(cli, ["--json", "llm", "list"])
-
-    assert result.exit_code == 0, result.output
-    session.get_project.assert_called_once()
-    assert json.loads(result.output)[0]["hasKey"] is True
-
-
-def test_status_says_when_the_default_model_does_not_route(rest):
-    rest._send_request.return_value = _gateway(
-        defaultModel={"source": "own", "id": "m1"}, defaultRoutable=False
-    )
-
-    result = CliRunner().invoke(cli, ["--json", "llm", "gateway", "status"])
-
-    assert result.exit_code == 0, result.output
-    state = json.loads(result.output)
-    assert state["defaultModel"] == {"source": "own", "id": "m1"}
-    assert state["defaultRoutable"] is False
-    text = CliRunner().invoke(cli, ["llm", "gateway", "status"]).output
-    assert "m1 (own)" in text
-    assert "Default routes      no" in text

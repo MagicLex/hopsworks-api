@@ -219,7 +219,7 @@ hops job delete <name> --yes
 
 ```bash
 hops llm gateway status [--project <name>] [--json]   # access, block reason, base URLs, default model, external models
-hops llm gateway access on|off [--project <name>]     # Data owner only
+hops llm gateway enable|disable [--project <name>]    # Data owner only
 ```
 
 To call a model from a deployed app, agent or job, use the project's LLM gateway: the base URL (`baseUrls.openai` for OpenAI clients, `baseUrls.anthropic` for Anthropic clients) and a model from `hops llm gateway status` (one of its `External models`, or `default` when it shows a `Default model` and `Default routes: yes`), or, inside the workload, the injected `HOPSWORKS_LLM_OPENAI_BASE_URL`, `HOPSWORKS_LLM_ANTHROPIC_BASE_URL` and `HOPSWORKS_LLM_MODEL`. Authenticate with the project's API key (`SERVING_API_KEY` inside the workload). These variables exist where Hopsworks injects them. Where one is missing, take the base URL from `hops llm gateway status` and pass the project's API key as a project secret, read in the workload with `hopsworks.get_secrets_api().get_secret("<name>").value`. Never ask the user for a provider key unless they want to use their own.

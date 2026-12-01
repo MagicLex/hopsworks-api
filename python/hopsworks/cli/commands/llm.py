@@ -54,7 +54,7 @@ def _provider(rest, provider: str) -> dict:
 def _stdin_key() -> str:
     if sys.stdin.isatty():
         raise click.ClickException(
-            "Pipe the key on stdin, for example: hops llm set-key anthropic < key.txt"
+            "Pipe the key on stdin, for example: hops llm set anthropic < key.txt"
         )
     key = sys.stdin.read().strip()
     if not key:
@@ -89,10 +89,10 @@ def llm_list(ctx: click.Context) -> None:
     )
 
 
-@llm_group.command("set-key")
+@llm_group.command("set")
 @click.argument("provider")
 @click.pass_context
-def llm_set_key(ctx: click.Context, provider: str) -> None:
+def llm_set(ctx: click.Context, provider: str) -> None:
     """Test the key on stdin with PROVIDER, then save it as your secret."""
     key = _stdin_key()
     rest = _login(ctx)
@@ -126,7 +126,10 @@ def llm_set_key(ctx: click.Context, provider: str) -> None:
 @click.argument("provider")
 @click.pass_context
 def llm_test(ctx: click.Context, provider: str) -> None:
-    """Test the saved key of PROVIDER with the provider (no tokens spent where it lists models)."""
+    """Test the saved key of PROVIDER with the provider.
+
+    No tokens are spent where the provider lists models.
+    """
     rest = _login(ctx)
     p = _provider(rest, provider)
     verdict = rest._send_request(
@@ -146,11 +149,11 @@ def llm_test(ctx: click.Context, provider: str) -> None:
         )
 
 
-@llm_group.command("remove-key")
+@llm_group.command("remove")
 @click.argument("provider")
 @click.option("--yes", is_flag=True, help="Remove without asking.")
 @click.pass_context
-def llm_remove_key(ctx: click.Context, provider: str, yes: bool) -> None:
+def llm_remove(ctx: click.Context, provider: str, yes: bool) -> None:
     """Delete the saved key of PROVIDER (the terminal's too)."""
     rest = _login(ctx)
     p = _provider(rest, provider)
@@ -177,13 +180,13 @@ _BLOCK_REASONS = {
     "metering": "Usage metering is behind; calls resume once it catches up.",
     "admin": "A cluster administrator blocked external model calls.",
     "budget": "The project reached its budget.",
-    "off": "A Data owner of the project turned access off. `hops llm gateway access on` turns it on.",
+    "off": "A Data owner of the project turned access off. `hops llm gateway enable` turns it on.",
 }
 
 
 @llm_group.group("gateway")
 def gateway_group() -> None:
-    """The project's LLM gateway: access to external provider models and its base URLs."""
+    """The project's LLM gateway and its base URLs."""
 
 
 def _gateway_rest(ctx: click.Context, project: str | None):
@@ -294,22 +297,13 @@ def _print_state(state: dict) -> None:
 @click.option("--project", help="Project to show; the active project when not given.")
 @click.pass_context
 def gateway_status(ctx: click.Context, project: str | None) -> None:
-    """Show whether the project can call external models, the gateway's base URLs and its models."""
+    """Show external model access, base URLs and models."""
     _print_state(_gateway_state(_gateway_rest(ctx, project)))
 
 
-@gateway_group.command("access")
-@click.argument("state", type=click.Choice(["on", "off"]))
-@click.option("--project", help="Project to change; the active project when not given.")
-@click.pass_context
-def gateway_access(ctx: click.Context, state: str, project: str | None) -> None:
-    """Turn the project's access to external models on or off (Data owner only).
-
-    An administrator's block (credit, cap, metering, admin, budget) stays in force
-    whatever this switch says.
-    """
+def _set_access(ctx: click.Context, enabled: bool, project: str | None) -> None:
+    state = "on" if enabled else "off"
     rest = _gateway_rest(ctx, project)
-    enabled = state == "on"
     _gateway_request(
         rest,
         "PUT",
@@ -329,3 +323,23 @@ def gateway_access(ctx: click.Context, state: str, project: str | None) -> None:
         )
     output.success("✓ Owner switch %s", state)
     _print_state(current)
+
+
+@gateway_group.command("enable")
+@click.option("--project", help="Project to change; the active project when not given.")
+@click.pass_context
+def gateway_enable(ctx: click.Context, project: str | None) -> None:
+    """Turn on external model access (Data owner only).
+
+    An administrator's block (credit, cap, metering, admin, budget) stays in force
+    whatever this switch says.
+    """
+    _set_access(ctx, True, project)
+
+
+@gateway_group.command("disable")
+@click.option("--project", help="Project to change; the active project when not given.")
+@click.pass_context
+def gateway_disable(ctx: click.Context, project: str | None) -> None:
+    """Turn off external model access (Data owner only)."""
+    _set_access(ctx, False, project)
