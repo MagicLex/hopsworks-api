@@ -186,6 +186,17 @@ hops job unschedule <name>
 hops job delete <name> --yes
 ```
 
+## LLM gateway
+
+```bash
+hops llm gateway status [--project <name>] [--json]   # access, block reason, base URLs, default model
+hops llm gateway access on|off [--project <name>]     # Data owner only
+```
+
+To call a model from a deployed app, agent or job, use the project's LLM gateway: the base URL (`baseUrls.openai` for OpenAI clients, `baseUrls.anthropic` for Anthropic clients) and the model from `hops llm gateway status`, or, inside the workload, the injected `HOPSWORKS_LLM_OPENAI_BASE_URL`, `HOPSWORKS_LLM_ANTHROPIC_BASE_URL` and `HOPSWORKS_LLM_MODEL`. Authenticate with the project's API key (`SERVING_API_KEY` inside the workload). Never ask the user for a provider key unless they want to use their own.
+
+`Access: off` names its reason: `off` is the Data owner's switch (`access on` turns it back on); `credit`, `cap`, `metering`, `admin` and `budget` are set by the platform and stay in force whatever the switch says. A 403 on `access` means the caller is not a Data owner; "does not support" means the cluster has no access switch.
+
 ## Storage Connectors
 
 ```bash
