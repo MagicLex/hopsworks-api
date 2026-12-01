@@ -4067,8 +4067,11 @@ def _test_connector(ctx: click.Context, body: dict[str, Any]) -> None:
         raise click.ClickException(
             f"Could not connect to data source '{body.get('name', '?')}': {message or 'no output'}"
         )
+    # An agent read a passing test as the create and previewed a source that did not exist yet.
     output.success(
-        "✓ Connection to %s works%s", body["name"], f": {message}" if message else ""
+        "✓ Connection to %s works%s. Nothing was created: run the same command without --test to create it.",
+        body["name"],
+        f": {message}" if message else "",
     )
 
 
