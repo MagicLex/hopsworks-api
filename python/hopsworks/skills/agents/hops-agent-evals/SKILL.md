@@ -13,7 +13,7 @@ Three loops, cheapest first:
 3. **Failure analysis** — a model triages every negative signal (thumbs-down, tool errors, timeouts, judge failures), reads the agent's source, groups failures into clusters and proposes fixes; a person promotes a cluster into a regression task.
 
 ## Contract
-- **Input:** a running, traced agent deployment; for suites, tasks with expectations; for judges, an LLM provider key stored as a project secret and named by `api_key_env`.
+- **Input:** a running, traced agent deployment; for suites, tasks with expectations; for judges, a model: the project's LLM gateway (no key to ask for), or a provider key stored as a project secret and named by `api_key_env` when the user wants their own.
 - **Output:** runs with trial results and metrics, feedback and triage on traces, failure clusters, and a standing `<agent>_feedback_regressions` suite.
 - **Pre-condition:** the agent speaks the agent protocol (`AgentApp`) so trials can be correlated to traces; sandboxed suites need the agent to honour `in_evaluation()` in its writing tools (or a dedicated deployment with `EVAL_MODE=true`).
 
@@ -28,9 +28,9 @@ agents.suites.list(); agents.runs.list(agent.id)
 ```
 
 ## Ask the user (only when state is ambiguous)
-- **What "good" means.** Exact strings and tool calls (deterministic checks) or a rubric (LLM judge)? A judge needs a provider and a key; deterministic checks need expectations per task.
+- **What "good" means.** Exact strings and tool calls (deterministic checks) or a rubric (LLM judge)? A judge needs a model, the project's LLM gateway unless the user wants their own provider key; deterministic checks need expectations per task.
 - **Read-only or sandboxed.** A suite whose tasks make the agent write (refunds, tickets) must be `sandboxed`; the agent must skip real writes under evaluation.
-- **Provider for judges and analysis.** `anthropic`, `openai`, `google`, `mistral`, `fireworks`, `groq`, `deepseek`, `xai` or `custom` (any OpenAI-compatible endpoint with `base_url`, optional `headers`).
+- **Provider for judges and analysis.** The project's LLM gateway by default (see **The judge's key**); ask only when the user wants their own key: `anthropic`, `openai`, `google`, `mistral`, `fireworks`, `groq`, `deepseek`, `xai` or `custom` (any OpenAI-compatible endpoint with `base_url`, optional `headers`).
 - **Schedule.** Run suites on demand, on every deployment update (`run_on_update`, the canary), or from the per-agent evaluation job on a cron.
 
 ## 1. Suites: author, publish, run
@@ -43,8 +43,10 @@ agent = agents.get_agent("refunds_agent")     # the deployment these are written
 suite = agents.suites.create(
     "Refunds",
     checks=[
-        check("llm_judge", "quality", provider="anthropic", model="claude-sonnet-5-5",
-              api_key_env="ANTHROPIC_API_KEY",
+        check("llm_judge", "quality", provider="anthropic",
+              model="<model>",                  # from `hops llm gateway status`, or HOPSWORKS_LLM_MODEL
+              base_url="<anthropic base URL>",  # baseUrls.anthropic, or HOPSWORKS_LLM_ANTHROPIC_BASE_URL
+              api_key_env="SERVING_API_KEY",    # the project's API key, injected into jobs
               criteria=["Answers the question", "Uses the customer key the user gave"]),
         check("tool_call"),                 # each task names the tool it expects
         check("no_tool_error"),
@@ -195,7 +197,7 @@ Write the criterion so that "this did not come up" is a pass rather than a miss,
 
 **"Since the last sample" is the job's watermark, not yours.** `agent.sample(evaluator=...)` with no window continues from where the last sample of that evaluator stopped. Pass `since=`/`until=` — which is what a hand-run script usually does — and you grade that window whatever the job has already graded, so a `--since 24h` sample run right after the job re-grades the same conversations. The run says so: `window_conversations` and `sampled_fraction` are on its metrics.
 
-**The judge's key.** A sample run reads the key from the account's environment variables: `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` by provider, or `EVAL_JUDGE_API_KEY` for whichever provider the judge names. Set one of those on the *job's* environment, not only in your shell — a judge with no key fails every trial as ungradable, and ungradable is not a failing score (see **A trial nobody could grade**). A key whose account runs out of credits does the same from the call it ran out on: `429 insufficient_quota` on the trial's `reason`, the run's `ungradable_rate` rising. Top up, then re-run the window with `agents.jobs.run_eval_job(job.name, since=..., until=...)`; the draw is seeded by the window, so the same conversations are graded.
+**The judge's key.** Judges and the analysis job call models through the project's LLM gateway, as deployed agents do: `base_url` is the gateway base URL and `model` the model from `hops llm gateway status` (or the injected `HOPSWORKS_LLM_ANTHROPIC_BASE_URL`, `HOPSWORKS_LLM_OPENAI_BASE_URL` with `provider="openai"`, and `HOPSWORKS_LLM_MODEL`), with `api_key_env="SERVING_API_KEY"`, the project's API key. `hops llm gateway status` showing `Access: off` names why, and such a judge is ungradable until access is back. Never ask the user for a provider key unless they want to use their own. With their own key, a sample run reads the key from the account's environment variables: `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` by provider, or `EVAL_JUDGE_API_KEY` for whichever provider the judge names. Set one of those on the *job's* environment, not only in your shell — a judge with no key fails every trial as ungradable, and ungradable is not a failing score (see **A trial nobody could grade**). A key whose account runs out of credits does the same from the call it ran out on: `429 insufficient_quota` on the trial's `reason`, the run's `ungradable_rate` rising. Top up, then re-run the window with `agents.jobs.run_eval_job(job.name, since=..., until=...)`; the draw is seeded by the window, so the same conversations are graded.
 
 **A sample can fail for the platform's reasons, not the agent's.** Twelve monitors of one execution start together, and under that load a run can come back `FAILED` with `trials=0` and the HTTP error on `run.error_message` — a 500 listing the window or reading the trials feature group. The jobs retry such a failure twice before giving up, and the SDK retries a read (`run.metrics()` included) on a 5xx, so this is rare; when it happens, re-run the execution over the same window — `agents.jobs.run_eval_job(job.name, since=..., until=...)` — and, the draw being seeded by the window, every evaluator grades the same conversations again.
 
