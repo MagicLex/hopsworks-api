@@ -195,3 +195,69 @@ def test_ingest_without_a_table_or_an_endpoint_is_refused():
 )
 def test_the_table_name_comes_from_the_endpoint_last_part(endpoint, table):
     assert rest_endpoint.endpoint_table(endpoint) == table
+
+
+def _create_rest(argv: list[str]):
+    with mock.patch.object(ds, "_create_connector") as create:
+        result = CliRunner().invoke(
+            cli, ["datasource", "create", "rest", "umami", *argv]
+        )
+    return result, create
+
+
+def test_an_api_key_goes_in_the_header_or_query_parameter_the_source_names():
+    result, create = _create_rest(
+        [
+            "--base-url",
+            "https://api.umami.is/v1",
+            "--auth-type",
+            "API_KEY",
+            "--api-key",
+            "k3y",
+            "--api-key-name",
+            "x-umami-api-key",
+            "--api-key-location",
+            "header",
+        ]
+    )
+
+    assert result.exit_code == 0, result.output
+    auth = create.call_args.args[1]["authConfig"]
+    assert auth["name"] == "x-umami-api-key"
+    assert auth["location"] == "header"
+
+
+def test_an_api_key_name_is_refused_with_another_auth_type():
+    result, create = _create_rest(
+        [
+            "--base-url",
+            "https://api.example.com",
+            "--auth-type",
+            "BEARER_TOKEN",
+            "--bearer-token",
+            "t",
+            "--api-key-name",
+            "x-key",
+        ]
+    )
+
+    assert result.exit_code == 2 and "--api-key-name" in result.output
+    create.assert_not_called()
+
+
+def test_the_sdk_reads_and_writes_an_api_key_name_and_location():
+    from hsfs.storage_connector import RestConnectorAuthConfig
+
+    config = RestConnectorAuthConfig(
+        auth_type="API_KEY", api_key="k3y", name="x-umami-api-key", location="header"
+    )
+
+    assert config.to_dict()["name"] == "x-umami-api-key"
+    assert config.to_dict()["location"] == "header"
+    # A key a newer backend adds does not break an older client's read.
+    assert (
+        RestConnectorAuthConfig(
+            auth_type="API_KEY", api_key="k", future_field=1
+        ).to_dict()["apiKey"]
+        == "k"
+    )

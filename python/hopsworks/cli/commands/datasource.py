@@ -872,7 +872,10 @@ _REST_AUTH_NEEDS = {
     "HTTP_BASIC": ("--user", "--password"),
     "OAUTH2_CLIENT": ("--access-token-url", "--client-id", "--client-secret"),
 }
-_REST_AUTH_OPTIONAL = {"OAUTH2_CLIENT": ("--access-token", "--token-timeout-minutes")}
+_REST_AUTH_OPTIONAL = {
+    "OAUTH2_CLIENT": ("--access-token", "--token-timeout-minutes"),
+    "API_KEY": ("--api-key-name", "--api-key-location"),
+}
 _REST_AUTH_FLAGS = frozenset(
     f
     for flags in (*_REST_AUTH_NEEDS.values(), *_REST_AUTH_OPTIONAL.values())
@@ -1649,6 +1652,17 @@ _SPECS: dict[str, _Spec] = {
                 secret=True,
             ),
             _Opt(
+                "--api-key-name",
+                "authConfig.name",
+                "Header or query parameter that carries the API key (x-api-key); default Authorization.",
+            ),
+            _Opt(
+                "--api-key-location",
+                "authConfig.location",
+                "Where the API key goes: header (default) or query.",
+                choices=("header", "query"),
+            ),
+            _Opt(
                 "--bearer-token",
                 "authConfig.bearerToken",
                 "Token, for --auth-type BEARER_TOKEN.",
@@ -1695,7 +1709,7 @@ _SPECS: dict[str, _Spec] = {
             ),
         ),
         check=_check_rest,
-        epilog="Example: hops datasource create rest weather --base-url https://api.example.com --auth-type API_KEY --api-key KEY",
+        epilog="Example: hops datasource create rest umami --base-url https://api.umami.is/v1 --auth-type API_KEY --api-key-name x-umami-api-key --api-key - < key.txt",
     ),
     "crm": _Spec(
         "featurestoreCRMConnectorDTO",
