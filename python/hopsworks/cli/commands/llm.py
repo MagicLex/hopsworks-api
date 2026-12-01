@@ -173,13 +173,16 @@ def llm_remove(ctx: click.Context, provider: str, yes: bool) -> None:
 
 
 # Why a project's calls to external provider models are blocked, as the LLM gateway's
-# externalAccess.reason names it.
+# externalAccess.reason names it. The keys operator, platform, setup and owner say who holds it.
+_BLOCK_KEYS = ("operator", "platform", "setup", "owner")
 _BLOCK_REASONS = {
     "credit": "The project's credit is used up.",
     "cap": "The project reached its usage cap for this month.",
     "metering": "Usage metering is behind; calls resume once it catches up.",
     "admin": "A cluster administrator blocked external model calls.",
     "budget": "The project reached its budget.",
+    "hold": "Paused by the platform: an account or billing check is pending.",
+    "setup": "Model access is being set up.",
     "off": "A Data owner of the project turned access off. `hops llm gateway enable` turns it on.",
 }
 
@@ -234,21 +237,27 @@ def _gateway_state(rest) -> dict:
             raise click.ClickException(
                 "This Hopsworks cluster does not support LLM gateway access control."
             )
-        access, owner, reason, message = "unavailable", None, None, None
+        access, owner, reason, message, held = "unavailable", None, None, None, None
     else:
         owner = bool(gateway["ownerEnabled"])
         external = gateway.get("externalAccess") or {}
         if external.get("blocked"):
             access, reason = "off", external.get("reason")
             message = _BLOCK_REASONS.get(reason, f"Blocked ({reason}).")
+            # Older answers carry only the reason; then no key is named.
+            held = next(
+                (k for k in _BLOCK_KEYS if reason and external.get(k) == reason),
+                next((k for k in _BLOCK_KEYS if external.get(k)), None),
+            )
         else:
-            access, reason, message = "on", None, None
+            access, reason, message, held = "on", None, None, None
     urls = urls or {}
     default = gateway.get("defaultModel") or {}
     return {
         "access": access,
         "ownerEnabled": owner,
         "reason": reason,
+        "heldBy": held,
         "message": message,
         "baseUrls": {"openai": urls.get("openai"), "anthropic": urls.get("anthropic")},
         "defaultModel": (
@@ -279,6 +288,8 @@ def _print_state(state: dict) -> None:
         ]
     if state["message"]:
         reason = f"{state['reason']}: " if state["reason"] else ""
+        if state["heldBy"]:
+            reason = f"{state['reason']} ({state['heldBy']}): "
         rows.append(["Blocked", reason + state["message"]])
     rows += [
         ["OpenAI base URL", state["baseUrls"]["openai"] or "-"],
