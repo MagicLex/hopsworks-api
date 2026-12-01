@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, Any
 
 import click
 from click.core import ParameterSource
-from hopsworks.cli import output, session
+from hopsworks.cli import output, rest_endpoint, session
 from hopsworks.cli.commands import fg as fg_cmd
 from hopsworks.cli.commands import job as job_cmd
 from hopsworks.cli.commands.files import makedirs
@@ -2958,6 +2958,7 @@ def _read_target(table: str | None, ds: Any, name: str) -> str:
     show_default=True,
     help="Number of rows to print.",
 )
+@rest_endpoint.options
 @click.pass_context
 def connector_preview(
     ctx: click.Context,
@@ -2965,6 +2966,10 @@ def connector_preview(
     tables: tuple[str, ...],
     database: str | None,
     limit: int,
+    endpoint: str | None,
+    params: tuple[str, ...],
+    pagination: str | None,
+    pagination_options: tuple[str, ...],
 ) -> None:
     """Preview a few rows of a data source's tables.
 
@@ -2979,6 +2984,10 @@ def connector_preview(
         tables: Tables to read.
         database: Database that contains the tables.
         limit: Rows to print per table; the backend sends its own sample (about 50 rows).
+        endpoint: A REST source's endpoint, relative to its base URL.
+        params: The endpoint's query parameters, KEY=VALUE.
+        pagination: The endpoint's pagination type.
+        pagination_options: Settings of the pagination type, KEY=VALUE.
     """
     fs = session.get_feature_store(ctx)
     try:
@@ -2991,6 +3000,17 @@ def connector_preview(
         ) from exc
     if database is not None:
         ds.database = database
+    if endpoint is not None:
+        if len(tables) > 1:
+            raise click.UsageError(
+                "--endpoint reads one endpoint: pass one --table or none."
+            )
+        tables = (tables[0] if tables else rest_endpoint.endpoint_table(endpoint),)
+        ds = rest_endpoint.with_endpoint(
+            copy.copy(ds), endpoint, params, pagination, pagination_options
+        )
+    else:
+        rest_endpoint.with_endpoint(ds, None, params, pagination, pagination_options)
     if not tables:
         if not (ds.table or ds.query or ds.path):
             raise click.UsageError(
