@@ -44,8 +44,21 @@ def rest(mock_project, monkeypatch):
     return rest
 
 
+_MODELS = [
+    {"name": "hopsable-anthropic/claude-sonnet-5-5", "provider": "hopsable-anthropic"},
+    {"name": "hopsable-openai/gpt-5", "provider": "hopsable-openai"},
+]
+
+
+def _unreadable_block(**extra):
+    """The GET as ee answers when it cannot read the block: no ownerEnabled, no externalAccess."""
+    return {"enabled": True, "available": True, "baseUrls": _URLS, **extra}
+
+
 def test_status_reads_the_project_gateway(rest):
-    rest._send_request.return_value = _gateway(defaultModel="hopsable-anthropic/x")
+    rest._send_request.return_value = _gateway(
+        defaultModel="hopsable-anthropic/x", externalModels=_MODELS
+    )
 
     result = CliRunner().invoke(cli, ["llm", "gateway", "status"])
 
@@ -63,6 +76,22 @@ def test_status_reads_the_project_gateway(rest):
     assert rows["Anthropic base URL"] == _URLS["anthropic"]
     assert rows["Default model"] == "hopsable-anthropic/x"
     assert "Blocked" not in rows
+    assert (
+        "External models     hopsable-anthropic/claude-sonnet-5-5, hopsable-openai/gpt-5"
+        in result.output
+    )
+
+
+def test_status_json_lists_the_external_model_names(rest):
+    rest._send_request.return_value = _gateway(externalModels=_MODELS)
+
+    result = CliRunner().invoke(cli, ["--json", "llm", "gateway", "status"])
+
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["externalModels"] == [
+        "hopsable-anthropic/claude-sonnet-5-5",
+        "hopsable-openai/gpt-5",
+    ]
 
 
 @pytest.mark.parametrize(
@@ -91,17 +120,25 @@ def test_status_json_names_the_block_and_its_message(rest, reason, owner, words)
     assert state["defaultModel"] is None
 
 
-def test_status_without_the_block_state_says_unknown(rest):
-    gateway = _gateway()
-    del gateway["externalAccess"]
-    rest._send_request.return_value = gateway
+def test_status_when_hopsworks_cannot_read_the_block_says_unavailable(rest):
+    rest._send_request.return_value = _unreadable_block(externalModels=_MODELS)
 
     result = CliRunner().invoke(cli, ["--json", "llm", "gateway", "status"])
 
     assert result.exit_code == 0, result.output
     state = json.loads(result.output)
-    assert state["access"] == "unknown"
-    assert "could not read" in state["message"]
+    assert (state["access"], state["ownerEnabled"], state["reason"]) == (
+        "unavailable",
+        None,
+        None,
+    )
+    assert state["baseUrls"] == _URLS
+    assert len(state["externalModels"]) == 2
+
+    text = CliRunner().invoke(cli, ["llm", "gateway", "status"])
+    assert text.exit_code == 0, text.output
+    assert "unavailable (Hopsworks could not read it)" in text.output
+    assert "does not support" not in text.output
 
 
 def test_status_project_flag_logs_in_to_that_project(rest):
@@ -114,7 +151,14 @@ def test_status_project_flag_logs_in_to_that_project(rest):
     assert ctx.obj["config"].project == "other"
 
 
-@pytest.mark.parametrize("answer", [_error(404), {"enabled": True, "available": True}])
+@pytest.mark.parametrize(
+    "answer",
+    [
+        _error(404),
+        {"enabled": True, "available": True},
+        {"enabled": True, "available": True, "externalModels": _MODELS},
+    ],
+)
 def test_status_on_a_cluster_without_the_route(rest, answer):
     if isinstance(answer, Exception):
         rest._send_request.side_effect = answer
@@ -165,6 +209,16 @@ def test_access_on_keeps_an_admin_block_visible(rest):
     )
 
 
+def test_access_fails_when_the_read_back_is_unavailable(rest):
+    rest._send_request.side_effect = [None, _unreadable_block()]
+
+    result = CliRunner().invoke(cli, ["llm", "gateway", "access", "off"])
+
+    assert result.exit_code == 1
+    assert "Hopsworks took the change" in result.output
+    assert "unavailable (Hopsworks could not read it)" in result.output
+
+
 def test_access_fails_when_the_read_back_disagrees(rest):
     rest._send_request.side_effect = [None, _gateway(True, "off", False)]
 
@@ -177,7 +231,10 @@ def test_access_fails_when_the_read_back_disagrees(rest):
 @pytest.mark.parametrize(
     ("status", "words"),
     [
-        (403, "Only a Data owner of the project can change"),
+        (
+            403,
+            "Only the project's Data owner, with an API key that has the SERVING scope, can change access.",
+        ),
         (404, "does not support LLM gateway access control"),
     ],
 )

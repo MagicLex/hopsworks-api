@@ -210,36 +210,47 @@ def _gateway_request(rest, method: str, *path: str, **kwargs):
             ) from exc
         if status == RestAPIError.STATUS_CODE_FORBIDDEN and method == "PUT":
             raise click.ClickException(
-                "Only a Data owner of the project can change LLM gateway access."
+                "Only the project's Data owner, with an API key that has the SERVING scope, can change access."
             ) from exc
         raise click.ClickException(
             f"Could not reach the LLM gateway: {exc.user_message or exc}"
         ) from exc
 
 
+_UNAVAILABLE = "Hopsworks could not read it"
+
+
 def _gateway_state(rest) -> dict:
     gateway = _gateway_request(rest, "GET") or {}
-    if "ownerEnabled" not in gateway:
-        raise click.ClickException(
-            "This Hopsworks cluster does not support LLM gateway access control."
-        )
-    external = gateway.get("externalAccess")
-    if external is None:
-        access, reason = "unknown", None
-        message = "Hopsworks could not read the block state from the cluster."
-    elif external.get("blocked"):
-        access, reason = "off", external.get("reason")
-        message = _BLOCK_REASONS.get(reason, f"Blocked ({reason}).")
+    urls = gateway.get("baseUrls")
+    # Hopsworks sends ownerEnabled and externalAccess together, and omits both when it
+    # cannot read the block; the base URLs still come. A cluster without access
+    # control sends neither.
+    if gateway.get("ownerEnabled") is None:
+        if not urls:
+            raise click.ClickException(
+                "This Hopsworks cluster does not support LLM gateway access control."
+            )
+        access, owner, reason, message = "unavailable", None, None, None
     else:
-        access, reason, message = "on", None, None
-    urls = gateway.get("baseUrls") or {}
+        owner = bool(gateway["ownerEnabled"])
+        external = gateway.get("externalAccess") or {}
+        if external.get("blocked"):
+            access, reason = "off", external.get("reason")
+            message = _BLOCK_REASONS.get(reason, f"Blocked ({reason}).")
+        else:
+            access, reason, message = "on", None, None
+    urls = urls or {}
     return {
         "access": access,
-        "ownerEnabled": bool(gateway["ownerEnabled"]),
+        "ownerEnabled": owner,
         "reason": reason,
         "message": message,
         "baseUrls": {"openai": urls.get("openai"), "anthropic": urls.get("anthropic")},
         "defaultModel": gateway.get("defaultModel"),
+        "externalModels": [
+            m["name"] for m in gateway.get("externalModels") or [] if m.get("name")
+        ],
     }
 
 
@@ -247,10 +258,16 @@ def _print_state(state: dict) -> None:
     if output.JSON_MODE:
         output.print_json(state)
         return
-    rows = [
-        ["Access", state["access"]],
-        ["Owner switch", "on" if state["ownerEnabled"] else "off"],
-    ]
+    if state["access"] == "unavailable":
+        rows = [
+            ["Access", f"unavailable ({_UNAVAILABLE})"],
+            ["Owner switch", "unavailable"],
+        ]
+    else:
+        rows = [
+            ["Access", state["access"]],
+            ["Owner switch", "on" if state["ownerEnabled"] else "off"],
+        ]
     if state["message"]:
         reason = f"{state['reason']}: " if state["reason"] else ""
         rows.append(["Blocked", reason + state["message"]])
@@ -260,6 +277,7 @@ def _print_state(state: dict) -> None:
     ]
     if state["defaultModel"]:
         rows.append(["Default model", state["defaultModel"]])
+    rows.append(["External models", ", ".join(state["externalModels"]) or "-"])
     output.print_table(["FIELD", "VALUE"], rows)
 
 
@@ -267,7 +285,7 @@ def _print_state(state: dict) -> None:
 @click.option("--project", help="Project to show; the active project when not given.")
 @click.pass_context
 def gateway_status(ctx: click.Context, project: str | None) -> None:
-    """Show whether the project can call external models, and the gateway's base URLs."""
+    """Show whether the project can call external models, the gateway's base URLs and its models."""
     _print_state(_gateway_state(_gateway_rest(ctx, project)))
 
 
@@ -291,6 +309,11 @@ def gateway_access(ctx: click.Context, state: str, project: str | None) -> None:
         data=json.dumps({"enabled": enabled}),
     )
     current = _gateway_state(rest)
+    if current["access"] == "unavailable":
+        raise click.ClickException(
+            f"Hopsworks took the change, but the access is unavailable ({_UNAVAILABLE}). "
+            "`hops llm gateway status` reads it again."
+        )
     if current["ownerEnabled"] != enabled:
         raise click.ClickException(
             f"Hopsworks still reads the owner switch as {'on' if current['ownerEnabled'] else 'off'}."
