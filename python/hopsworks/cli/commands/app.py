@@ -122,6 +122,18 @@ def app_info(ctx: click.Context, name: str) -> None:
     output.print_table(["FIELD", "VALUE"], rows)
 
 
+# `hops app status` is what agents type first; it answers as `info`, with the same options.
+app_group.add_command(
+    click.Command(
+        "status",
+        params=list(app_info.params),
+        callback=app_info.callback,
+        help=app_info.help,
+        hidden=True,
+    )
+)
+
+
 @app_group.command("url")
 @click.argument("name")
 @click.pass_context
@@ -874,7 +886,11 @@ def app_chat_template(local_dir: str) -> None:
             continue
         relative = source.relative_to(template)
         # npm and wheels drop a packed .gitignore, so the template's is "gitignore"
-        target = Path(local_dir, relative.parent, ".gitignore" if relative.name == "gitignore" else relative.name)
+        target = Path(
+            local_dir,
+            relative.parent,
+            ".gitignore" if relative.name == "gitignore" else relative.name,
+        )
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source, target)
     reference = Path(local_dir, ".hopsworks", "agent-chat")
