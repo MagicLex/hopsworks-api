@@ -311,3 +311,14 @@ def test_no_skill_template_or_playbook_builds_a_path_from_the_display_name():
         if DISPLAY_NAME_PATH.search(line)
     }
     assert not found, f"use /Projects/<backing name>, project.backing_name: {found}"
+
+
+def test_the_hops_skill_says_a_sql_mount_always_passes_its_schema():
+    # Without --features Hopsworks runs the source query to read the schema (HABLE-351).
+    for skill in (
+        SKILLS_ROOT.parent / "cli" / "templates" / "SKILL.md",
+        SKILLS_ROOT.parent.parent.parent / ".claude" / "skills" / "hops" / "SKILL.md",
+    ):
+        text = skill.read_text("utf-8")
+        assert "Always pass `--features" in text, skill
+        assert "`--features` is optional" not in text, skill
