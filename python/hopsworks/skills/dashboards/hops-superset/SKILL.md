@@ -175,11 +175,11 @@ import hopsworks
 project = hopsworks.login()
 api = project.get_superset_api()
 
-project_name = getattr(project, "backing_name", project.name).lower()  # e.g. "af"
+backing_name = getattr(project, "backing_name", project.name).lower()  # e.g. "af"
 fg_name, fg_version = "customers", 1
 
 trino_db_id = find_trino_db_id(api)                # or a cached int
-schema = f"{project_name}_featurestore"
+schema = f"{backing_name}_featurestore"
 sql = f'SELECT * FROM delta."{schema}".{fg_name}_{fg_version}'
 
 created = api.create_dataset(

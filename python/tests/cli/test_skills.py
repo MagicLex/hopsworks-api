@@ -283,3 +283,42 @@ def test_no_skill_or_playbook_names_a_feature_store_in_sql_without_double_quotes
     assert not found, (
         f'quote the schema, delta."<backing name>_featurestore".<table>: {found}'
     )
+
+
+# A project's display name is not a path component: HopsFS and the feature store are named by the
+# backing name. `<project>_Training_Datasets` is not matched: the server names that folder by display name.
+DISPLAY_NAME_PATH = re.compile(
+    r"/Projects/(?:\{project(?:\.name|_name)\}|<(?:p|proj|project|project_name|project name|this project)>)"
+    r"|\{project(?:\.name|_name)\}_featurestore"
+    r"|<(?:p|proj|project|project_name|project name)>_featurestore"
+)
+
+
+def test_no_skill_template_or_playbook_builds_a_path_from_the_display_name():
+    root = SKILLS_ROOT.parent
+    claude = root.parent.parent / ".claude"
+    files = [
+        p
+        for base in (SKILLS_ROOT, root / "cli" / "templates", claude)
+        if base.is_dir()
+        for p in base.rglob("*")
+        if p.is_file() and p.suffix in {".md", ".py", ".js", ".sql", ".yaml"}
+    ]
+    found = {
+        f"{p.name}:{n}"
+        for p in files
+        for n, line in enumerate(p.read_text("utf-8").splitlines(), 1)
+        if DISPLAY_NAME_PATH.search(line)
+    }
+    assert not found, f"use /Projects/<backing name>, project.backing_name: {found}"
+
+
+def test_the_hops_skill_says_a_sql_mount_always_passes_its_schema():
+    # Without --features Hopsworks runs the source query to read the schema (HABLE-351).
+    for skill in (
+        SKILLS_ROOT.parent / "cli" / "templates" / "SKILL.md",
+        SKILLS_ROOT.parent.parent.parent / ".claude" / "skills" / "hops" / "SKILL.md",
+    ):
+        text = skill.read_text("utf-8")
+        assert "Always pass `--features" in text, skill
+        assert "`--features` is optional" not in text, skill

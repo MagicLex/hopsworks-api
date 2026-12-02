@@ -41,7 +41,7 @@ Inside a Hopsworks terminal pod, authentication is automatic via JWT.
 ```bash
 hops project list                         # List projects
 hops project use <name>                   # Switch active project
-hops project info                         # Current project details: owner, your role
+hops project info                         # Current project details: owner, your role, backing name, feature store
 hops project leave --yes                  # Leave the active project (members only; the owner cannot)
 hops project members list                 # Members, their role, the owner, pending invites
 hops project members add <email> --role "Data scientist"  # Data owners add, set and remove
@@ -113,7 +113,7 @@ hops fg create-external <name> --connector <ds> --database <db> --table <collect
 
 - A HubSpot, Salesforce or Shopify source is never mounted: `create-external` refuses it, since no Python read, preview or SQL works on such a group. A Google Analytics source reads its report sync instead (hops-data-sources, google-sources.md). Copy the others with `hops fg ingest <name> --connector <ds> --table <resource> --primary-key <cols> --no-statistics` (skill hops-data-sources).
 - Mount with `--no-statistics`: statistics start a job that reads the whole source, and the mount waits for it. Compute them later with `hops fg stats compute <name>` (it turns statistics on and waits for the job) and read them with `hops fg stats info <name>`.
-- `--features "id:bigint,city:string,..."` is optional; without it the schema is read from the source.
+- Always pass `--features "id:bigint,city:string,..."` for a SQL or warehouse source (`--query`, `--table`), with the names and types `hops datasource preview <ds> --table <table>` shows. Without it Hopsworks reads the schema by running the source query, which on a large table runs until the source's statement timeout and fails. For the other sources it is optional.
 - To look at a source table, mount a LIMIT query with `--no-statistics` and `hops fg preview` it (or `hops datasource preview <ds> --table T`). Never read a data source with a database driver and a credential copied from a secret; report a failed read. A query is written against the source's schema (`schema.table`), not the `--database` name. `hops datasource infer-metadata` is optional (needs the cluster's platform intelligence key) and comes after the look.
 - `--online` enables the online store; rows then go in with `hops fg insert`, offline data stays in the source.
 - `hops fg list` shows every type in its TYPE column (`managed`, `stream`, `external`, `spine`); `--type external` lists only external groups.
@@ -313,12 +313,14 @@ hops semantic export run <name> <export> [--wait]           # run an export's jo
 
 ## File system (HopsFS)
 
+A project's display name is never part of a path, schema or URL: use its backing name, shown by `hops project info` with the feature store name.
+
 ```bash
 hops files list [path]
-hops files mkdir /Projects/<proj>/newdir
-hops files upload ./file.txt /Projects/<proj>/Resources/
-hops files download /Projects/<proj>/Resources/out.log --output ./
-hops files delete /Projects/<proj>/stale --yes
+hops files mkdir /Projects/<backing name>/newdir
+hops files upload ./file.txt /Projects/<backing name>/Resources/
+hops files download /Projects/<backing name>/Resources/out.log --output ./
+hops files delete /Projects/<backing name>/stale --yes
 
 # Share a dataset with another project (Data Owner role required in source project)
 hops files share Resources/my_dir --target other_project [--permission READ_ONLY|EDITABLE|EDITABLE_BY_OWNERS]
