@@ -22,7 +22,7 @@ def main():
 
     trino_db_id = find_trino_db_id(api)
     schema = f"{getattr(project, 'backing_name', project.name).lower()}_featurestore"
-    sql = f"SELECT * FROM delta.{schema}.{FG_NAME}_{FG_VERSION}"
+    sql = f'SELECT * FROM delta."{schema}"."{FG_NAME}_{FG_VERSION}"'
 
     dataset_id = ensure_dataset(
         api, database_id=trino_db_id, schema=schema, name=FG_NAME, sql=sql,
