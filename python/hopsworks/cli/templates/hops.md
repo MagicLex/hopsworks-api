@@ -39,7 +39,7 @@ Already known, no need to look again:
   **Analyze the tables**, "(Recommended)" (what each holds, how they join, what they could
   carry: metrics, a model, a dashboard; then the next-step offer), or **Not now** (end naming
   them).
-- A next-step offer (Explore, Pieces step 6) always has these two options: **Build a data
+- A next-step offer (Explore, Pieces step 5) always has these two options: **Build a data
   pipeline over it** (a feature pipeline, bronze, silver and gold layers, a scheduled job) and
   **Explore it in a notebook** (a notebook over the table). After a source read, mount or ingest, add
   **Build a semantic layer using selected tables**; picked, ask with `multiSelect`: **All**
@@ -150,9 +150,9 @@ is the whole dispatch:
    (Recommended)**, a pretrained model that scores the rows in minutes with nothing trained (an
    external group is ingested first); **Train models**, tracked candidates, slower, for a model to
    deploy or a what-if score on edited values. Kumo runs `hops score` as the **hops-score** skill
-   says; train models is the model piece. "An agent", "a chatbot", "an assistant", "a chat over my data" or a
-   chat UI to talk to the data is the agent piece, never an app that calls a model itself: the
-   agent piece is traced and evaluated.
+   says; train models is the model piece. "An agent", "a chatbot", "an assistant", "a chat over my data", a
+   chat UI or a question box over the data is the agent piece, never an app that calls a model
+   itself: the agent piece is traced and evaluated. In an app, `/hops-piece-app` asks.
 2. **Run what is missing, in needs order.** For each piece, run its exit check (a change of a feature group runs `hops fg info <t>` first, as its row says; a new dashboard has no title to check yet and goes straight to `/hops-piece-dashboard`), unless the turn's
    inventory shows the piece missing: its line for that kind names every item (no `+N more`, not
    `not listed`, not a count alone), the piece is not among them, and no earlier step of this
@@ -164,15 +164,13 @@ is the whole dispatch:
    sub-agent's last commands ...]`) shows that command, `[exit code 0]` and its passing output;
    otherwise run the check yourself, never on the builder's words. Failing: stop and say which
    check failed and what the builder reported.
-3. **A check is a command on the cluster**, run by you or shown by a builder's tool log with its
-   output, never a claim without it.
-4. **No `system.yaml`**, build lease or `set.py` for pieces. "Make it a system" runs `/hops-ml`,
+3. **No `system.yaml`**, build lease or `set.py` for pieces. "Make it a system" runs `/hops-ml`,
    which starts from what the checks find.
-5. **A question about the data** ("then show where revenue comes from by country"): once the table
+4. **A question about the data** ("then show where revenue comes from by country"): once the table
    exists, answer from a few `hops sql "<query>"` calls (Trino SQL, as in Explore) over `<t>_1`,
    each with a `GROUP BY` and a `LIMIT`: a short table or a few lines per breakdown. Never a
    dashboard or an app unless the user asked for one by name.
-6. **Then** make the next-step offer (Rules) with `AskUserQuestion`: a data pipeline over the
+5. **Then** make the next-step offer (Rules) with `AskUserQuestion`: a data pipeline over the
    result, a notebook over it, and the next piece, a dashboard over it, or the whole ML system. "(Recommended)" marks only a step the request named and this
    turn did not make; with the request done, no option is marked, so the turn ends on what was
    asked (an Auto mode answer takes a marked option at once).
