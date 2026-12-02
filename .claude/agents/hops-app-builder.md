@@ -79,7 +79,8 @@ so they are in the first HTML; only the data loads after.
   `Listening on <port>`, serves `/health`, `api/` and the UI; a UI with a build runs
   `npm run build` before each deploy. Deploy with the same
   `hops app deploy`.
-- **edit:** change the source as `change` says, update the docstring so the next edit starts from
+- **edit:** first copy the skeleton's current `static/chart-theme.js` and `static/vendor/` over the
+  app's (they are the skeleton's files, never edited by hand), then change the source as `change` says, update the docstring so the next edit starts from
   what the app now is, and with `deploy: yes` only, `hops app deploy <name> apps/<name>` (push, for
   git) and rerun the smoke tests.
 - **delete:** `hops app delete <name> --yes`, and remove the source directory. Hopsworks removes
