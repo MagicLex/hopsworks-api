@@ -214,6 +214,32 @@ def test_deployment_create_via_model_deploy(mock_project):
     model.deploy.assert_called_once()
 
 
+def test_deployment_create_does_not_upload_a_script_under_the_mounted_project(
+    mock_project,
+):
+    # A sandbox mounts HopsFS at /Projects/<backing name>: the file is local and
+    # is already its Hopsworks path (HABLE-355).
+    mr = mock.MagicMock()
+    model = mock.MagicMock()
+    model.version = 1
+    model.deploy.return_value.name = "fraud"
+    mr.get_models.return_value = [model]
+    mock_project.get_model_registry.return_value = mr
+    mock_project.backing_name = "demo"
+    script = "/Projects/demo/Resources/deployments/fraud/predictor.py"
+    with (
+        mock.patch("pathlib.Path.is_file", return_value=True),
+        mock.patch("hsml.utils.predict_init.check_predict_init"),
+    ):
+        result = CliRunner().invoke(
+            cli,
+            ["deployment", "create", "fraud", "--name", "fraud", "--script", script],
+        )
+    assert result.exit_code == 0, result.output
+    mock_project.get_dataset_api.return_value.upload.assert_not_called()
+    assert model.deploy.call_args.kwargs["script_file"] == script
+
+
 @pytest.mark.parametrize(
     ("args", "suggested"),
     [
