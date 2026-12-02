@@ -233,6 +233,60 @@ def test_without_an_llm_the_agent_says_so_and_still_returns_the_context():
     assert len(state["sources"]) == 2 and len(state["events"]) == 2
 
 
+class _ChatOpenAI:
+    def __init__(self, **kwargs):
+        self.kwargs = kwargs
+
+
+_LLM_ENV = (
+    "LLM_URL",
+    "LLM_API_KEY",
+    "LLM_MODEL",
+    "HOPSWORKS_LLM_OPENAI_BASE_URL",
+    "HOPSWORKS_LLM_MODEL",
+    "SERVING_API_KEY",
+)
+
+
+@pytest.fixture
+def llm_env(monkeypatch):
+    for name in _LLM_ENV:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setitem(
+        sys.modules, "langchain_openai", SimpleNamespace(ChatOpenAI=_ChatOpenAI)
+    )
+    return monkeypatch
+
+
+def test_the_agent_calls_the_project_gateway_hopsworks_sets(llm_env):
+    llm_env.setenv("HOPSWORKS_LLM_OPENAI_BASE_URL", "https://gw.example/v1/demo/v1")
+    llm_env.setenv("HOPSWORKS_LLM_MODEL", "hopsable-anthropic/claude-sonnet-5-5")
+    llm_env.setenv("SERVING_API_KEY", "prefix.secret")
+    llm = agent.Agent._llm(None)
+    assert llm.kwargs == {
+        "base_url": "https://gw.example/v1/demo/v1",
+        "api_key": "prefix.secret",
+        "model": "hopsable-anthropic/claude-sonnet-5-5",
+        "temperature": 0,
+    }
+
+
+def test_the_users_own_endpoint_wins_over_the_gateway(llm_env):
+    llm_env.setenv("HOPSWORKS_LLM_OPENAI_BASE_URL", "https://gw.example/v1/demo/v1")
+    llm_env.setenv("HOPSWORKS_LLM_MODEL", "default")
+    llm_env.setenv("SERVING_API_KEY", "prefix.secret")
+    llm_env.setenv("LLM_URL", "https://llm.example/v1")
+    llm_env.setenv("LLM_API_KEY", "own")
+    llm = agent.Agent._llm(None)
+    assert llm.kwargs["base_url"] == "https://llm.example/v1"
+    assert llm.kwargs["model"] == "gpt-4o-mini"
+
+
+def test_without_the_gateway_or_an_own_endpoint_there_is_no_llm(llm_env):
+    llm_env.setenv("SERVING_API_KEY", "prefix.secret")
+    assert agent.Agent._llm(None) is None
+
+
 def test_a_small_corpus_answers_at_the_default_k():
     predict = _predict()
     calls = []

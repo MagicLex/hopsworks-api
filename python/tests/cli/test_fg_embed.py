@@ -594,6 +594,8 @@ def test_agent_init_search_hint_records_the_group(mock_project, tmp_path, monkey
             "notes_body_emb",
             "--search",
             "notes_body_emb",
+            "--key-secret",
+            "anthropic_api_key",
         ],
     )
     assert result.exit_code == 0, result.output
