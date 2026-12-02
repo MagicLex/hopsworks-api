@@ -1441,6 +1441,7 @@ class TestRunJobWiring:
         class Project:
             id = 7
             name = "p"
+            backing_name = "p"
 
             def get_dataset_api(self):
                 return object()

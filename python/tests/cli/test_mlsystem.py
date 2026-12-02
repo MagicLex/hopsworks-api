@@ -780,3 +780,27 @@ def test_register_takes_a_hopsfs_copy_for_code_outside_the_mount_and_git(
     assert sent.call_args.args[0] == "/Projects/churndemo/Users/u/systems/churn"
     with pytest.raises(click.UsageError, match="folder of this project"):
         mlsystem.register(mock.Mock(), tmp_path, "Churn", None, "/Projects/other/x")
+
+
+def test_a_hopsfs_system_is_registered_under_the_backing_name(
+    monkeypatch, logged_in, tmp_path
+):
+    from hopsworks.cli import session
+    from hopsworks.cli.commands import mlsystem
+
+    mount = tmp_path / "mount"
+    system = mount / "Users" / "u" / "churn"
+    system.mkdir(parents=True)
+    (system / "system.yaml").write_text("system: {slug: churn}\n")
+    monkeypatch.setenv("HOPSFS_USER_HOME_DIR", str(mount / "Users" / "u"))
+    monkeypatch.delenv("HOPSWORKS_PROJECT_BACKING_NAME", raising=False)
+    project = mock.Mock()
+    project.name = "Churn Demo"
+    project.backing_name = "backing1"
+    monkeypatch.setattr(session, "get_project", lambda ctx: project)
+    sent = mock.Mock(return_value={})
+    monkeypatch.setattr(ml_system_api, "_register", sent)
+
+    mlsystem.register(mock.Mock(), system, "Churn")
+
+    assert sent.call_args.args[0] == "/Projects/backing1/Users/u/churn"
