@@ -33,7 +33,7 @@ hops agent logs my_agent         # startup and request errors land here
 
 Build the agent with the framework of your choice and wrap it in `AgentApp` from `hopsworks_agents.protocol`. `AgentApp` is a FastAPI app that speaks **AG-UI**, the open agent–user interaction protocol, plus Hopsworks' extensions: the chat panel detects it from its manifest, `/v1/run` (AG-UI runs) and `/v1/chat` (one JSON reply) are served, health and readiness probes exist, CORS is on, and when tracing is enabled on the deployment the library wires OpenTelemetry itself. The same app is also an A2A 1.0 agent (the Agent Card at `/.well-known/agent-card.json`, JSON-RPC at `/a2a`, REST under `/a2a/rest`), so another agent or any A2A client can call it with the same credential; `a2a=False` switches that off. The script runs as a program in the pod, so serve the app on port 8080 in its main block.
 
-`hops agent init <name> --reads <fg[:version]>...` writes a first `agents/<name>/agent.py` over feature groups (Anthropic SDK, traced tool and LLM spans, a bounded Trino aggregate and a primary-key lookup per group, this main block): edit it instead of starting from a blank file.
+`hops agent init <name> --reads <fg[:version]>...` writes a first `agents/<name>/agent.py` over feature groups (Anthropic SDK, traced tool and LLM spans, a bounded Trino aggregate and a primary-key lookup per group, this main block): edit it instead of starting from a blank file. Its model is called through the project's LLM gateway with the project's API key, no provider key, when `hops llm gateway status` shows `Access: on`; otherwise init says why. `--key-secret <secret>` uses the user's own provider key instead.
 
 ```python
 # my_agent.py
