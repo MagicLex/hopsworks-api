@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import itertools
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -114,3 +115,43 @@ def test_semantic_blueprint_uses_the_design_values():
     )
     assert expected in app
     assert "PALETTE" not in app
+
+
+VENDOR = THEME.parent / "vendor" / "chart.umd.min.js"
+
+# Loads the vendored Chart.js and the theme as a page does, then ticks one colour animation,
+# which is what a hover on a bar or a point runs.
+_HOVER = """
+global.window = global; global.self = global;
+window.matchMedia = () => ({ matches: %s, addEventListener() {} });
+const Chart = require(process.argv[1]);
+window.Chart = Chart;
+require(process.argv[2]);
+const animations = new Chart.Animations({}, Chart.defaults.animations);
+const cfg = animations._properties.get("backgroundColor");
+const target = { backgroundColor: "#ff0000" };
+const animation = new Chart.Animation(cfg, target, "backgroundColor", "#0000ff");
+animation.tick(animation._start + 100);
+console.log(JSON.stringify({ type: cfg.type, colour: target.backgroundColor }));
+"""
+
+
+def _hover(reduce_motion: bool) -> subprocess.CompletedProcess:
+    script = _HOVER % ("true" if reduce_motion else "false")
+    return subprocess.run(
+        ["node", "-e", script, str(VENDOR), str(THEME)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+
+
+@pytest.mark.parametrize("reduce_motion", [False, True])
+def test_a_colour_animation_runs_under_the_theme(reduce_motion):
+    done = _hover(reduce_motion)
+
+    assert done.returncode == 0, done.stderr[-400:]
+    assert "#ff0000" not in done.stdout
+    # With motion on, the colour is interpolated, which needs the animation's type.
+    assert ('"type":"color"' in done.stdout) is not reduce_motion
