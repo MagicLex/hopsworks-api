@@ -27,7 +27,8 @@ generates: no `entrypoint_command`, and a git-backed app gives the file as
 `entrypoint_script` relative to the repository root. A Streamlit app is a
 **UI / consumer of the FTI pipelines**, not a pipeline: it reads features and
 predictions written by the feature, training, and inference pipelines and presents
-them, or embeds a downloaded model to predict locally. A custom app is any other
+them, or predicts through the model's deployment (an embedded model only through its
+feature view). A custom app is any other
 web service (FastAPI, Django, any WSGI/ASGI server) that binds to `0.0.0.0` and the
 injected `$APP_PORT`. Node.js apps get their dependencies from the npm packages
 installed in the environment (see [hops-environments](../../platform/hops-environments/SKILL.md),
