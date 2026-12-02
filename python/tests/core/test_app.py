@@ -443,13 +443,14 @@ class TestApp:
     def test_public_url_built_from_client_and_token(self, mocker):
         mock_client = mocker.patch("hopsworks_common.client._get_instance")
         mock_client.return_value._base_url = "https://myhost:443"
-        mock_client.return_value._project_name = "proj"
+        mock_client.return_value._project_name = "My Project"
+        mock_client.return_value._project_backing_name = "1rmmmbjza9ih"
 
         app = App(name="my app", public_access=True, public_token="tok en/+")
 
-        # base_url + project + app + token, with project/app/token URL-encoded.
+        # base_url + the project's backing name + app + token, app and token URL-encoded.
         assert app.public_url == (
-            "https://myhost/hopsworks-api/pythonapp/proj/my%20app"
+            "https://myhost/hopsworks-api/pythonapp/1rmmmbjza9ih/my%20app"
             "/__public?t=tok%20en%2F%2B"
         )
 
@@ -457,6 +458,7 @@ class TestApp:
         mock_client = mocker.patch("hopsworks_common.client._get_instance")
         mock_client.return_value._base_url = "https://myhost:443"
         mock_client.return_value._project_name = "proj"
+        mock_client.return_value._project_backing_name = None
         mock_api = mocker.patch("hopsworks_common.core.app_api.AppApi")
         mock_api.return_value._set_public.return_value = {"publicToken": "tok"}
 
