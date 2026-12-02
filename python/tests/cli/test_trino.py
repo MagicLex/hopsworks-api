@@ -148,6 +148,27 @@ def test_an_external_feature_group_is_named_with_its_ingest_command(mock_project
     fs.get_feature_group.assert_called_once_with("ga_traffic", version=1)
 
 
+def test_a_managed_group_stored_on_a_connector_is_named_with_its_read_path(
+    mock_project,
+):
+    from hsfs.feature_group import FeatureGroup
+
+    group = mock.MagicMock(spec=FeatureGroup)
+    group.stream = False
+    group.location = "s3a://bucket/fg/orders_1"
+    group.data_source = mock.MagicMock()
+    group.data_source.storage_connector.name = "my_s3"
+    fs = mock_project.get_feature_store.return_value
+    fs.get_feature_group.return_value = group
+    result = _rejected(_not_found("orders_1"))
+    assert result.exit_code == 1
+    assert result.output.strip().endswith(
+        "query_id=q1). orders v1 keeps its files on the data source my_s3: the "
+        "project's Trino catalog has no table for it. Read it with "
+        "`hops fg preview orders` or `fg.read()`."
+    )
+
+
 def test_an_external_feature_group_without_a_table_keeps_the_placeholders(
     mock_project,
 ):

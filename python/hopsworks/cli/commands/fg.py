@@ -124,9 +124,16 @@ def fg_info(
     store = getattr(fg, "feature_store_name", None)
     shared = store is not None and store != own_store
     size_error = None
+    connector_store = _connector_store(fg)
     try:
-        size = _offline_size(session.get_project(ctx).get_dataset_api(), fg)
+        size = (
+            None
+            if connector_store
+            else _offline_size(session.get_project(ctx).get_dataset_api(), fg)
+        )
         size_label = f"{_human_bytes(size[0])} ({size[1]} files)" if size else "-"
+        if connector_store:
+            size_label = f"not read (files on the data source {connector_store})"
     except click.ClickException as exc:
         size, size_label = None, exc.message
         if shared and versions.error_code(exc.__cause__) == str(
@@ -467,11 +474,29 @@ def _sql_table(fg: Any, own_store: str) -> str | None:
     A group in another project's store needs that store as its schema, quoted since a
     generated store name can start with a digit.
     """
-    if _fg_type_label(fg) in ("external", "spine"):
+    if _fg_type_label(fg) in ("external", "spine") or _connector_store(fg):
         return None
     table = f"{fg.name}_{fg.version}"
     store = getattr(fg, "feature_store_name", None)
     return table if not store or store == own_store else f'"{store}".{table}'
+
+
+def _connector_store(fg: Any) -> str | None:
+    """The data source a managed group's files are on when that is not HopsFS, else None.
+
+    Such a group has no directory in HopsFS and no table in the project's Trino catalog.
+    """
+    from urllib.parse import urlparse
+
+    location = getattr(fg, "location", None)
+    if not isinstance(location, str) or _fg_type_label(fg) in ("external", "spine"):
+        return None
+    scheme = urlparse(location).scheme.lower()
+    if scheme in ("", "hdfs", "hopsfs"):
+        return None
+    connector = getattr(getattr(fg, "data_source", None), "storage_connector", None)
+    name = getattr(connector, "name", None)
+    return name if isinstance(name, str) and name else scheme
 
 
 def _offline_size(dataset_api: Any, fg: Any) -> tuple[int, int] | None:
