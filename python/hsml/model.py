@@ -1055,7 +1055,10 @@ class Model:
             return self._server_model_path
         if self._models_path:
             return f"{self._models_path}/{self.name}"
-        return f"/Projects/{self.project_name}/Models/{self.name}"
+        project = self.project_name
+        if not self.shared_registry_project_name:
+            project = client._get_instance()._project_backing_name or project
+        return f"/Projects/{project}/Models/{self.name}"
 
     @public
     @property

@@ -625,7 +625,7 @@ class _CheckSources:
 
     Parameters:
         dataset_api: The project's dataset API, for ``file`` sources and git snapshots.
-        project_name: Makes a relative ``file`` absolute: ``/Projects/<name>/...``.
+        project_name: Makes a relative ``file`` absolute: ``/Projects/<backing name>/...``.
         serving_view: Returns the deployment's serving row, for ``"deployment"``.
         snapshot_dir: The published suite's ``checks/`` directory in HopsFS,
             where git sources are pinned, or ``None`` for a draft, a monitor,

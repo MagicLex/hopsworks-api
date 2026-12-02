@@ -93,7 +93,7 @@ class HopsworksAgentClient:
                 "address to send trials to"
             )
         # The namespace a project's deployments live in, which is not always the
-        # project name.
+        # project's backing name.
         namespace = deployment.get("projectNamespace") or self._project_name
         return [
             f"http://{name}.{namespace}.svc.cluster.local",

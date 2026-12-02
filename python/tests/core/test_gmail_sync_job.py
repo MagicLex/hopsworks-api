@@ -1419,19 +1419,30 @@ def test_a_run_that_finds_another_one_syncing_does_nothing(tmp_path, monkeypatch
     connector = type("C", (), {"id": 42, "type": "GMAIL", "mailbox": "a@b.c"})()
     data_source = type("D", (), {"storage_connector": connector})()
     fs = type("F", (), {"get_data_source": lambda self, name: data_source})()
-    project = type("P", (), {"name": "mail", "get_feature_store": lambda self: fs})()
+    project = type(
+        "P",
+        (),
+        {
+            "name": "Mail Box",
+            "backing_name": "mail1",
+            "get_feature_store": lambda self: fs,
+        },
+    )()
     monkeypatch.setattr(hopsworks, "login", lambda: project)
     monkeypatch.setattr(m, "_feature_group", lambda *a: None)
+    roots = []
 
     class HeldRun:
         def __init__(self, *a):
-            pass
+            roots.append(a[5])
 
         def _run(self):
             raise m._LeaseHeld("Another sync of this mailbox is running")
 
     monkeypatch.setattr(m, "_SyncRun", HeldRun)
     g._main(["--config", "Resources/jobs/x/gmail_sync.json"])
+
+    assert roots == ["/Projects/mail1"]
 
 
 def test_configs_from_before_the_feature_group_are_refused():
