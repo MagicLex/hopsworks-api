@@ -16,7 +16,7 @@ from opentelemetry import trace
 @@IMPORTS@@
 @@PRICE_COMMENT@@
 MODEL = os.environ.get("AGENT_MODEL", @@MODEL@@)
-KEY_SECRET = @@KEY_SECRET@@
+@@LLM_SETTINGS@@
 MAX_ROWS = 50
 MAX_STEPS = 8
 
@@ -34,11 +34,11 @@ agent_app = AgentApp(
     suggested_prompts=@@PROMPTS@@,
 )
 
-# One login, one feature store handle, one key read, all at start.
+# One login, one feature store handle, one model client, all at start.
 project = hopsworks.login()
 fs = project.get_feature_store()
 SCHEMA = fs.name.lower()
-client = Anthropic(api_key=hopsworks.get_secrets_api().get(KEY_SECRET))
+@@LLM_CLIENT@@
 
 
 def trace_tool(name, args, fn):
