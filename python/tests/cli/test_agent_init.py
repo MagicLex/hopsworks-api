@@ -479,11 +479,18 @@ def test_the_duckdb_tool_refuses_a_source_grown_past_the_bound(agent, traffic):
     assert aggregate(sql=count) == [{"n": 120}]
     traffic.read.return_value = _frame(100_002)
     clock.now += 601
+    traffic.read.reset_mock()
     for _ in range(2):
         with pytest.raises(ValueError, match="more than 100,000 rows") as refused:
             aggregate(sql=count)
         assert f"`{_INGEST}`" in str(refused.value)
-    assert agent["_rows"] == {}
+    traffic.read.assert_called_once_with(dataframe_type="pandas", limit=100_001)
+    kept = agent["_rows"]["traffic_1"][1]
+    assert isinstance(kept, str) and "more than 100,000 rows" in kept
+    traffic.read.return_value = _frame(40)
+    clock.now += 601
+    assert aggregate(sql=count) == [{"n": 40}]
+    assert traffic.read.call_count == 2
 
 
 @pytest.mark.parametrize(
