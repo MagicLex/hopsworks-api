@@ -2,7 +2,7 @@
 // the Hopsworks proxy mount works without the app knowing its prefix. Charts are
 // Chart.js (static/vendor/), styled once by static/chart-theme.js.
 
-const { Chart, hopsChart } = window;
+const { hopsChart } = window;
 
 async function getJSON(path) {
   const response = await fetch(path, { headers: { Accept: "application/json" } });
@@ -106,63 +106,66 @@ document.querySelector("#lookup").addEventListener("submit", async (event) => {
   }
 });
 
-// One chart per canvas, created on the first load and updated in place after.
-const charts = {};
-
 function chartMessage(canvas, className, text) {
   const box = canvas.parentElement;
   box.querySelector(".empty, .error")?.remove();
   if (text) box.append(el("div", className, text));
 }
 
-function draw(id, config) {
-  const canvas = document.getElementById(id);
-  const empty = !config.data.labels.length;
-  chartMessage(canvas, "empty", empty ? "No predictions yet." : "");
-  if (charts[id]) {
-    charts[id].data = config.data;
-    charts[id].update();
-  } else {
-    charts[id] = new Chart(canvas, config);
-  }
+// The title states the finding with its number, computed from the data each time it is drawn.
+function setFinding(id, text) {
+  document.querySelector(`#${id}-fig .finding`).textContent = text;
 }
 
 async function loadCharts() {
   try {
     const [trend, bands] = await Promise.all([getJSON("api/trend"), getJSON("api/bands")]);
-    draw("trend", {
-      type: "line",
-      data: {
-        labels: trend.map((d) => day.format(new Date(d.day))),
-        datasets: [{ label: "Average risk", data: trend.map((d) => d.score * 100), fill: true }],
-      },
-      options: {
-        scales: {
-          y: { beginAtZero: true, title: { display: true, text: "Average risk (%)" } },
+    const trendCanvas = document.getElementById("trend");
+    chartMessage(trendCanvas, "empty", trend.length ? "" : "No predictions yet.");
+    if (trend.length) {
+      const values = trend.map((d) => d.score * 100);
+      const change = values.at(-1) - values[0];
+      const peak = values.indexOf(Math.max(...values));
+      setFinding(
+        "trend",
+        trend.length < 2
+          ? `Average risk is ${values[0].toFixed(1)}%`
+          : `Average risk ${change >= 0 ? "rose" : "fell"} ${Math.abs(change).toFixed(1)} points over ${trend.length} days`,
+      );
+      hopsChart.draw(trendCanvas, {
+        type: "line",
+        labelHeader: "Day",
+        data: {
+          labels: trend.map((d) => day.format(new Date(d.day))),
+          datasets: [{ label: "Average risk (%)", data: values, fill: true }],
         },
-        plugins: { tooltip: { callbacks: { label: (c) => `${c.parsed.y.toFixed(1)}%` } } },
-      },
-    });
-    draw("bands", {
-      type: "bar",
-      data: {
-        labels: bands.map((b) => b.band),
-        datasets: [
-          {
-            label: "Customers",
-            data: bands.map((b) => b.customers),
-            // The band that needs action in the accent, the others for context.
-            backgroundColor: bands.map((b) =>
-              b.band === "high" ? hopsChart.accent : hopsChart.context[0],
-            ),
+        options: {
+          plugins: {
+            hopsLabels: { format: (v) => `${v.toFixed(1)}%` },
+            hopsNote: { index: peak, text: `Peak ${values[peak].toFixed(1)}%` },
+            tooltip: { callbacks: { label: (c) => `${c.parsed.y.toFixed(1)}%` } },
           },
-        ],
-      },
-      options: {
-        scales: { y: { beginAtZero: true, title: { display: true, text: "Customers" } } },
-      },
-    });
+        },
+      });
+    }
+
+    const bandsCanvas = document.getElementById("bands");
     const scored = bands.reduce((sum, b) => sum + b.customers, 0);
+    chartMessage(bandsCanvas, "empty", scored ? "" : "No predictions yet.");
+    if (scored) {
+      const high = bands.find((b) => b.band === "high")?.customers ?? 0;
+      setFinding("bands", `${count.format(high)} customers are at high risk, ${percent(high / scored)} of all`);
+      hopsChart.draw(bandsCanvas, {
+        type: "bar",
+        labelHeader: "Risk band",
+        data: {
+          labels: bands.map((b) => b.band),
+          // The band the title names in the focus colour, the others for context.
+          datasets: [{ label: "Customers", data: bands.map((b) => b.customers), backgroundColor: hopsChart.colours(bands.map((b) => b.band), "high") }],
+        },
+        options: { plugins: { hopsLabels: { format: (v) => count.format(v) } } },
+      });
+    }
     setStat("scored", count.format(scored));
   } catch (error) {
     for (const id of ["trend", "bands"]) {

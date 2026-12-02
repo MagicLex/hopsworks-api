@@ -9,6 +9,11 @@
   --line: #e5e5e5;
   --danger: #e7000b;
   --warn: #e0a100;
+  /* Chart marks (hops-design "Chart colours"); window.hopsChart holds the same values. */
+  --chart-focus: #1b7d5e;
+  --chart-context: #8a8a8a;
+  --chart-series-1: #186781;
+  --chart-series-2: #8449bb;
   --radius: 10px;
   /* The one spacing scale. */
   --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px;
@@ -69,10 +74,19 @@ main > section + section { border-top: 1px solid var(--line); padding-top: var(-
   grid-template-columns: repeat(auto-fit, minmax(min(20rem, 100%), 1fr));
 }
 figure { margin: 0; min-width: 0; }
-figcaption { font-weight: 600; margin-bottom: var(--s2); }
-/* The canvas fills this box; its height is reserved, so nothing moves when data arrives. */
+/* A chart's text is HTML around its canvas: the finding, its unit line, then the source. */
+figcaption { margin-bottom: var(--s3); }
+figcaption .finding { font-weight: 600; }
+figcaption .unit, figure .source { color: var(--muted); font-size: 0.8rem; }
+figure .source { margin: var(--s2) 0 0; }
+/* The canvas fills this box; its height is reserved and the same at every width, so nothing
+   moves when data arrives or the page narrows. */
 .chart { position: relative; height: 15rem; }
 .chart .error, .chart .empty { position: absolute; inset: 0; display: grid; place-items: center; }
+/* The chart's numbers, one click away. */
+.numbers { margin-top: var(--s2); font-size: 0.85rem; }
+.numbers summary { color: var(--muted); cursor: pointer; width: fit-content; }
+.numbers .table-wrap { margin-top: var(--s2); }
 
 /* A card is for content that must stand apart (an alert, a form beside other content);
    one level only. */

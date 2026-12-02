@@ -104,6 +104,8 @@ params = {
     "x_axis_sort": "count",               # must match the metric's `label`
     "x_axis_sort_asc": False,
     "show_legend": False,
+    "show_value": True,                   # each bar's value at its end (hops-design)
+    "truncateYAxis": False,               # bars start at zero
     "y_axis_format": "SMART_NUMBER",
 }
 ```
