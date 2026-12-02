@@ -8359,7 +8359,7 @@ class GoogleDriveConnector(StorageConnector):
 
     The data source backs files ingestion only: [`ingest_files`][hsfs.storage_connector.StorageConnector.ingest_files] copies the files under a prefix of the folder into a dataset.
     It holds no tables, so it cannot be read through Spark, mounted as a feature group or used as a DLT table source.
-    `key_path` is the HopsFS path of the service account's JSON key, uploaded to the project beforehand as for a GCS data source, e.g. `/Projects/<project>/Resources/key.json`; Hopsworks deletes the key with the data source.
+    `key_path` is the HopsFS path of the service account's JSON key, uploaded to the project beforehand as for a GCS data source, e.g. `/Projects/<backing name>/Resources/key.json`; Hopsworks deletes the key with the data source.
     The folder, or the shared drive it lives in, must be shared with the service account, whose address is returned as `service_account_email`.
 
     Example:
@@ -8369,7 +8369,7 @@ class GoogleDriveConnector(StorageConnector):
             id=None,
             name="shared_docs",
             featurestore_id=fs.id,
-            key_path="/Projects/my_project/Resources/drive-sa.json",
+            key_path=f"/Projects/{project.backing_name}/Resources/drive-sa.json",
             folder_id="1AbCdEfGhIjKlMnOpQrStUvWxYz",
             folder_name="Handbook",
         )
