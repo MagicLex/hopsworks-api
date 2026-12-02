@@ -8,18 +8,26 @@ _rows = {}
 
 
 def load_rows(fg, table, ingest):
-    """The rows of `fg`, read again after ROWS_TTL_S; a source past ROWS_BOUND rows is refused."""
+    """The rows of `fg`, read again after ROWS_TTL_S; a source past ROWS_BOUND rows is refused.
+
+    A refusal is kept for ROWS_TTL_S too, so a source past the bound is read once per period
+    and not once per question.
+    """
     kept = _rows.get(table)
     if kept and time.monotonic() - kept[0] < ROWS_TTL_S:
+        if isinstance(kept[1], str):
+            raise ValueError(kept[1])
         return kept[1]
     _rows.pop(table, None)
     rows = fg.read(dataframe_type="pandas", limit=ROWS_BOUND + 1)
     if len(rows) > ROWS_BOUND:
-        raise ValueError(
+        refusal = (
             f"{table} has more than {ROWS_BOUND:,} rows and is an external feature group: "
             f"an agent cannot load it per question. Copy it into a table with `{ingest}` "
             "and build the agent on the ingested group."
         )
+        _rows[table] = (time.monotonic(), refusal)
+        raise ValueError(refusal)
     _rows[table] = (time.monotonic(), rows)
     return rows
 
