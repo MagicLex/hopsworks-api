@@ -176,7 +176,7 @@ class Agent:
                 return None
         from langchain_openai import ChatOpenAI
 
-        return ChatOpenAI(base_url=url, api_key=key, model=model, temperature=0)
+        return ChatOpenAI(base_url=url, api_key=key, model=model, max_tokens=1024)
 
     def _graph(self):
         from langgraph.graph import END, START, StateGraph

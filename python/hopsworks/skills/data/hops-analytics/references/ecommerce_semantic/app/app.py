@@ -55,6 +55,7 @@ SETTINGS = json.loads((HERE / "app.json").read_text(encoding="utf-8"))
 # A new build can add metrics: the catalog is read again after this long.
 CATALOG_SECONDS = 600
 LLM_TIMEOUT_S = 90
+LLM_MAX_TOKENS = 1024
 
 app = FastAPI(title="Ask the shop", docs_url=None, redoc_url=None)
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
@@ -117,7 +118,7 @@ def _llm_settings() -> tuple[str, str, str] | None:
 
 
 def _chat(messages: list[dict[str, str]]) -> str:
-    """One reply of the OpenAI-compatible endpoint, at temperature 0."""
+    """One reply of the OpenAI-compatible endpoint."""
     url, model, key = _llm_settings()
     url = url.rstrip("/")
     if not url.endswith("/chat/completions"):
@@ -125,7 +126,7 @@ def _chat(messages: list[dict[str, str]]) -> str:
     reply = requests.post(
         url,
         headers={"Authorization": f"Bearer {key}"},
-        json={"model": model, "messages": messages, "temperature": 0},
+        json={"model": model, "messages": messages, "max_tokens": LLM_MAX_TOKENS},
         timeout=LLM_TIMEOUT_S,
     )
     if reply.status_code >= 400:

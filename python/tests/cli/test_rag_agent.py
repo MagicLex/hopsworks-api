@@ -267,7 +267,7 @@ def test_the_agent_calls_the_project_gateway_hopsworks_sets(llm_env):
         "base_url": "https://gw.example/v1/demo/v1",
         "api_key": "prefix.secret",
         "model": "hopsable-anthropic/claude-sonnet-5-5",
-        "temperature": 0,
+        "max_tokens": 1024,
     }
 
 

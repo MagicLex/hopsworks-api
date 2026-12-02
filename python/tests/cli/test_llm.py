@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import json
+import pathlib
+import re
 from unittest import mock
 
+import hopsworks
 import pytest
 from click.testing import CliRunner
 from hopsworks.cli import session
@@ -237,7 +240,9 @@ def test_access_puts_the_switch_and_reads_it_back(rest, state, enabled):
         _gateway(not enabled, None if enabled else "off", enabled),
     ]
 
-    result = CliRunner().invoke(cli, ["llm", "gateway", "enable" if enabled else "disable"])
+    result = CliRunner().invoke(
+        cli, ["llm", "gateway", "enable" if enabled else "disable"]
+    )
 
     assert result.exit_code == 0, result.output
     put, get = rest._send_request.call_args_list
@@ -305,3 +310,25 @@ def test_access_errors(rest, status, words):
     assert result.exit_code == 1
     assert words in result.output
     assert rest._send_request.call_count == 1
+
+
+_SENDS_TEMPERATURE = re.compile(r"""\btemperature\s*=|["']temperature["']\s*:""")
+
+
+def test_no_shipped_reference_or_template_sends_temperature():
+    """Claude 5 models on the gateway answer 400 to any temperature."""
+    root = pathlib.Path(hopsworks.__file__).parent
+    files = [
+        f
+        for d in ("skills", "cli/templates")
+        for f in sorted((root / d).rglob("*"))
+        if f.is_file() and f.suffix in {".py", ".tmpl", ".js", ".ts", ".json", ".md"}
+    ]
+    assert len(files) > 100
+    senders = [
+        f"{f.relative_to(root)}:{n}"
+        for f in files
+        for n, line in enumerate(f.read_text("utf-8").splitlines(), 1)
+        if _SENDS_TEMPERATURE.search(line)
+    ]
+    assert senders == []
