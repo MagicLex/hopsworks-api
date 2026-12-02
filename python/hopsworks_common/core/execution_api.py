@@ -34,12 +34,15 @@ class ExecutionApi:
         logical_date: datetime = None,
         env_vars: dict = None,
         resources: dict = None,
+        deletion: bool = False,
     ):
         """Start an execution.
 
         If any of start_time/end_time/logical_date/env_vars/resources is provided, POSTs a JSON
         body (endpoint accepts `application/json`); otherwise falls back to the original
         plain-text args body for backwards compatibility.
+        `deletion` starts the job's deletion execution: it sets the job's deleting flag, after
+        which the backend admits no other start of the job.
         """
         _client = client._get_instance()
         path_params = ["project", _client._project_id, "jobs", job.name, "executions"]
@@ -50,6 +53,7 @@ class ExecutionApi:
             or logical_date is not None
             or env_vars is not None
             or bool(resources)
+            or deletion
         )
         if not use_json:
             # The backend has two @POST handlers on this path (text/plain for legacy
@@ -65,9 +69,9 @@ class ExecutionApi:
         # run envVars as the source of truth when set (overrides scheduler-provided HOPS_*).
         merged_env = dict(env_vars) if env_vars else {}
         if start_time is not None:
-            merged_env.setdefault("HOPS_START_TIME", _to_iso(start_time))
+            merged_env.setdefault("HOPS_START_TIME", _to_env_iso(start_time))
         if end_time is not None:
-            merged_env.setdefault("HOPS_END_TIME", _to_iso(end_time))
+            merged_env.setdefault("HOPS_END_TIME", _to_env_iso(end_time))
 
         body = {}
         if args is not None:
@@ -82,6 +86,8 @@ class ExecutionApi:
         if resources:
             # A partial job configuration: only the compute fields to change for this run.
             body["resources"] = resources
+        if deletion:
+            body["deletion"] = True
 
         headers = {"content-type": "application/json"}
         return execution.Execution.from_response_json(
@@ -217,6 +223,18 @@ class ExecutionApi:
                 headers={"content-type": "application/json"},
             )
         )
+
+
+def _to_env_iso(dt: datetime) -> str:
+    """The scheduler's own form of HOPS_START_TIME and HOPS_END_TIME, `...Z` in UTC.
+
+    The job's own SDK parses these, and an older one rejects an offset like `+00:00`.
+    """
+    from datetime import timezone as _tz
+
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=_tz.utc)
+    return dt.astimezone(_tz.utc).isoformat().replace("+00:00", "Z")
 
 
 def _to_iso(dt: datetime) -> str:
