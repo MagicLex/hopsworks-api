@@ -57,7 +57,9 @@ There is no ML system: no `system.yaml`, no build lease, no `set.py`. Load
    once from the secret, never printed), the provider's SDK called with tools, a TOOL span per tool call and an LLM span per model call carrying the
    token counts once, `asyncio.to_thread` around the blocking calls, and per feature group a
    Trino aggregate (`LIMIT 50`, schema from the project's feature store name) and, for a group with a
-   primary key and an online store, a primary-key lookup. With `--search` it adds a `search`
+   primary key and an online store, a primary-key lookup. For an external feature group (a mounted
+   data source) the aggregate tool runs DuckDB SQL on its rows read through the SDK, up to 100,000 rows; init
+   refuses a larger one: copy it into a table with `hops fg ingest` first and pass the ingested group. With `--search` it adds a `search`
    tool (at most 10 neighbours) over an embedding group `hops fg embed` built; on an install without
    the embedding client, init refuses `--search` and writes nothing: run it again without `--search`. Its last lines print the `deploy_agent` call
    with the model's prices; with `--search` that call's `description` names the group

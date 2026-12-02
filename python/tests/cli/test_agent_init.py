@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import ast
+import py_compile
+import runpy
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -324,3 +326,195 @@ def test_the_agent_playbooks_take_the_gateway_before_a_provider_key():
     for name in ("hops-semantic-layer.md", "hops.md"):
         text = (templates / name).read_text()
         assert "LLM gateway" in text and "its API key saved as a secret" not in text
+
+
+def _external_fg(rows, name="traffic"):
+    from hsfs.feature_group import ExternalFeatureGroup
+
+    fg = mock.MagicMock(spec=ExternalFeatureGroup)
+    fg.name, fg.version = name, 1
+    fg.feature_store_id, fg.feature_store_name = 67, "demo_featurestore"
+    fg.description = ""
+    fg.features = [
+        SimpleNamespace(name="id", type="bigint"),
+        SimpleNamespace(name="source", type="string"),
+    ]
+    fg.primary_key = ["id"]
+    fg.online_enabled = False
+    fg.embedding_index = None
+    fg.data_source = mock.MagicMock(table="ga_traffic")
+    fg.data_source.storage_connector.name = "ga_sync"
+    fg.read.return_value = _frame(rows)
+    return fg
+
+
+def _frame(rows):
+    return pd.DataFrame({"id": range(rows), "source": ["ads", "mail"] * (rows // 2)})
+
+
+@pytest.fixture
+def traffic(mock_project):
+    fg = _external_fg(120)
+    mock_project.get_feature_store.return_value.get_feature_group.return_value = fg
+    return fg
+
+
+_INGEST = (
+    "hops fg ingest <new name> --connector ga_sync --table ga_traffic "
+    "--primary-key <key>"
+)
+
+
+def test_init_gives_an_external_group_a_duckdb_tool(traffic, tmp_path):
+    result, code = _init(tmp_path, "bot1", "--reads", "traffic")
+    assert result.exit_code == 0, result.output
+    py_compile.compile(
+        str(tmp_path / "agents" / "bot1" / "agent.py"),
+        cfile=str(tmp_path / "agent.pyc"),
+        doraise=True,
+    )
+    assert "Tools: aggregate_traffic\n" in result.output
+    traffic.read.assert_called_once_with(dataframe_type="pandas", limit=100_001)
+    assert "import duckdb" in code and "ROWS_BOUND = 100000" in code
+    assert f'run_rows_sql(sql, "traffic_1", FG_traffic, "{_INGEST}")' in code
+    assert "Run one DuckDB SELECT on the rows of traffic_1 for counts" in code
+    assert "A SELECT reading traffic_1, DuckDB dialect." in code
+    assert "aggregate_traffic runs DuckDB SQL on its rows, not Trino's dialect" in code
+    assert "Trino SELECT" not in code and "lookup_traffic" not in code
+
+
+def test_init_keeps_the_trino_tool_for_a_managed_group_beside_an_external_one(
+    contacts, tmp_path, mock_project
+):
+    groups = {"contacts": contacts, "traffic": _external_fg(120)}
+    fs = mock_project.get_feature_store.return_value
+    fs.get_feature_group.side_effect = lambda name, *a, **k: groups[name]
+    result, code = _init(tmp_path, "bot1", "--reads", "contacts,traffic")
+    assert result.exit_code == 0, result.output
+    assert "Tools: aggregate_contacts, lookup_contacts, aggregate_traffic\n" in (
+        result.output
+    )
+    assert 'return run_sql(sql, "contacts_1")' in code
+    assert "Run one Trino SELECT on contacts_1 for counts" in code
+    assert "A SELECT reading contacts_1, Trino dialect." in code
+    contacts.read.assert_not_called()
+
+
+def test_init_writes_no_duckdb_code_for_managed_groups(contacts, tmp_path):
+    result, code = _init(tmp_path, "bot1", "--reads", "contacts")
+    assert result.exit_code == 0, result.output
+    assert "duckdb" not in code.lower() and "import time" not in code
+    contacts.read.assert_not_called()
+
+
+def test_init_refuses_an_external_group_over_the_bound(traffic, tmp_path):
+    traffic.read.return_value = _frame(100_002)
+    result, code = _init(tmp_path, "bot1", "--reads", "traffic")
+    assert result.exit_code == 1
+    assert result.output.strip() == (
+        "Error: traffic v1 has more than 100,000 rows and is an external feature "
+        "group: an agent cannot load it per question. Copy it into a table first: "
+        f"`{_INGEST}`, then pass the ingested group to --reads."
+    )
+    assert code is None
+
+
+def test_init_refuses_an_external_group_it_cannot_read(traffic, tmp_path):
+    traffic.read.side_effect = RuntimeError("source refused the login")
+    result, code = _init(tmp_path, "bot1", "--reads", "traffic")
+    assert result.exit_code == 1
+    assert (
+        "Could not read the external feature group 'traffic': source refused the login"
+        in result.output
+    )
+    assert code is None
+
+
+@pytest.fixture
+def agent(traffic, tmp_path, mock_project, monkeypatch):
+    """The script init wrote for the external group, run with the fake project behind its login."""
+    result, _ = _init(tmp_path, "bot1", "--reads", "traffic")
+    assert result.exit_code == 0, result.output
+    monkeypatch.setenv("SERVING_API_KEY", "k")
+    with mock.patch("hopsworks.login", return_value=mock_project):
+        return runpy.run_path(str(tmp_path / "agents" / "bot1" / "agent.py"))
+
+
+def test_the_duckdb_tool_answers_a_count_and_caps_its_rows(agent, traffic):
+    aggregate = agent["HANDLERS"]["aggregate_traffic"]
+    assert aggregate(sql="SELECT count(*) AS n FROM traffic_1;") == [{"n": 120}]
+    by_source = aggregate(
+        sql="SELECT source, count(*) AS n FROM traffic_1 GROUP BY source ORDER BY source"
+    )
+    assert by_source == [{"source": "ads", "n": 60}, {"source": "mail", "n": 60}]
+    listed = aggregate(sql="SELECT id FROM traffic_1 ORDER BY id")
+    assert len(listed) == 50 and listed[-1] == {"id": 49}
+
+
+def test_the_duckdb_tool_reads_the_group_once_per_ten_minutes(agent, traffic):
+    aggregate = agent["HANDLERS"]["aggregate_traffic"]
+    clock = SimpleNamespace(now=1000.0)
+    agent["run_rows_sql"].__globals__["time"] = SimpleNamespace(
+        monotonic=lambda: clock.now
+    )
+    traffic.read.reset_mock()
+    count = "SELECT count(*) AS n FROM traffic_1"
+    assert aggregate(sql=count) == [{"n": 120}]
+    traffic.read.return_value = _frame(40)
+    clock.now += 599
+    assert aggregate(sql=count) == [{"n": 120}]
+    traffic.read.assert_called_once_with(dataframe_type="pandas", limit=100_001)
+    clock.now += 2
+    assert aggregate(sql=count) == [{"n": 40}]
+    assert traffic.read.call_count == 2
+
+
+def test_the_duckdb_tool_refuses_a_source_grown_past_the_bound(agent, traffic):
+    aggregate = agent["HANDLERS"]["aggregate_traffic"]
+    clock = SimpleNamespace(now=1000.0)
+    agent["run_rows_sql"].__globals__["time"] = SimpleNamespace(
+        monotonic=lambda: clock.now
+    )
+    count = "SELECT count(*) AS n FROM traffic_1"
+    assert aggregate(sql=count) == [{"n": 120}]
+    traffic.read.return_value = _frame(100_002)
+    clock.now += 601
+    for _ in range(2):
+        with pytest.raises(ValueError, match="more than 100,000 rows") as refused:
+            aggregate(sql=count)
+        assert f"`{_INGEST}`" in str(refused.value)
+    assert agent["_rows"] == {}
+
+
+@pytest.mark.parametrize(
+    ("sql", "message"),
+    [
+        ("DROP TABLE traffic_1", "Send one SELECT statement."),
+        ("SELECT 1 FROM traffic_1; DROP TABLE traffic_1", "Send one SELECT statement."),
+        ("COPY traffic_1 TO '/tmp/out.csv'", "Send one SELECT statement."),
+        ("SELECT 1", "The query must read traffic_1."),
+    ],
+)
+def test_the_duckdb_tool_runs_one_select_on_its_table(agent, sql, message):
+    with pytest.raises(ValueError, match=message):
+        agent["HANDLERS"]["aggregate_traffic"](sql=sql)
+
+
+def test_the_duckdb_tool_reads_no_file(agent, tmp_path):
+    secret = tmp_path / "secret.csv"
+    secret.write_text("a\n1\n")
+    with pytest.raises(Exception, match="disabled by configuration"):
+        agent["HANDLERS"]["aggregate_traffic"](
+            sql=f"SELECT * FROM read_csv('{secret}') WHERE 'traffic_1' <> ''"
+        )
+
+
+def test_the_agent_skills_name_the_external_group_case():
+    package = Path(__file__).parents[2] / "hopsworks"
+    for path in (
+        package / "cli" / "templates" / "hops-agent-builder.md",
+        package / "skills" / "agents" / "hops-agent-deployment" / "SKILL.md",
+    ):
+        text = path.read_text()
+        assert "external feature group" in text and "DuckDB" in text, path
+        assert "100,000 rows" in text and "hops fg ingest" in text, path
