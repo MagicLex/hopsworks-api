@@ -20,7 +20,7 @@ conn = project.get_trino_api().connect(
 A feature group is the table `<name>_<version>`; values are bound as `?` parameters (the query
 rules are in [hops-app-built.md](hops-app-built.md), **Each request reads only what it returns**).
 Read through the SDK instead only for what Trino cannot serve: a feature group created moments
-ago, an online feature vector by primary key, an embedded model read through its feature view,
+ago, an online feature vector by primary key, an embedded model (only through its feature view),
 and app state in the online store (below). A JavaScript app reaches Trino through its own Node
 server (Reading Trino from a JavaScript app, below).
 
@@ -30,7 +30,7 @@ The SDK calls are the same as anywhere (hops-fg / hops-fv / hops-online-inferenc
 three things are app-specific:
 
 - **A just-created feature group is not queryable via Trino/`hops sql` immediately.** The offline table syncs into the Trino catalog with a short lag, so a `SELECT ... FROM <fresh_fg>` right after `insert` can return `TABLE_NOT_FOUND`. Online feature-vector reads are available before the Trino table is, so make the app not-found-safe (warn on an empty online vector) instead of trusting a range from a fresh query.
-- **Embedded model** (predict locally instead of calling a deployment): `model_dir = mr.get_model("fraud_model", version=1).download()`; cache the loaded model and its feature view in `@st.cache_resource` so the download happens once, and read through the feature view so the same MDTs/ODTs the model saw in training are applied (no training/serving skew).
+- **A model's predictions** come from its deployment by default (**Calling a deployment**, below). Embed the model only where it has no deployment (a batch system's what-if score) or the user asks, and only through its feature view: `model_dir = mr.get_model("fraud_model", version=1).download()`; cache the loaded model and its feature view in `@st.cache_resource` so the download happens once, and read the input through the feature view so the same MDTs/ODTs the model saw in training are applied (no training/serving skew). Never copy a model's coefficients or weights into the app's code, and never keep a model file in the app's folder.
 - **An app over a batch ML system** reads the prediction feature group the batch job writes and
   never calls a deployment, because a batch system has none; a what-if score uses the embedded
   model above.
