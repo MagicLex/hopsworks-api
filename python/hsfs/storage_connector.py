@@ -1038,7 +1038,7 @@ class StorageConnector(ABC):
                     )
                 database = self.database
             elif self.type == StorageConnector.HOPSWORKS:
-                database = self._default_feature_store()
+                self._require_project()
             elif self.type in [
                 StorageConnector.S3,
                 StorageConnector.GCS,
@@ -5357,7 +5357,7 @@ class HopsworksConnector(StorageConnector):
         ```python
         fs = ...
         sc = fs.get_storage_connector("my_remote_cluster")
-        tables = sc.get_tables("sales_featurestore")
+        tables = sc.get_tables()
         fg = fs.create_external_feature_group(
             name="transactions",
             version=1,
@@ -5425,15 +5425,18 @@ class HopsworksConnector(StorageConnector):
         if not self._host:
             self._refetch()
 
-    def _default_feature_store(self) -> str:
-        """Name of the remote project's own feature store, browsed when no database is given."""
+    def _require_project(self) -> None:
+        """Refuse a browse with no database when the connector names no remote project.
+
+        With a project the backend asks the remote cluster for that project's own feature store,
+        whose name the remote decides.
+        """
         self._ensure_full()
         if not self._project:
             raise ValueError(
                 "Database name is required for Hopsworks connectors without a project. "
                 "Pass the remote feature store name as the `database` argument to get_tables()."
             )
-        return f"{self._project.lower()}_featurestore"
 
     def to_dict(self) -> dict[str, Any]:
         payload = super().to_dict()
