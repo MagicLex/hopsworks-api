@@ -718,3 +718,22 @@ def test_the_hint_names_a_table_with_its_schema():
     assert _unlisted_hint([("order", source)], listed) == (
         " It lists no table 'order'; its tables: archive.orders, sales.orders."
     )
+
+
+def test_ingest_on_a_source_that_cannot_be_ingested_says_so_and_names_the_mount(
+    mock_project,
+):
+    fs = mock_project.get_feature_store.return_value
+    fs.get_data_source.return_value = DataSource(storage_connector=mock.MagicMock())
+    fs.create_feature_group.side_effect = RuntimeError(
+        "Sink cannot be enabled for storage connector type 'S3'. Supported connector types: CRM."
+    )
+    result = CliRunner().invoke(
+        cli,
+        ["fg", "ingest", "customers", "--connector", "sales_s3", "--table", "customers"]
+        + ["--primary-key", "id", "--no-wait"],
+    )
+    assert result.exit_code != 0
+    assert "Hopsworks does not ingest from this data source" in result.output
+    assert "storage connector type 'S3'" in result.output
+    assert "hops fg create-external" in result.output
