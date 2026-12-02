@@ -111,12 +111,24 @@ skill's `references/` directory):
 - [references/data.md](references/data.md): reading feature groups (Trino by default), a model or
   a deployment from the app, and Trino from a JavaScript app.
 - [references/look.md](references/look.md): the hops-design tokens and components in the
-  skeleton's `app.css`, and the look check.
+  skeleton's `app.css`, among them underline tabs (`.tabs`, `.tab`) and the question box
+  (`form.ask`), and the look check.
 - [references/frameworks.md](references/frameworks.md): writing a Streamlit, Flask, Gradio,
   Node.js or custom app by hand, the Streamlit theme, and Streamlit caching.
 - [references/libraries.md](references/libraries.md): a library the environment lacks, or a
   pickled model.
 - [references/git.md](references/git.md): an app whose source is a git repository.
+
+## Natural language in an app
+
+An app never calls a model, the LLM gateway or a provider API itself. A question box, a translator from questions to queries or dashboards, or a summary a model writes is an **agent deployment** (the agent piece, `hops agent init`, on the project's LLM gateway: traced, evaluated, its model calls metered to the project), and the app's server sends each question to it:
+
+```python
+agent = project.get_agent_serving().get_agent("shop")
+reply = agent.chat(question, conversation_id=conversation_id, timeout=120)
+```
+
+The same call runs in a local run and in the deployed app. A reply the agent returns as JSON (a query, rows) is parsed and checked like any input before the app runs or shows it.
 
 ## A chat app for an agent (5.3+)
 
