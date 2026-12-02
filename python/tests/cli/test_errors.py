@@ -13,6 +13,7 @@ import json
 from unittest import mock
 
 import click
+import pytest
 import requests
 from click.testing import CliRunner
 from hopsworks.cli import config
@@ -125,6 +126,68 @@ def test_other_rest_errors_keep_status_code_and_server_message(tmp_home):
 def _unauthorized() -> RestAPIError:
     body = {"errorCode": 200003, "usrMsg": "Invalid API key."}
     return _rest_error(401, body, reason="Unauthorized")
+
+
+@pytest.mark.parametrize(
+    ("code", "limit"),
+    [
+        (150002, "You reached the limit on the number of projects you can own."),
+        (190004, "This project reached its Kafka topic limit."),
+        (270369, "This project reached its online table limit."),
+        (130087, "This project reached its compute quota."),
+        (540016, "This project reached its Trino catalog limit."),
+    ],
+)
+def test_quota_codes_name_the_limit_and_show_the_server_message(code, limit):
+    message = (
+        "Project demo reached its limit: 5 of 5 used. "
+        "Ask for more: https://example.test/billing."
+    )
+    body = {"errorCode": code, "usrMsg": message}
+
+    text = _explain_rest_error(_rest_error(412, body, reason="Precondition Failed"))
+
+    assert text == f"{limit} {message}"
+
+
+def test_storage_quota_prints_the_server_text_once():
+    message = (
+        "Project demo reached its storage quota of 10.00 GiB. "
+        "Ask for more: https://example.test/billing"
+    )
+    body = {"errorCode": 110059, "usrMsg": message}
+
+    text = _explain_rest_error(_rest_error(412, body, reason="Precondition Failed"))
+
+    assert text == message + "."
+    assert text.count("reached its storage quota") == 1
+
+
+def test_storage_quota_without_server_text_names_the_limit():
+    body = {"errorCode": 110059}
+
+    text = _explain_rest_error(_rest_error(412, body, reason="Precondition Failed"))
+
+    assert text.startswith("This project reached its storage quota.")
+
+
+def test_quota_message_without_a_final_period_gets_one():
+    body = {"errorCode": 190004, "usrMsg": "5 of 5 topics used"}
+
+    text = _explain_rest_error(_rest_error(412, body, reason="Precondition Failed"))
+
+    assert text == "This project reached its Kafka topic limit. 5 of 5 topics used."
+
+
+def test_quota_error_on_a_real_command_reads_as_one_line(tmp_home):
+    body = {"errorCode": 110059, "usrMsg": "Project demo reached its storage quota."}
+
+    result = _run_command_raising(tmp_home, _rest_error(412, body))
+
+    assert result.exit_code == 1
+    assert "Error: Project demo reached its storage quota." in result.output
+    assert "This project reached its storage quota." not in result.output
+    assert "Traceback" not in result.output
 
 
 def test_unauthorized_names_the_config_file_profile(tmp_home):
@@ -318,3 +381,17 @@ def test_a_sdk_error_wrapping_a_scope_refusal_names_the_scope(tmp_home):
     assert result.exit_code == 1
     assert "the PROJECT scope, and yours does not have it" in result.output
     assert "Traceback" not in result.output
+
+
+def test_a_paused_online_ingestion_prints_its_message(tmp_home):
+    from hopsworks_common.client.exceptions import OnlineIngestionException
+
+    message = (
+        "Online writes paused: the project's online storage quota is reached "
+        "(2.4 of 2 MB)."
+    )
+
+    result = _run_command_raising(tmp_home, OnlineIngestionException(message))
+
+    assert result.exit_code == 1
+    assert result.output == f"Error: {message}\n"

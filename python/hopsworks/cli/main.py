@@ -78,6 +78,17 @@ _VERIFY_HELP = (
 _TAG_SCHEMA_NOT_DEFINED = 370000
 # RESTCodes.ProjectErrorCode: the caller's project role does not allow the action.
 _PROJECT_ROLE_FORBIDDEN = 150068
+# Quota refusals (HTTP 412): the limit that was reached. The server's message
+# follows, with the value and the cluster's ask text.
+_QUOTA_LIMITS = {
+    150002: "You reached the limit on the number of projects you can own.",
+    190004: "This project reached its Kafka topic limit.",
+    270369: "This project reached its online table limit.",
+    130087: "This project reached its compute quota.",
+    540016: "This project reached its Trino catalog limit.",
+    110059: "This project reached its storage quota.",
+}
+_QUOTA_TEXT_FROM_SERVER = {110059}
 
 
 def _project_owner(ctx: click.Context) -> str | None:
@@ -142,8 +153,8 @@ def _explain_rest_error(
     """Reduce a REST failure to the one line a user can act on.
 
     Returns None for anything that is neither the SDK's ``RestAPIError`` nor a
-    ``SemanticLayerException``, so callers can re-raise unrelated exceptions
-    untouched. A semantic layer error already reads as that one line. A missing
+    ``SemanticLayerException`` or ``OnlineIngestionException``, so callers can re-raise unrelated exceptions
+    untouched. A semantic layer or online ingestion error already reads as that one line. A missing
     API key scope names the scope the endpoint wanted and how to grant it; a
     project role refusal names the project owner to ask, read from ``ctx``'s
     project; every other REST error keeps the status, the error code and the
@@ -154,7 +165,9 @@ def _explain_rest_error(
         exceptions,  # noqa: PLC0415 - loaded once the SDK has raised
     )
 
-    if isinstance(exc, exceptions.SemanticLayerException):
+    if isinstance(
+        exc, (exceptions.SemanticLayerException, exceptions.OnlineIngestionException)
+    ):
         return str(exc)
     # The SDK wraps some refusals in its own exception, e.g. ProjectException
     # ("Could not find project") around a key without the PROJECT scope.
@@ -196,6 +209,18 @@ def _explain_rest_error(
         owner = _project_owner(ctx) if ctx is not None else None
         return "Only the project's Data owner can do this: ask " + (
             owner or "the project's Data owner"
+        )
+    if code in _QUOTA_LIMITS:
+        server_text = body.get("usrMsg") or ""
+        if code in _QUOTA_TEXT_FROM_SERVER and server_text:
+            # Hopsworks' own text already names the project, the quota and the ask link.
+            return (
+                server_text
+                if server_text.endswith((".", "!", "?"))
+                else server_text + "."
+            )
+        return f"{_QUOTA_LIMITS[code]} {detail}".rstrip() + (
+            "" if not detail or detail.endswith((".", "!", "?")) else "."
         )
     status = getattr(response, "status_code", None)
     where = f"HTTP {status}" + (f", error {code}" if code else "")
