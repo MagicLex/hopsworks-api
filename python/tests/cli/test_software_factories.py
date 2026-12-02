@@ -2102,6 +2102,25 @@ def test_the_skills_name_the_tabs_and_the_question_box():
     assert "underline tabs, the question box" in builder
 
 
+def test_the_app_look_keeps_the_header_band():
+    # An app wrote a header of its own (another class), so it did not look like the others.
+    references = SKILLS / "dashboards" / "hops-app" / "references"
+    look = " ".join((references / "look.md").read_text(encoding="utf-8").split())
+    assert '<header class="band">' in look
+    assert "never replaced with a header of the app's own" in look
+    builder = " ".join(
+        (TEMPLATES / "hops-app-builder.md").read_text(encoding="utf-8").split()
+    )
+    assert 'the band of the skeleton\'s `app.css` (`<header class="band">`' in builder
+    assert "never a header of its own" in builder
+    # The skeleton page is blank, so the band is its rule in app.css and the example's markup.
+    css = (APP / "static" / "app.css").read_text(encoding="utf-8")
+    assert "border-bottom: 1px solid var(--line)" in _css_rule(css, ".band")
+    assert "color: var(--muted)" in _css_rule(css, ".band .sub")
+    page = (APP_EXAMPLE / "static" / "index.html").read_text(encoding="utf-8")
+    assert page.count("<header") == 1 and '<header class="band">' in page
+
+
 @pytest.mark.parametrize("base", [APP, APP_EXAMPLE])
 def test_the_app_skeleton_and_example_use_only_relative_urls(base):
     script = (base / "static" / "app.js").read_text(encoding="utf-8")
