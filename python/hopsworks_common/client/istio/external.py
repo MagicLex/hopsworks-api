@@ -55,6 +55,7 @@ class Client(istio.Client):
         self._scheme = scheme
         self._base_url = url or f"{scheme}://{_authority(host)}:{str(self._port)}"
         self._project_name = project
+        self._project_backing_name = project
 
         self._auth = auth.ApiKeyAuth(api_key_value)
 
