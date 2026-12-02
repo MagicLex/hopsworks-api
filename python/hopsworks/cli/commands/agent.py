@@ -727,6 +727,7 @@ def _read_group(ctx: click.Context, fg_commands: Any, ref: str, search: bool) ->
         "columns": [(f.name, f.type) for f in features],
         "primary_key": list(getattr(fg, "primary_key", []) or []),
         "online": bool(getattr(fg, "online_enabled", False)),
+        "external": fg_commands._fg_type_label(fg) == "external",
         "sample": None,
         "embeddings": [],
     }
@@ -737,6 +738,23 @@ def _read_group(ctx: click.Context, fg_commands: Any, ref: str, search: bool) ->
                 f"Feature group '{fg.name}' has no embedding index: pass an embedding group to --search."
             )
         group["embeddings"] = [e.name for e in index.get_embeddings()]
+        return group
+    if group["external"]:
+        group["ingest"] = fg_commands._ingest_command(fg)
+        try:
+            rows = fg.read(dataframe_type="pandas", limit=_EXTERNAL_ROWS + 1)
+        except Exception as exc:  # noqa: BLE001 - the generated tool reads the same way
+            raise click.ClickException(
+                f"Could not read the external feature group '{fg.name}': {exc}"
+            ) from exc
+        if len(rows) > _EXTERNAL_ROWS:
+            raise click.ClickException(
+                f"{fg.name} v{fg.version} has more than {_EXTERNAL_ROWS:,} rows and is an "
+                "external feature group: an agent cannot load it per question. Copy it "
+                f"into a table first: `{group['ingest']}`, then pass the ingested group "
+                "to --reads."
+            )
+        group["sample"] = rows.head(3).to_dict(orient="records")
         return group
     try:
         rows = fg.select_all().show(3)
@@ -756,17 +774,20 @@ def _tool_specs(groups: list[dict], search_group: dict | None) -> list[dict]:
     """The Anthropic tool definitions, in the order the script lists them."""
     specs = []
     for g in groups:
+        engine, target = "Trino", _table(g)
+        if g["external"]:
+            engine, target = "DuckDB", f"the rows of {_table(g)}"
         specs.append(
             {
                 "name": f"aggregate_{g['name']}",
-                "description": f"Run one Trino SELECT on {_table(g)} for counts, sums, "
+                "description": f"Run one {engine} SELECT on {target} for counts, sums, "
                 f"averages or top-k. At most {_MAX_ROWS} rows come back.",
                 "input_schema": {
                     "type": "object",
                     "properties": {
                         "sql": {
                             "type": "string",
-                            "description": f"A SELECT reading {_table(g)}, Trino dialect.",
+                            "description": f"A SELECT reading {_table(g)}, {engine} dialect.",
                         }
                     },
                     "required": ["sql"],
@@ -813,6 +834,9 @@ def _tool_specs(groups: list[dict], search_group: dict | None) -> list[dict]:
 
 _MAX_ROWS = 50
 
+# The most rows of an external feature group an agent loads to answer with in-process SQL.
+_EXTERNAL_ROWS = 100_000
+
 
 def _has_lookup(group: dict) -> bool:
     return bool(group["online"] and group["primary_key"])
@@ -829,7 +853,13 @@ def _render_agent(
     from hopsworks.cli import scaffold  # noqa: PLC0415
 
     template = scaffold.load_template("agent_init.py.tmpl")
-    tool_code = ""
+    tool_code, imports = "", ""
+    if any(g["external"] for g in groups):
+        imports = "import time\n\nimport duckdb\n"
+        tool_code = _fill(
+            scaffold.load_template("agent_init_rows.py.tmpl"),
+            BOUND=str(_EXTERNAL_ROWS),
+        )
     for g in groups:
         types = dict(g["columns"])
         casts = {
@@ -846,16 +876,20 @@ def _render_agent(
                 + "}",
             )
         tool_code += _fill(
-            scaffold.load_template("agent_init_group.py.tmpl"),
+            scaffold.load_template(
+                "agent_init_external.py.tmpl"
+                if g["external"]
+                else "agent_init_group.py.tmpl"
+            ),
             FN=g["name"],
             FG=json.dumps(g["name"]),
             VERSION=str(g["version"]),
             TABLE=json.dumps(_table(g)),
+            INGEST=json.dumps(g.get("ingest", "")),
             LOOKUP=lookup,
         )
-    imports = ""
     if search_group:
-        imports = "from hopsworks_agents.embed import embed_query\n"
+        imports += "from hopsworks_agents.embed import embed_query\n"
         tool_code += _fill(
             scaffold.load_template("agent_init_search.py.tmpl"),
             FG=json.dumps(search_group["name"]),
@@ -927,6 +961,10 @@ def _system_prompt(name: str, groups: list[dict], search_group: dict | None) -> 
         if g["primary_key"]:
             lines.append(f"  primary key: {', '.join(g['primary_key'])}")
         lines.append(f"  columns: {', '.join(f'{c} ({t})' for c, t in g['columns'])}")
+        if g["external"]:
+            lines.append(
+                f"  aggregate_{g['name']} runs DuckDB SQL on its rows, not Trino's dialect"
+            )
     if search_group:
         lines.append(
             f"Search tool: meaning-based lookup in {search_group['name']}; "
