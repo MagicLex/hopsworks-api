@@ -243,6 +243,21 @@ class TestExecutionPerTable:
 
         assert ex.files_progress is None
 
+    def test_total_ingested_records_is_read_from_the_backend_json(self):
+        ex = execution.Execution.from_response_json(
+            {"id": 1, "state": "FINISHED", "totalIngestedRecords": 128},
+            job=mock.Mock(),
+        )
+
+        assert ex.total_ingested_records == 128
+
+    def test_total_ingested_records_none_without_it(self):
+        ex = execution.Execution.from_response_json(
+            {"id": 1, "state": "FINISHED"}, job=mock.Mock()
+        )
+
+        assert ex.total_ingested_records is None
+
 
 class TestExecutionAttemptLogs:
     RERUN_RESPONSE = {
@@ -416,6 +431,8 @@ class TestExecutionAttemptLogs:
         engine = self._engine(fresh=ex, existing=set())
 
         assert engine._download_logs(ex, str(tmp_path), attempt=3) == (None, None)
+
+
 def test_success_of_an_execution_whose_job_has_no_type():
     job = mock.Mock(job_type=None)
     assert Execution(state="FAILED", final_status="FAILED", job=job).success is False
