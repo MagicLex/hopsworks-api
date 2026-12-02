@@ -6721,10 +6721,16 @@ class RestConnectorAuthConfig:
         client_secret: str | None = None,
         access_token_request_params: list[dict[str, Any]] | None = None,
         default_token_timeout_minutes: int | None = None,
+        name: str | None = None,
+        location: str | None = None,
+        **kwargs,
     ) -> None:
         self._auth_type = self._normalize_auth_type(auth_type)
         self._bearer_token = bearer_token
         self._api_key = api_key
+        # API_KEY only: the header or query parameter that carries the key (default Authorization, header).
+        self._name = name
+        self._location = location
         self._username = username
         self._password = password
         self._access_token = access_token
@@ -6818,6 +6824,8 @@ class RestConnectorAuthConfig:
             "clientSecret": self._client_secret,
             "accessTokenRequestParams": access_token_request_params,
             "defaultTokenTimeoutMinutes": self._default_token_timeout_minutes,
+            "name": self._name,
+            "location": self._location,
         }
         return {key: value for key, value in payload.items() if value is not None}
 
