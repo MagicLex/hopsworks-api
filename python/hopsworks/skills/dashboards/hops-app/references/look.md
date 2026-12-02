@@ -64,10 +64,33 @@ a pie turns into bars on their own (`hopsNarrow`).
 | `.table-wrap > table`, `td.num`, `td.id` | records; numbers right-aligned, tabular |
 | `.bar` (`.track`, `.fill`, `.fill.mid`, `.fill.high`, `.num`) | a score in a row |
 | `.status`, `.status.high` | a dot and a word |
-| `form`, `label`, `input`, `select`, `button` | one primary button per view |
+| `form`, `label`, `input`, `select`, `textarea`, `button` | one primary button per view |
+| `.tabs` of `button.tab`, each with a `[role="tabpanel"]` | views of one page; the selected tab is underlined in the accent |
+| `form.ask` with a `textarea` and a `button` | a question box the width of its container; grows from two lines to a cap |
 | `.loading`, `.empty`, `.error` | first load, no data, a failure in words |
 | `[aria-busy="true"]` | a list being reloaded, kept and dimmed |
 | `.card` | the one boxed level, for content that must stand apart |
+
+Tabs and the question box are copied as they are, never rebuilt from buttons or a bare
+`textarea`: a filled button is an action, not a tab.
+
+```html
+<div class="tabs" role="tablist" aria-label="Views">
+  <button class="tab" role="tab" type="button" id="tab-overview" aria-controls="panel-overview" aria-selected="true">Overview</button>
+  <button class="tab" role="tab" type="button" id="tab-ask" aria-controls="panel-ask" aria-selected="false" tabindex="-1">Ask</button>
+</div>
+<div role="tabpanel" id="panel-overview" aria-labelledby="tab-overview"></div>
+<div role="tabpanel" id="panel-ask" aria-labelledby="tab-ask" hidden>
+  <form class="ask">
+    <textarea name="question" aria-label="Question" placeholder="Ask about the data" required></textarea>
+    <button type="submit">Ask</button>
+  </form>
+</div>
+```
+
+The skeleton's `static/app.js` selects a tab on click and on the arrow keys, Home and End, and
+shows the panel its `aria-controls` names: keep those lines when writing the app's own code. The
+app listens for `click` on a tab to load its panel.
 
 A part the skeleton lacks is composed from these tokens and the spacing scale, in `app.css`
 after the skeleton's rules.
