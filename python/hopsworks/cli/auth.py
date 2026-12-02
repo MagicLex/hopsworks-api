@@ -257,11 +257,13 @@ def login_serving(
     )
     _client = client._get_instance()
     namespace = None
+    backing_name = None
     by_name = True
     try:
         info = _client._get_project_info(project)
         project_id = info["projectId"]
         namespace = info.get("namespace")
+        backing_name = info.get("backingName")
     except Exception as exc:
         if not is_scope_refusal(exc):
             raise
@@ -277,6 +279,8 @@ def login_serving(
             "another drop it."
         )
     _client._project_name = project
+    # HopsFS paths take the backing name; a key that cannot read the project has only its name.
+    _client._project_backing_name = backing_name or project
     _client._project_id = str(project_id)
     connection._project = project
     try:
@@ -291,7 +295,12 @@ def login_serving(
         client._set_serving_num_instances_limits([-1, -1])
         client._set_knative_domain("")
         connection._serving_defaults_loaded = True
-    return ModelServing(project, int(project_id), project_namespace=namespace)
+    return ModelServing(
+        project,
+        int(project_id),
+        project_namespace=namespace,
+        project_backing_name=backing_name,
+    )
 
 
 class _ThreadSilencedStdout(io.TextIOBase):
