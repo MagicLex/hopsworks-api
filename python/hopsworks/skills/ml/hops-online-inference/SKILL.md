@@ -123,7 +123,7 @@ model = mr.get_model("fraud_model", version=1)     # version= explicitly, see ab
 # `script_file` must be a path INSIDE the Hopsworks filesystem, not a local path.
 # Upload predictor.py first (here, next to the model's files), then point at it.
 # A local path fails with HTTP 400 errorCode 240016 "Predictor script does not exist".
-script_dir = f"/Projects/{project.name}/Models/{model.name}/{model.version}/Files"
+script_dir = model.model_files_path   # /Projects/<backing name>/Models/<name>/<version>/Files
 project.get_dataset_api().upload("predictor.py", script_dir, overwrite=True)
 
 deployment = model.deploy(

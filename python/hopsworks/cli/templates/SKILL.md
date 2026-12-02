@@ -41,7 +41,7 @@ Inside a Hopsworks terminal pod, authentication is automatic via JWT.
 ```bash
 hops project list                         # List projects
 hops project use <name>                   # Switch active project
-hops project info                         # Current project details: owner, your role
+hops project info                         # Current project details: owner, your role, backing name, feature store
 hops project leave --yes                  # Leave the active project (members only; the owner cannot)
 hops project members list                 # Members, their role, the owner, pending invites
 hops project members add <email> --role "Data scientist"  # Data owners add, set and remove
@@ -313,12 +313,14 @@ hops semantic export run <name> <export> [--wait]           # run an export's jo
 
 ## File system (HopsFS)
 
+A project's display name is never part of a path, schema or URL: use its backing name, shown by `hops project info` with the feature store name.
+
 ```bash
 hops files list [path]
-hops files mkdir /Projects/<proj>/newdir
-hops files upload ./file.txt /Projects/<proj>/Resources/
-hops files download /Projects/<proj>/Resources/out.log --output ./
-hops files delete /Projects/<proj>/stale --yes
+hops files mkdir /Projects/<backing name>/newdir
+hops files upload ./file.txt /Projects/<backing name>/Resources/
+hops files download /Projects/<backing name>/Resources/out.log --output ./
+hops files delete /Projects/<backing name>/stale --yes
 
 # Share a dataset with another project (Data Owner role required in source project)
 hops files share Resources/my_dir --target other_project [--permission READ_ONLY|EDITABLE|EDITABLE_BY_OWNERS]
