@@ -24,7 +24,7 @@ The semantic project is named in app.json, beside this file.
 
 A custom Hopsworks app: one process serving a JSON API under /api and a static JavaScript UI, bound
 to 0.0.0.0:$APP_PORT, with /health for the readiness probe. The UI calls the API with relative URLs,
-so the Hopsworks proxy mount (/hopsworks-api/pythonapp/<project>/<app>/) works without the app
+so the Hopsworks proxy mount (/hopsworks-api/pythonapp/<backing name>/<app>/) works without the app
 knowing it.
 """
 
