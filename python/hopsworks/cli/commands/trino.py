@@ -136,14 +136,43 @@ def _table_hint(ctx: click.Context, exc: Exception, schema: str | None) -> str:
     versioned = re.fullmatch(r"(.+)_(\d+)", table)
     if not versioned:
         return f". A feature group is the table <name>_<version>, such as {table}_1."
-    if schema is not None:
-        return ""
-    store = _shared_store_of(ctx, versioned.group(1), int(versioned.group(2)))
+    name, version = versioned.group(1), int(versioned.group(2))
+    external = _external_hint(ctx, name, version, schema)
+    if external or schema is not None:
+        return external
+    store = _shared_store_of(ctx, name, version)
     if store is None:
         return ""
     return (
         f". {table} is in the shared feature store {store}: write "
         f'"{store}".{table}, or pass --schema {store}.'
+    )
+
+
+def _external_hint(
+    ctx: click.Context, name: str, version: int, schema: str | None
+) -> str:
+    """Say that the missing table is an external feature group of the queried store."""
+    from hopsworks.cli.commands import fg as fg_commands  # noqa: PLC0415
+
+    try:
+        store = session.get_feature_store(ctx)
+        if schema is not None and schema.lower() != store.name.lower():
+            store = next(
+                fs
+                for fs in session.get_accessible_feature_stores(ctx)
+                if fs.name.lower() == schema.lower()
+            )
+        group = store.get_feature_group(name, version=version)
+    except Exception:  # noqa: BLE001 - without the group the Trino error stands as it is
+        return ""
+    if group is None or fg_commands._fg_type_label(group) != "external":
+        return ""
+    return (
+        f". {name} v{version} is an external feature group (a mounted data source): "
+        f"Trino has no table for it. Read it with `hops fg preview {name}` or `fg.read()`, "
+        "or copy it into a table to query it with SQL: "
+        f"`{fg_commands._ingest_command(group)}`."
     )
 
 
