@@ -2831,14 +2831,21 @@ def connector_tables(ctx: click.Context, name: str, database: str | None) -> Non
     except Exception as exc:  # noqa: BLE001
         raise click.ClickException(f"Could not list tables: {exc}") from exc
 
+    tables = list(tables or [])
     rows = [
         [
             getattr(t, "table", None) or "?",
             getattr(t, "database", None) or database or "-",
             getattr(t, "group", None) or "-",
         ]
-        for t in tables or []
+        for t in tables
     ]
+    # File sources (S3, ADLS, GCS) list one entry per file with its path; SQL sources have none.
+    if any(getattr(t, "path", None) for t in tables):
+        for row, t in zip(rows, tables):
+            row.append(getattr(t, "path", None) or "-")
+        output.print_table(["TABLE", "DATABASE", "SCHEMA", "PATH"], rows)
+        return
     output.print_table(["TABLE", "DATABASE", "SCHEMA"], rows)
 
 

@@ -125,7 +125,7 @@ derived_fg.insert(features_df, wait=False)
 derived_fg.materialization_job.run(await_termination=True)
 ```
 
-**Always describe what you create.** Pass `description=` on the feature group and a `description=` on every `Feature(...)`. A feature group or column with no description shows as an empty envelope in the UI and is not discoverable in search. If the user gave none, write concise ones from what each feature means; never leave them blank.
+**Always describe what you create.** Pass `description=` on the feature group and a `description=` on every `Feature(...)`. A feature group or column with no description shows as an empty envelope in the UI and is not discoverable in search. If the user gave none, write concise ones from what each feature means; never leave them blank. Hopsworks refuses a description longer than 256 characters, on the feature group (error 270092) and on each feature (error 270041): one or two sentences.
 
 ### Key Parameters
 
