@@ -99,19 +99,120 @@ and the actions on it; it does not explain itself.
 - Tabular numerals wherever numbers line up or update.
 
 ### Charts
-- A charting library, never hand-drawn SVG: Chart.js in a custom app (the hops-app
-  skeleton's `static/vendor/` and `static/chart-theme.js`), Superset's charts in a
+A chart tells one finding at a glance and keeps every number readable. Each rule rests on
+the research under "Chart research" below.
+
+- **Library.** A charting library, never hand-drawn SVG: Chart.js in a custom app (the
+  hops-app skeleton's `static/vendor/` and `static/chart-theme.js`), Superset's charts in a
   dashboard, matplotlib or seaborn in Python.
-- The accent for the primary series; greys (`#a0a0a0`, `#cbcbcb`) for context and
-  comparison; danger only for a threshold breach.
-- An area is its line plus a fill of the same color at low opacity (about 12%);
-  a closed shape with no fill renders black.
-- No 3D, no shadows, no background fills, light or no gridlines, no legend for a
-  single series. Label axes with units; title the chart with the question it answers.
-- Tick labels 12px in muted text, never rotated, skipped when they crowd, and never
-  clipped at the edges: pad the plot area. The chart takes its container's width and
-  a fixed height.
-- Same scale on charts meant to be compared.
+- **Form.** The form follows the relationship shown (FT Visual Vocabulary): ranking and part
+  to whole as sorted bars, change over time as a line, a distribution as a histogram or dot
+  plot, two measures as a scatter. Position and length on a common scale carry every
+  comparison, never area or angle. Any other form (pie, donut, treemap, map, Sankey) is used
+  where it fits better: a pie or donut shows the parts of one total, at most five slices,
+  sorted clockwise from 12 o'clock, each labelled with its value.
+- **Title.** States the finding in a sentence with its number ("Average risk rose 4.2 points
+  in 14 days"), computed from the data when the chart is drawn. A chart whose data changes
+  under it with no code to recompute the title (a Superset chart, a chart the user filters)
+  titles its question instead ("Is risk going up?") and puts the number beside it: a big
+  number or a stat in the same row. Sentence case, left-aligned.
+- **Subtitle.** One muted line under the title: what is drawn and its unit ("Average churn
+  risk per day, %"). A value axis that does not start at zero says so here.
+- **Annotation.** The main chart of a page carries at least one note on the chart, next to
+  the mark it is about, that restates the finding in words ("Peak after the price change").
+  Italic, muted text, a 1px leader to the mark.
+- **Zero.** Bars start at zero. A line may start elsewhere when its subtitle says so.
+- **Direct labels.** Every bar carries its value at its end; every line carries its name and
+  last value at its right end. Labels stay at least 18px apart; when they would collide,
+  the less important one drops.
+- **Legend.** Only with two colour classes or more, and in addition to direct labels:
+  identity is never carried by colour alone.
+- **Colour by meaning.** Grey (`chart context`) for every context mark, a reference bar or
+  average included and named by its label; the focus colour (`chart focus`) for the one mark
+  the title names; two series of equal standing take `chart series 1` and `chart series 2`;
+  `danger` only for a threshold breach, with the threshold labelled. No other categorical
+  colour. Text never wears a series colour: a swatch beside it carries identity.
+- **Colour checks.** Every chart colour reaches 3:1 on its background, and each pair that can
+  meet in one chart differs by OKLab ΔE 8 or more in normal, protan and deutan vision. The
+  chart tokens below pass both; a new colour is checked the same way before use.
+- **Numbers.** Tabular figures, thousands grouped, the unit once per label (`42 ms`,
+  `1.2k rows`), the same decimals across one chart.
+- **Text size.** Chart text is drawn at its real pixel size, 12px minimum, never in a scaled
+  SVG or image that shrinks it on a phone.
+- **Height.** The chart takes its container's width and a fixed height, the same at every
+  width, reserved before the data arrives: nothing on the page moves.
+- **Narrow widths.** Below 600px a chart keeps its message and drops density: linear forms
+  only (a pie or radial chart becomes sorted bars), long category labels go above their bar
+  (horizontal bars), tick labels thin out before values drop. Tick labels are never rotated
+  and never clipped at the edges.
+- **Grid and frame.** Light 1px solid gridlines on the value axis only, never dashed; no 3D,
+  shadow, gradient or background fill. An area is its line plus a fill of the same colour at
+  about 12% opacity; a closed shape with no fill renders black.
+- **Same scale** on charts meant to be compared.
+- **Table view.** Every chart has its numbers in a table one click away (a `Numbers`
+  disclosure under the chart in an app; Superset's "View as table"). The tooltip enhances
+  and is never the only way to read a value.
+- **Source line.** Every chart ends with its source in muted small text: the feature group,
+  view or model it reads (`Source: telco_churn_predictions v2`).
+- **Motion.** A short entry (400ms) on first draw only, none on a data refresh, none under
+  `prefers-reduced-motion`. Hover and touch states show the exact value.
+
+#### Chart colours
+
+| Token | Light | Dark | Use |
+|---|---|---|---|
+| chart focus | `#1b7d5e` | `#1eb182` | the one mark the title names |
+| chart context | `#8a8a8a` | `#7a7a7a` | every other mark, references, averages |
+| chart series 1 | `#186781` | `#41b7dc` | the first of two equal series |
+| chart series 2 | `#8449bb` | `#9b51e0` | the second of two equal series |
+| danger | `#e7000b` | `#e7000b` | a threshold breach only |
+
+Light values reach 3:1 on the page `#ffffff` and on the muted `#f5f5f5`; dark values on the
+Hopsworks dark card `#171717` and dark muted `#262626`. The closest pair is chart focus and chart
+context under protan vision, ΔE 8.4. Chart focus is a darker step of the accent: the accent itself
+is 2.74:1 on white, under the 3:1 a mark needs, so buttons keep `#1eb182` and marks use
+`#1b7d5e`. The dark column is for surfaces with a dark theme (the Hopsworks UI has one); an app stays light.
+
+#### Chart research
+- Position on a common scale is read most accurately, then length, then angle and area
+  (Cleveland and McGill, *Graphical Perception*, JASA 79(387), 1984; replicated by Heer and
+  Bostock, *Crowdsourcing Graphical Perception*, CHI 2010). Pie and donut slices are read from
+  arc, angle and area, all less accurate than a shared baseline (Skau and Kosara, *Arcs,
+  Angles, or Areas*, Computer Graphics Forum 35(3), EuroVis 2016). This guides the choice of
+  form; it bans none.
+- A title that states the finding is what readers recall, and it frames how they read the
+  chart (Kong, Liu, Karahalios, *Frames and Slants in Titles of Visualizations on
+  Controversial Topics*, CHI 2018; Borkin et al., *Beyond Memorability*, IEEE TVCG 2015).
+  Readers prefer charts with text annotations and take away what the annotation says
+  (Stokes, Setlur, Cogley, Satyanarayan, Hearst, *Striking a Balance*, IEEE TVCG 29(1), 2023).
+  The annotated chart is the base genre of narrative visualisation (Segel and Heer,
+  *Narrative Visualization*, IEEE TVCG 16(6), 2010).
+- Colour carries meaning only when it is scarce: grey for context, one saturated hue for the
+  focus (Few, *Practical Rules for Using Color in Charts*, Visual Business Intelligence
+  Newsletter, 2008). Small marks need larger colour differences than large ones (Szafir,
+  *Modeling Color Difference for Visualization Design*, IEEE TVCG 24(1), 2018). Palettes are
+  checked under simulated colour vision deficiency (Machado, Oliveira, Fernandes, IEEE TVCG
+  15(6), 2009). Mark contrast: WCAG 2.2, SC 1.4.11; identity not by colour alone: SC 1.4.1.
+- A truncated value axis inflates the perceived effect, even when the truncation is marked
+  (Correll, Bertini, Franconeri, *Truncating the Y-Axis: Threat or Menace?*, CHI 2020).
+- On phones, linear layouts are read faster than radial ones (Brehmer, Lee, Isenberg, Choe,
+  *Visualizing Ranges over Time on Mobile Phones*, IEEE TVCG 26(1), 2019). A small version
+  keeps the message and drops density (Kim, Moritz, Hullman, *Design Patterns and Trade-Offs
+  in Responsive Visualization for Communication*, Computer Graphics Forum 40(3), 2021;
+  Hoffswell, Li, Liu, *Techniques for Flexible Responsive Visualization Design*, CHI 2020).
+- Gridlines and frames are ink that carries no data: keep them light (Tufte, *The Visual
+  Display of Quantitative Information*, data-ink ratio). Every chart's numbers in a table:
+  WCAG 2.2, SC 1.1.1. A fixed chart height keeps the page still (web.dev, Cumulative Layout
+  Shift).
+- Rated beauty raises trust in a chart (Lin and Thornton, *Fooled by beautiful data*,
+  PsyArXiv preprint, 2021, DOI 10.31234/osf.io/dnr9s) and perceived aesthetics go with longer
+  engagement (Cawthon and Vande Moere, *The Effect of Aesthetic on the Usability of Data
+  Visualization*, IEEE IV 2007). Both are correlational or preprint results: they support
+  care in the details, not any number on a page.
+- Practice: the Urban Institute *Data Visualization Style Guide* (left-aligned titles,
+  sentence case, bars from zero, a source line on every figure); the Financial Times *Visual
+  Vocabulary* (form chosen by the relationship shown); Datawrapper, Muth, *What to consider
+  when using text in data visualizations*, 2022 (label directly, two text sizes).
 
 ## Docs
 - Refactoring UI, "use fewer borders": https://www.refactoringui.com/

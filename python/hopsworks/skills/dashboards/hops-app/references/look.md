@@ -24,12 +24,35 @@ Every colour, radius and spacing in the app is one of these variables. A new rul
 | `--accent-soft` | accent soft | a selected or positive item's background, the focus ring |
 | `--danger` | danger | errors and destructive actions only |
 | `--warn` | warn | the middle band of a score bar |
+| `--chart-focus`, `--chart-context`, `--chart-series-1`, `--chart-series-2` | chart colours | chart marks in HTML; a canvas reads `window.hopsChart` |
 | `--radius` | radius | boxes; controls are 8px |
 | `--s1` to `--s6` | spacing | 4, 8, 12, 16, 24, 32px |
 
 The font is the body's stack (`Inter, system-ui, ...`); code, ids and SQL use the hops-design
-mono stack. Chart colours come from `window.hopsChart` (`static/chart-theme.js`): `accent` for the
-primary series, `context` greys for comparison, `danger` for a breach.
+mono stack.
+
+## Charts
+
+`static/chart-theme.js` sets Chart.js to the hops-design chart rules and exposes
+`window.hopsChart`: the colour tokens (`focus`, `context`, `series`, `danger`),
+`colours(labels, focusLabel)` for bars, `draw(canvas, config)` to draw or redraw a chart in
+place, and `table(chart)`. Each chart is one `figure`:
+
+```html
+<figure id="trend-fig">
+  <figcaption><div class="finding">Average risk rose 4.2 points over 14 days</div>
+    <div class="unit">Average churn risk per day, %</div></figcaption>
+  <div class="chart"><canvas id="trend" role="img" aria-label="Average risk per day"></canvas></div>
+  <details class="numbers"><summary>Numbers</summary><div class="table-wrap"></div></details>
+  <p class="source">Source: telco_churn_predictions</p>
+</figure>
+```
+
+The code sets `.finding` from the data each time it draws: the finding and its number. A
+chart's own options carry `plugins.hopsNote: { index, text }` for the note on the mark the
+finding is about, and `plugins.hopsLabels.format` for its value labels. `labelHeader` in the
+config heads the label column of the numbers table. Bars below 600px wide turn horizontal and
+a pie turns into bars on their own (`hopsNarrow`).
 
 ## Components
 
@@ -37,7 +60,7 @@ primary series, `context` greys for comparison, `danger` for a breach.
 |---|---|
 | `header.band` with `h1` and `.sub` | the title and one muted line of source |
 | `.stats` of `.stat` (`.label`, `.value`) | key figures in one divided row; `.value.accent`, `.value.danger` |
-| `.charts` of `figure` with `figcaption` and `.chart > canvas` | charts side by side, stacked when narrow, height reserved |
+| `.charts` of `figure` (`figcaption` with `.finding` and `.unit`, `.chart > canvas`, `.numbers`, `.source`) | charts side by side, stacked when narrow, height reserved |
 | `.table-wrap > table`, `td.num`, `td.id` | records; numbers right-aligned, tabular |
 | `.bar` (`.track`, `.fill`, `.fill.mid`, `.fill.high`, `.num`) | a score in a row |
 | `.status`, `.status.high` | a dot and a word |
