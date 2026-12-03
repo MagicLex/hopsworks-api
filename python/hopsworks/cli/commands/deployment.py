@@ -459,8 +459,13 @@ def deployment_create(
     if default_predictor is None and not script_file:
         default_predictor = _serves_by_default(model, serving_tool) or None
     # Upload a local predictor to HopsFS (the backend needs a HopsFS path);
-    # an existing HopsFS path passes through untouched.
-    if script_file and Path(script_file).is_file():
+    # an existing HopsFS path passes through untouched. So does a file under
+    # the project's HopsFS mounted at its own path: it is that HopsFS path, and
+    # an upload onto itself removes it.
+    mounted = bool(script_file) and script_file.startswith(
+        f"/Projects/{project.backing_name}/"
+    )
+    if script_file and not mounted and Path(script_file).is_file():
         dataset = project.get_dataset_api()
         dest_dir = f"Resources/deployments/{deploy_name}"
         try:
