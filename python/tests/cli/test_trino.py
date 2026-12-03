@@ -124,6 +124,104 @@ def test_a_table_in_a_shared_store_names_that_store(mock_project):
     stores[1].get_feature_group.assert_called_once_with("orders", version=1)
 
 
+def _external(connector="ga_sync", table="traffic"):
+    from hsfs.feature_group import ExternalFeatureGroup
+
+    group = mock.MagicMock(spec=ExternalFeatureGroup)
+    group.data_source = mock.MagicMock(table=table)
+    group.data_source.storage_connector.name = connector
+    return group
+
+
+def test_an_external_feature_group_is_named_with_its_ingest_command(mock_project):
+    fs = mock_project.get_feature_store.return_value
+    fs.get_feature_group.return_value = _external()
+    result = _rejected(_not_found("ga_traffic_1"))
+    assert result.exit_code == 1
+    assert result.output.strip().endswith(
+        "query_id=q1). ga_traffic v1 is an "
+        "external feature group (a mounted data source): Trino has no table for it. "
+        "Read it with `hops fg preview ga_traffic` or `fg.read()`, or copy it into a "
+        "table to query it with SQL: `hops fg ingest <new name> --connector ga_sync "
+        "--table traffic --primary-key <key>`."
+    )
+    fs.get_feature_group.assert_called_once_with("ga_traffic", version=1)
+
+
+def test_an_external_feature_group_without_a_table_keeps_the_placeholders(
+    mock_project,
+):
+    fs = mock_project.get_feature_store.return_value
+    fs.get_feature_group.return_value = _external(connector=None, table=None)
+    result = _rejected(_not_found("ga_traffic_1"))
+    assert result.exit_code == 1
+    assert result.output.strip().endswith(
+        "`hops fg ingest <new name> --connector <its data source> --table <its table> "
+        "--primary-key <key>`."
+    )
+
+
+def test_an_external_feature_group_of_the_store_passed_as_schema_is_named(
+    mock_project,
+):
+    shared = _store("9abc_featurestore", _external())
+    cursor = mock.MagicMock()
+    cursor.execute.side_effect = _not_found("ga_traffic_1")
+    connection = mock.MagicMock()
+    connection.cursor.return_value = cursor
+    with (
+        mock.patch.object(trino, "_connect", return_value=connection),
+        mock.patch.object(
+            session,
+            "get_accessible_feature_stores",
+            return_value=[_store("demo_featurestore"), shared],
+        ),
+    ):
+        result = CliRunner().invoke(
+            cli, ["sql", "SELECT 1", "--schema", "9abc_featurestore"]
+        )
+    assert result.exit_code == 1
+    assert "ga_traffic v1 is an external feature group" in result.output
+    shared.get_feature_group.assert_called_once_with("ga_traffic", version=1)
+    mock_project.get_feature_store.return_value.get_feature_group.assert_not_called()
+
+
+def test_a_failing_group_lookup_leaves_the_trino_error_as_it_is(mock_project):
+    fs = mock_project.get_feature_store.return_value
+    fs.get_feature_group.side_effect = RuntimeError("backend down")
+    with mock.patch.object(session, "get_accessible_feature_stores", return_value=[]):
+        result = _rejected(_not_found("ga_traffic_1"))
+    assert result.exit_code == 1
+    assert result.output.strip() == (
+        "Error: Could not run the query: TrinoUserError(type=USER_ERROR, "
+        'name=TABLE_NOT_FOUND, message="line 1:22: Table '
+        "'delta.p_featurestore.ga_traffic_1' does not exist\", query_id=q1)"
+    )
+    fs.get_feature_group.assert_called_once_with("ga_traffic", version=1)
+
+
+@pytest.mark.parametrize(
+    ("error_name", "message"),
+    [
+        ("COLUMN_NOT_FOUND", "Column 'x' cannot be resolved"),
+        ("SYNTAX_ERROR", "mismatched input 'FORM'"),
+        ("TABLE_NOT_FOUND", "Table 'delta.p_featurestore.ga_traffic' does not exist"),
+    ],
+)
+def test_no_group_is_looked_up_on_other_errors(mock_project, error_name, message):
+    fs = mock_project.get_feature_store.return_value
+    fs.get_feature_group.return_value = _external()
+    result = _rejected(
+        TrinoUserError(
+            {"errorName": error_name, "errorType": "USER_ERROR", "message": message},
+            "q1",
+        )
+    )
+    assert result.exit_code == 1
+    assert "external feature group" not in result.output
+    fs.get_feature_group.assert_not_called()
+
+
 def test_a_store_name_starting_with_a_digit_gets_the_quoting_hint(mock_project):
     result = _rejected(
         TrinoUserError(

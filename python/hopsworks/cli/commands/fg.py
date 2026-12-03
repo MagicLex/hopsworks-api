@@ -573,6 +573,18 @@ def _source_to_dict(fg: Any) -> dict[str, Any] | None:
     }
 
 
+def _ingest_command(fg: Any) -> str:
+    """The `hops fg ingest` call that copies an external feature group's source into a table."""
+    source = _source_to_dict(fg) or {}
+    connector, table = source.get("connector"), source.get("table")
+    return (
+        "hops fg ingest <new name> "
+        f"--connector {connector if isinstance(connector, str) and connector else '<its data source>'} "
+        f"--table {table if isinstance(table, str) and table else '<its table>'} "
+        "--primary-key <key>"
+    )
+
+
 def _fg_to_dict(fg: Any) -> dict[str, Any]:
     access = getattr(fg, "data_source_access", None)
     return {
