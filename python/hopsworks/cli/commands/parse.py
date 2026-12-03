@@ -25,8 +25,9 @@ KIND = "parse"
 PLATFORM_CLASS = "parse"
 ENVIRONMENT = "document-pipeline"
 _RUN = "run"
-#: Resources of the job's pod: 4 CPU and 8 GiB (one page per convert peaked at 2.5 GB on a dense 50-page PDF).
-CORES = 4
+#: Resources of the job's pod: 2 CPU and 8 GiB (one page per convert peaked at 2.5 GB on a dense 50-page PDF).
+#: 2 CPU, since a project's default compute quota is about 4: the job has to start beside another workload.
+CORES = 2
 MEMORY_MB = 8192
 
 
