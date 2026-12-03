@@ -1657,7 +1657,9 @@ def test_the_dashboard_program_creates_then_updates_in_place():
     assert len(api.charts) == len(program.CHARTS)
     assert len(api.datasets) == 1
     dataset = next(iter(api.datasets.values()))
-    assert dataset["sql"] == "SELECT * FROM delta.skillstest_featurestore.customers_1"
+    assert (
+        dataset["sql"] == 'SELECT * FROM delta."skillstest_featurestore"."customers_1"'
+    )
     assert all(c["dashboards"] == [first] for c in api.charts.values())
     layout = json.loads(api.dashboards[first]["position_json"])
     for row in layout["GRID_ID"]["children"]:
@@ -2714,3 +2716,45 @@ def test_a_score_request_asks_kumo_first_and_an_app_reads_its_current_run():
     app = piece.split("## App", 1)[1]
     assert "asks how to score first" in app
     assert "`<name>_scores` rows of the current run" in app
+
+
+TPCH_DASHBOARD = (
+    SKILLS
+    / "data"
+    / "hops-analytics"
+    / "references"
+    / "tpch_duckdb"
+    / "tpch_dashboard.py"
+)
+DIGIT_BACKING_NAME = "17eb6uxl2o9f"
+
+
+def test_the_dashboard_program_quotes_a_feature_store_that_starts_with_a_digit():
+    program, api = _dashboard_program(), FakeSuperset()
+    program.build(api, DIGIT_BACKING_NAME)
+    dataset = next(iter(api.datasets.values()))
+    assert dataset["sql"] == (
+        'SELECT * FROM delta."17eb6uxl2o9f_featurestore"."customers_1"'
+    )
+
+
+def test_the_tpch_dashboard_quotes_the_feature_store_and_takes_the_backing_name(
+    monkeypatch,
+):
+    program, api = _load(TPCH_DASHBOARD, "tpch_dashboard_under_test"), FakeSuperset()
+    program.build(api, DIGIT_BACKING_NAME)
+    assert api.datasets
+    for dataset in api.datasets.values():
+        assert dataset["schema"] == "17eb6uxl2o9f_featurestore"
+        assert dataset["sql"].startswith(
+            'SELECT * FROM delta."17eb6uxl2o9f_featurestore"."tpch_'
+        )
+    project = SimpleNamespace(
+        name="Display_Name",
+        backing_name=DIGIT_BACKING_NAME,
+        get_superset_api=lambda: api,
+        get_url=lambda: "https://hops.example",
+    )
+    monkeypatch.setattr("hopsworks.login", lambda *a, **k: project)
+    assert program.main(["--delete"]) == 0
+    assert not api.datasets
