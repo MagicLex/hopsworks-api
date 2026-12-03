@@ -183,6 +183,15 @@ def test_datasource_preview_help_names_schema_table():
     assert "schema.table" in " ".join(result.output.split())
 
 
+def test_datasource_preview_help_names_the_json_shape():
+    result = CliRunner().invoke(cli, ["datasource", "preview", "--help"])
+
+    assert result.exit_code == 0, result.output
+    text = " ".join(result.output.split())
+    assert '"preview": [{column: value}]' in text
+    assert '{"<table>": {"features": [...], "preview": [...]}}' in text
+
+
 @pytest.mark.parametrize("json_mode", [False, True])
 def test_datasource_preview_relays_the_rows_it_printed(
     mock_project, tmp_path, monkeypatch, json_mode

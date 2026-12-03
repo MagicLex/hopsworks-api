@@ -2758,6 +2758,10 @@ def connector_preview(
 ) -> None:
     """Preview a few rows of a data source's tables.
 
+    With --json, one table prints {"features": [{"name", "type"}], "preview":
+    [{column: value}]}; several tables print that same object under each
+    table's name: {"<table>": {"features": [...], "preview": [...]}}.
+
     \f
     Args:
         ctx: Click context.
