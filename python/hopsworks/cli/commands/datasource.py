@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, Any
 
 import click
 from click.core import ParameterSource
-from hopsworks.cli import output, session
+from hopsworks.cli import output, rest_endpoint, session
 from hopsworks.cli.commands import fg as fg_cmd
 from hopsworks.cli.commands import job as job_cmd
 from hopsworks.cli.commands.files import makedirs
@@ -872,7 +872,10 @@ _REST_AUTH_NEEDS = {
     "HTTP_BASIC": ("--user", "--password"),
     "OAUTH2_CLIENT": ("--access-token-url", "--client-id", "--client-secret"),
 }
-_REST_AUTH_OPTIONAL = {"OAUTH2_CLIENT": ("--access-token", "--token-timeout-minutes")}
+_REST_AUTH_OPTIONAL = {
+    "OAUTH2_CLIENT": ("--access-token", "--token-timeout-minutes"),
+    "API_KEY": ("--api-key-name", "--api-key-location"),
+}
 _REST_AUTH_FLAGS = frozenset(
     f
     for flags in (*_REST_AUTH_NEEDS.values(), *_REST_AUTH_OPTIONAL.values())
@@ -1649,6 +1652,17 @@ _SPECS: dict[str, _Spec] = {
                 secret=True,
             ),
             _Opt(
+                "--api-key-name",
+                "authConfig.name",
+                "Header or query parameter that carries the API key (x-api-key); default Authorization.",
+            ),
+            _Opt(
+                "--api-key-location",
+                "authConfig.location",
+                "Where the API key goes: header (default) or query.",
+                choices=("header", "query"),
+            ),
+            _Opt(
                 "--bearer-token",
                 "authConfig.bearerToken",
                 "Token, for --auth-type BEARER_TOKEN.",
@@ -1695,7 +1709,7 @@ _SPECS: dict[str, _Spec] = {
             ),
         ),
         check=_check_rest,
-        epilog="Example: hops datasource create rest weather --base-url https://api.example.com --auth-type API_KEY --api-key KEY",
+        epilog="Example: hops datasource create rest umami --base-url https://api.umami.is/v1 --auth-type API_KEY --api-key-name x-umami-api-key --api-key - < key.txt",
     ),
     "crm": _Spec(
         "featurestoreCRMConnectorDTO",
@@ -2958,6 +2972,7 @@ def _read_target(table: str | None, ds: Any, name: str) -> str:
     show_default=True,
     help="Number of rows to print.",
 )
+@rest_endpoint.options
 @click.pass_context
 def connector_preview(
     ctx: click.Context,
@@ -2965,6 +2980,10 @@ def connector_preview(
     tables: tuple[str, ...],
     database: str | None,
     limit: int,
+    endpoint: str | None,
+    params: tuple[str, ...],
+    pagination: str | None,
+    pagination_options: tuple[str, ...],
 ) -> None:
     """Preview a few rows of a data source's tables.
 
@@ -2979,6 +2998,10 @@ def connector_preview(
         tables: Tables to read.
         database: Database that contains the tables.
         limit: Rows to print per table; the backend sends its own sample (about 50 rows).
+        endpoint: A REST source's endpoint, relative to its base URL.
+        params: The endpoint's query parameters, KEY=VALUE.
+        pagination: The endpoint's pagination type.
+        pagination_options: Settings of the pagination type, KEY=VALUE.
     """
     fs = session.get_feature_store(ctx)
     try:
@@ -2991,6 +3014,17 @@ def connector_preview(
         ) from exc
     if database is not None:
         ds.database = database
+    if endpoint is not None:
+        if len(tables) > 1:
+            raise click.UsageError(
+                "--endpoint reads one endpoint: pass one --table or none."
+            )
+        tables = (tables[0] if tables else rest_endpoint.endpoint_table(endpoint),)
+        ds = rest_endpoint.with_endpoint(
+            copy.copy(ds), endpoint, params, pagination, pagination_options
+        )
+    else:
+        rest_endpoint.with_endpoint(ds, None, params, pagination, pagination_options)
     if not tables:
         if not (ds.table or ds.query or ds.path):
             raise click.UsageError(
@@ -4033,8 +4067,11 @@ def _test_connector(ctx: click.Context, body: dict[str, Any]) -> None:
         raise click.ClickException(
             f"Could not connect to data source '{body.get('name', '?')}': {message or 'no output'}"
         )
+    # An agent read a passing test as the create and previewed a source that did not exist yet.
     output.success(
-        "✓ Connection to %s works%s", body["name"], f": {message}" if message else ""
+        "✓ Connection to %s works%s. Nothing was created: run the same command without --test to create it.",
+        body["name"],
+        f": {message}" if message else "",
     )
 
 

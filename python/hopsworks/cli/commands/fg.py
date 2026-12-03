@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import click
-from hopsworks.cli import joinspec, lineage, output, session, versions
+from hopsworks.cli import joinspec, lineage, output, rest_endpoint, session, versions
 from hopsworks.cli.commands.alert import fg_alert_group
 from hopsworks.cli.commands.embed import fg_embed_group
 from hopsworks.cli.commands.parse import fg_parse_group
@@ -944,8 +944,10 @@ _INGEST_STRATEGIES = {
 @click.option(
     "--table",
     "table",
-    required=True,
-    help="Table or resource to copy, as `hops datasource tables <connector>` lists it.",
+    help=(
+        "Table or resource to copy, as `hops datasource tables <connector>` lists it. "
+        "Required unless --endpoint names a REST source's endpoint."
+    ),
 )
 @click.option(
     "--database",
@@ -992,6 +994,7 @@ _INGEST_STRATEGIES = {
     default=True,
     help="Wait for the first copy to end (default) or return once it started.",
 )
+@rest_endpoint.options
 @click.pass_context
 def fg_ingest(
     ctx: click.Context,
@@ -1009,6 +1012,10 @@ def fg_ingest(
     statistics: bool | None,
     description: str,
     wait: bool,
+    endpoint: str | None,
+    params: tuple[str, ...],
+    pagination: str | None,
+    pagination_options: tuple[str, ...],
 ) -> None:
     """Copy a data source table into a new feature group.
 
@@ -1032,10 +1039,19 @@ def fg_ingest(
         statistics: False turns statistics computation off; None keeps the SDK default.
         description: Free-form description.
         wait: Whether to wait for the copy to end.
+        endpoint: A REST source's endpoint, relative to its base URL.
+        params: The endpoint's query parameters, KEY=VALUE.
+        pagination: The endpoint's pagination type.
+        pagination_options: Settings of the pagination type, KEY=VALUE.
     """
     from hopsworks.cli.commands import (
         datasource as ds_cmd,  # noqa: PLC0415 - it imports fg
     )
+
+    if table is None:
+        if endpoint is None:
+            raise click.UsageError("Pass --table, or --endpoint for a REST source.")
+        table = rest_endpoint.endpoint_table(endpoint)
 
     sink_job_conf = _sink_job_conf(strategy, cursor, start)
     fs = session.get_feature_store(ctx)
@@ -1048,6 +1064,9 @@ def fg_ingest(
     if database is not None:
         data_source.database = database
     # The listed table carries its schema (sales.orders); a bare name in several schemas is refused.
+    data_source = rest_endpoint.with_endpoint(
+        data_source, endpoint, params, pagination, pagination_options
+    )
     data_source = ds_cmd._resolve_table(data_source, table, database)
     # The SDK prints banners on save and run; --json keeps stdout for the payload.
     with output.sdk_quiet():
