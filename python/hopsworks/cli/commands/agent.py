@@ -17,6 +17,7 @@ import importlib.util
 import json
 import os
 import re
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -180,25 +181,37 @@ def agent_create(
         public_card: Whether the Agent Card is readable without a credential.
     """
     ms = _get_model_serving(ctx)
+    # The SDK warns with the backend's notice; it is printed once, on the success line.
+    caught: list[warnings.WarningMessage] = []
     try:
-        agent = ms.deploy_agent(
-            entry=entry,
-            name=name,
-            requirements=requirements,
-            environment=environment,
-            upload_dir=upload_dir,
-            description=description,
-            resources=_memory_limit(memory),
-            framework=framework,
-            chat_config=chat_contract,
-            public_card=public_card,
-        )
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            agent = ms.deploy_agent(
+                entry=entry,
+                name=name,
+                requirements=requirements,
+                environment=environment,
+                upload_dir=upload_dir,
+                description=description,
+                resources=_memory_limit(memory),
+                framework=framework,
+                chat_config=chat_contract,
+                public_card=public_card,
+            )
     except Exception as exc:  # noqa: BLE001
+        _show_warnings(caught, None)
         raise click.ClickException(
             f"Could not create agent '{name or entry}': {exc}"
         ) from exc
 
-    output.success("✓ Created agent %s", getattr(agent, "name", name or entry))
+    notice = getattr(agent, "_notice", None)
+    notice = notice if isinstance(notice, str) and notice else None
+    _show_warnings(caught, notice)
+    created = getattr(agent, "name", name or entry)
+    if notice:
+        output.success("✓ Created agent %s. %s", created, notice)
+    else:
+        output.success("✓ Created agent %s", created)
 
 
 @agent_group.command("start")
@@ -500,6 +513,13 @@ def agent_delete(ctx: click.Context, name: str, yes: bool, force: bool) -> None:
     except Exception as exc:  # noqa: BLE001
         raise click.ClickException(f"Could not delete agent '{name}': {exc}") from exc
     output.success("✓ Deleted agent %s", name)
+
+
+def _show_warnings(caught: list[warnings.WarningMessage], skip: str | None) -> None:
+    """Show the warnings caught around an SDK call, except the one whose text is ``skip``."""
+    for w in caught:
+        if str(w.message) != skip:
+            warnings.showwarning(w.message, w.category, w.filename, w.lineno)
 
 
 # USD per million tokens (input, output), as of _PRICES_AS_OF.
