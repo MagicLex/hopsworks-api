@@ -86,3 +86,26 @@ def test_a_file_path_cannot_leave_the_skill(tmp_path):
     for file in ("../other/SKILL.md", "/etc/passwd"):
         with pytest.raises(click.ClickException, match="outside the skill's folder"):
             saved_skills.read_file(None, "/base", "kleer-api", file)
+
+
+@pytest.mark.parametrize(
+    "header, description",
+    [
+        ('description: "Quoted: yes."', "Quoted: yes."),
+        ("description: 'Single.'", "Single."),
+        ("description: >\n  Folded over\n  two lines.", "Folded over two lines."),
+        ("description: |\n  Literal.", "Literal."),
+    ],
+)
+def test_a_quoted_or_block_description_is_read_as_its_text(
+    tmp_path, header, description
+):
+    folder = tmp_path / "s"
+    folder.mkdir()
+    (folder / "SKILL.md").write_text(
+        f"---\nname: 'kleer-api'\n{header}\n---\n\nBody.\n", encoding="utf-8"
+    )
+    assert saved_skills.check(folder, set()) == {
+        "name": "kleer-api",
+        "description": description,
+    }
