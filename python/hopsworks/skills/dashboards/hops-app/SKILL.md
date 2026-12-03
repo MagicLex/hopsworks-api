@@ -84,7 +84,8 @@ may be absent on older deployed `hops` binaries.
 ## Routing and readiness
 
 The browser URL is always the proxy mount point
-`/hopsworks-api/pythonapp/{projectName}/{appName}/`. Hopsworks owns that prefix
+`/hopsworks-api/pythonapp/{backing name}/{appName}/` (the project's backing name,
+not its display name). Hopsworks owns that prefix
 and forwards requests to the app container, so **write new apps as if they run
 at `/`** and do not read `APP_BASE_URL_PATH`.
 
