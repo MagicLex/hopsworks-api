@@ -111,7 +111,8 @@ skill's `references/` directory):
 - [references/data.md](references/data.md): reading feature groups (Trino by default), a model or
   a deployment from the app, and Trino from a JavaScript app.
 - [references/look.md](references/look.md): the hops-design tokens and components in the
-  skeleton's `app.css`, and the look check.
+  skeleton's `app.css`, among them underline tabs (`.tabs`, `.tab`) and the question box
+  (`form.ask`), and the look check.
 - [references/frameworks.md](references/frameworks.md): writing a Streamlit, Flask, Gradio,
   Node.js or custom app by hand, the Streamlit theme, and Streamlit caching.
 - [references/libraries.md](references/libraries.md): a library the environment lacks, or a
