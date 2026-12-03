@@ -949,3 +949,21 @@ def test_update_online_leaves_the_group_offline_when_its_rows_cannot_be_copied(
     assert not fg.online_enabled
     fg._feature_group_engine._feature_group_api._update_metadata.assert_not_called()
     save.assert_not_called()
+
+
+def test_the_cast_of_the_online_copy_keeps_its_hsfs_name_and_arguments():
+    """`fg update --online` casts through hsfs's private `DeltaEngine._cast_to_declared_types`.
+
+    A rename or a new argument in hsfs must fail here, not silently drop the cast.
+    """
+    import inspect
+
+    from hsfs.core.delta_engine import DeltaEngine
+
+    assert isinstance(
+        inspect.getattr_static(DeltaEngine, "_cast_to_declared_types"), staticmethod
+    )
+    assert list(inspect.signature(DeltaEngine._cast_to_declared_types).parameters) == [
+        "dataset",
+        "feature_group",
+    ]
