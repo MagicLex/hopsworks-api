@@ -4,7 +4,8 @@ Part of **hops-app**: the contract **hops-app-builder** follows, read for every 
 
 `/hops app` turns a description in natural language into a running app from
 [references/app_skeleton/](app_skeleton/), a blank frame (`app.py` with `/health`, the page and
-the Trino helpers; `static/` with the look, the chart theme and Chart.js). `static/chart-theme.js`
+the Trino helpers; `static/` with the look, the chart theme, Chart.js, and marked and DOMPurify
+for an agent's reply). `static/chart-theme.js`
 and `static/vendor/` are the skeleton's own files: an app never edits them, and before an existing
 app is changed they are replaced with the skeleton's current copy. A worked app to read is
 [references/app_example/](app_example/):

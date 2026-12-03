@@ -1,6 +1,7 @@
 // No build step and no CDN: the app runs air-gapped. Every URL is relative so
 // the Hopsworks proxy mount works without the app knowing its prefix. Charts are
-// Chart.js (static/vendor/), styled once by static/chart-theme.js.
+// Chart.js (static/vendor/), styled once by static/chart-theme.js. An agent's reply is
+// Markdown, shown with renderMarkdown (marked and DOMPurify, also in static/vendor/).
 
 export async function getJSON(path) {
   const response = await fetch(path, { headers: { Accept: "application/json" } });
@@ -16,6 +17,26 @@ export function el(tag, className, text) {
   if (className) node.className = className;
   if (text !== undefined) node.textContent = text;
   return node;
+}
+
+// An agent's reply is model output, so untrusted: marked turns its Markdown into HTML and
+// DOMPurify removes scripts, event handlers, styles, images and forms before it reaches the
+// page. Tables get the skeleton's table look and scroll in .table-wrap; code is .markdown pre.
+export function renderMarkdown(element, text) {
+  const html = marked.parse(String(text ?? ""), { async: false, gfm: true, breaks: true });
+  const clean = DOMPurify.sanitize(html, {
+    USE_PROFILES: { html: true },
+    FORBID_TAGS: ["style", "img", "form", "input", "button", "textarea", "select"],
+    FORBID_ATTR: ["style"],
+    RETURN_DOM_FRAGMENT: true,
+  });
+  for (const table of clean.querySelectorAll("table")) {
+    const wrap = el("div", "table-wrap");
+    table.replaceWith(wrap);
+    wrap.append(table);
+  }
+  element.classList.add("markdown");
+  element.replaceChildren(clean);
 }
 
 // Tabs (look.md, Components): a click selects a tab and shows the panel its aria-controls

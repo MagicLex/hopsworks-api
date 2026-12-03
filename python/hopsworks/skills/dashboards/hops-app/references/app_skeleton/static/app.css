@@ -15,6 +15,8 @@
   --chart-series-1: #186781;
   --chart-series-2: #8449bb;
   --radius: 10px;
+  /* hops-design mono: code, ids, paths, SQL. */
+  --mono: "IBM Plex Mono", ui-monospace, monospace;
   /* The one spacing scale. */
   --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px;
   color-scheme: light;
@@ -140,7 +142,25 @@ button:disabled { opacity: 0.6; cursor: progress; }
 }
 .ask button { flex: none; }
 #result:not(:empty) { margin-top: var(--s3); }
-#result p { margin: 0; }
+#result:not(.markdown) p { margin: 0; }
+
+/* An agent's reply, rendered by renderMarkdown (app.js): blocks on the spacing scale, tables
+   with the table look below, code in the mono stack on the tint. */
+.markdown > * { margin: 0; }
+.markdown > * + * { margin-top: var(--s3); }
+.markdown h1, .markdown h2, .markdown h3, .markdown h4 { font-size: 1rem; font-weight: 600; }
+.markdown ul, .markdown ol { padding-left: var(--s5); }
+.markdown a { color: var(--accent); }
+/* A column the Markdown aligns (`---:`) keeps that alignment over the table look's left headers. */
+.markdown [align="right"] { text-align: right; font-variant-numeric: tabular-nums; }
+.markdown [align="center"] { text-align: center; }
+.markdown blockquote { border-left: 2px solid var(--line); padding-left: var(--s3); color: var(--muted); }
+.markdown code { font-family: var(--mono); font-size: 0.875em; background: var(--tint); border-radius: 4px; padding: 0 var(--s1); }
+.markdown pre {
+  font-family: var(--mono); font-size: 0.85rem; line-height: 1.45; overflow-x: auto;
+  background: var(--tint); border: 1px solid var(--line); border-radius: 8px; padding: var(--s3);
+}
+.markdown pre code { background: none; padding: 0; font-size: inherit; }
 
 table { width: 100%; border-collapse: collapse; }
 th { text-align: left; color: var(--muted); font-weight: 500; font-size: 0.8rem; }
