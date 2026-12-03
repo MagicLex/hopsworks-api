@@ -2524,11 +2524,10 @@ def test_draft_clear_sends_none(mock_project):
 
 def test_draft_needs_a_folder_or_clear_alone(mock_project, tmp_path):
     existing = _app(3)
-    assert _draft(mock_project, existing).exit_code == 2
-    assert (
-        _draft(mock_project, existing, str(_app_dir(tmp_path)), "--clear").exit_code
-        == 2
-    )
+    for args in [(), (str(_app_dir(tmp_path)), "--clear")]:
+        result = _draft(mock_project, existing, *args)
+        assert result.exit_code == 2
+        assert "Pass LOCAL_DIR, or --clear alone." in result.output
     existing.set_draft.assert_not_called()
 
 
