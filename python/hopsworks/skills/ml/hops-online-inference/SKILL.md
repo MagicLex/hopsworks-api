@@ -29,7 +29,7 @@ kickoff flow uses. The model must already be registered (`hops model list`):
 
 ```bash
 hops deployment create <model_name> --name <name> --version 1 --env pandas-inference-pipeline \
-  [--cores 2] [--memory 2048] [--gpus 1]                       # limits per instance; default 1 core, 1024 MB, no GPU
+  [--cores 2] [--memory 2048] [--gpus 1]                       # limits per instance; unset: backend default, no GPU
 hops deployment start <name>
 hops deployment predict <name> --data '{"instances": [{ <one known-good row> }]}'
 hops deployment info <name> --stable 60                       # Running, no restart while watched
@@ -40,6 +40,10 @@ A sane number back from `predict` (not an HTTP 500) confirms the udf runs on the
 scalar serving path. `create` requires the model name as the positional and the
 deployment name via `--name`; recreate over a stale deployment with
 `hops deployment delete <name> --yes --force` first (there is no TTY in a job/terminal).
+
+## Change a deployment's environment variables
+
+`hops deployment env|set-env|versions|rollback <name>` and `predict ... --via-api --timing --json`: read [references/set-env.md](references/set-env.md) first.
 
 ## Ask the user (only when state is ambiguous)
 
@@ -291,7 +295,7 @@ scaling = PredictorScalingConfig(
 
 ### Inference Logger
 
-An online inference pipeline should log its inputs and outputs so the deployment can be monitored and debugged. Logging the model inputs and predictions also gives you the feature/prediction data needed for monitoring drift and model performance over time. Hopsworks logs are written asynchronously so they do not add latency to the prediction response.
+Log the inputs and predictions to monitor and debug the deployment and to track drift and model performance. Logging is asynchronous and adds no latency to the prediction.
 
 ```python
 from hsml.inference_logger import InferenceLogger
