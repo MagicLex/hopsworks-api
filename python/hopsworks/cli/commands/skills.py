@@ -217,7 +217,7 @@ def _show_saved(ctx: click.Context, name: str, file: str | None) -> None:
 @click.argument("folder", type=click.Path(exists=True, file_okay=False, path_type=Path))
 @click.pass_context
 def skills_add(ctx: click.Context, folder: Path) -> None:
-    """Save a skill folder in your home of the project, replacing one of the same name.
+    """Save a skill folder to your home, replacing one of that name.
 
     FOLDER holds SKILL.md (frontmatter name and description) and any files it
     links to. The skill lands in Users/<you>/.claude/skills/<name>, which only
@@ -327,7 +327,9 @@ SKILLS_MANIFEST = ".hops-skills.json"
 def skills_install(
     ctx: click.Context, agents: tuple[str, ...], target_dir: str, force: bool
 ) -> None:
-    """Copy the Hopsworks skills, and your saved ones when logged in, into this repository.
+    """Copy the Hopsworks skills and your saved ones into this repo.
+
+    Your saved skills come along when you are logged in.
 
     Re-running updates a skill you have not edited, leaves one you have, and
     removes one this release no longer ships.

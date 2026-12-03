@@ -94,7 +94,7 @@ def check(folder: Path, shipped: set[str]) -> dict[str, str]:
         )
     if name in shipped:
         raise click.ClickException(
-            f"'{name}' is a skill Hopsworks ships: pick another name."
+            f"`{name}` is a skill Hopsworks ships: pick another name."
         )
     if not description:
         raise click.ClickException(
