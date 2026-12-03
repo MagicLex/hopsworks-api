@@ -3,7 +3,9 @@
 Part of **hops-app**: the contract **hops-app-builder** follows, read for every app made from the skeleton.
 
 `/hops app` turns a description in natural language into a running app from
-[references/app_skeleton/](app_skeleton/):
+[references/app_skeleton/](app_skeleton/), a blank frame (`app.py` with `/health`, the page and
+the Trino helpers; `static/` with the look, the chart theme and Chart.js). A worked app to read is
+[references/app_example/](app_example/):
 
 - **Shape.** A `custom` app: `app.py` (FastAPI) serves a JSON API under `/api`
   and a static UI from `static/` (`index.html`, `app.js` as plain ES modules,
@@ -28,7 +30,7 @@ Part of **hops-app**: the contract **hops-app-builder** follows, read for every 
   licence beside it) and themed once by `static/chart-theme.js` (hops-design
   tokens, no legend for one series, area fills, padded ticks). A chart sets only
   its data, labels and axis titles, inside a `.chart` box that fixes its height;
-  the skeleton draws a line over time and bars by category. Never hand-drawn SVG,
+  the example draws a line over time and bars by category. Never hand-drawn SVG,
   never a CDN.
 - **Nothing spills sideways.** A table goes in the skeleton's `.table-wrap`, which
   scrolls it inside its own frame (`contain: inline-size` keeps its width out of
@@ -39,7 +41,7 @@ Part of **hops-app**: the contract **hops-app-builder** follows, read for every 
   ([look.md](look.md)).
 - **The description is the module docstring** of `app.py`, updated on every
   edit, so the next edit starts from what the app is now.
-- **Each request reads only what it returns.** The skeleton's routes query the
+- **Each request reads only what it returns.** The example's routes query the
   feature group through Trino: the latest row per entity with
   `ROW_NUMBER() OVER (PARTITION BY <id> ORDER BY <ts> DESC)`, the top k with
   `ORDER BY ... LIMIT ?`, one entity with `WHERE <id> = ? ORDER BY <ts> DESC
