@@ -2024,6 +2024,22 @@ def _css_rule(css, selector):
     return found.group(1)
 
 
+def test_an_edit_replaces_the_skeleton_owned_files_first():
+    root = Path(__file__).resolve().parents[2]
+    built = (
+        root / "hopsworks/skills/dashboards/hops-app/references/hops-app-built.md"
+    ).read_text(encoding="utf-8")
+    playbook = (root / "hopsworks/cli/templates/hops-app-builder.md").read_text(
+        encoding="utf-8"
+    )
+    edit = playbook[playbook.index("- **edit:**") : playbook.index("- **delete:**")]
+
+    for text in (" ".join(built.split()), " ".join(edit.split())):
+        assert "`static/chart-theme.js` and `static/vendor/`" in text
+    assert "replaced with the skeleton's current copy" in " ".join(built.split())
+    assert edit.index("copy the skeleton's current") < edit.index("change the source")
+
+
 def test_the_app_skeleton_has_underline_tabs_and_a_question_box():
     # An app without them invented its own: filled accent buttons as tabs and a
     # browser-default textarea.
