@@ -93,6 +93,20 @@ what-if score, download the registered model once, cache it, and score in the ap
 the same feature view the batch job reads. Only an app over a real-time system calls its
 deployment.
 
+An app never calls a model, the LLM gateway or a provider API itself, whatever a reference app
+does. With `agent: <a>` in the prompt, its server sends each question to that agent deployment and
+shows the reply, the same call in a local run and in Hopsworks:
+
+```python
+agent = hopsworks.login().get_agent_serving().get_agent("<a>")  # once, at the first question
+reply = agent.chat(question, conversation_id=conversation_id, timeout=120)
+```
+
+`reply.text` is the answer, `reply.conversation_id` threads a follow-up; a reply the agent
+returns as JSON (a query, a chart's rows) is parsed and checked like any input. With
+`agent: none` the app has no question box, and a description that asks for one comes back as a
+blocker naming the agent piece.
+
 ## Look
 
 The UI is what the user sees of the whole system, so it has to look finished. Start from the

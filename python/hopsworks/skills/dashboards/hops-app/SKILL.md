@@ -119,6 +119,17 @@ skill's `references/` directory):
   pickled model.
 - [references/git.md](references/git.md): an app whose source is a git repository.
 
+## Natural language in an app
+
+An app never calls a model, the LLM gateway or a provider API itself. A question box, a translator from questions to queries or dashboards, or a summary a model writes is an **agent deployment** (the agent piece, `hops agent init`, on the project's LLM gateway: traced, evaluated, its model calls metered to the project), and the app's server sends each question to it:
+
+```python
+agent = project.get_agent_serving().get_agent("shop")
+reply = agent.chat(question, conversation_id=conversation_id, timeout=120)
+```
+
+The same call runs in a local run and in the deployed app. A reply the agent returns as JSON (a query, rows) is parsed and checked like any input before the app runs or shows it.
+
 ## A chat app for an agent (5.3+)
 
 For a chat page in front of an **agent deployment**, do not write one: every agent can have a ready-made chat app, and it already handles what a hand-written one gets wrong (who is chatting, keeping each person's conversations apart, no serving key in the browser, the agent's questions, feedback, attachments, waking an agent that scales to zero).
