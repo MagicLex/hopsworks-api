@@ -1438,7 +1438,9 @@ def fg_update(
 
     `--online` turns on online storage for this version, as Hopsworks allows for a
     managed or external feature group, then copies the offline rows into it, so a
-    feature view reading it serves them at once.
+    feature view reading it serves them at once. The rows are cast to the group's
+    declared types and checked first: rows that cannot be copied leave the group
+    offline, and the command fails with the reason.
 
     \f
     Args:
@@ -1462,6 +1464,24 @@ def fg_update(
             "feature group. Create the next version with --online "
             f"(`hops fg create {name} --version <n> --online ...`) and insert its rows there."
         )
+    rows = None
+    started = time.time()
+    if not no_backfill:
+        try:
+            rows = fg.read()
+        except Exception as exc:  # noqa: BLE001
+            raise click.ClickException(
+                f"Could not read the offline rows of feature group {label}: {exc}"
+            ) from exc
+        if len(rows) > 0:
+            # Checked before the switch, so rows that cannot be copied leave the group as it was.
+            try:
+                rows = _rows_as_declared(fg, rows)
+                _check_online_copy(fg, rows)
+            except Exception as exc:  # noqa: BLE001
+                raise click.ClickException(
+                    f"Could not copy the offline rows of feature group {label} online: {exc}"
+                ) from exc
     if getattr(fg, "online_enabled", False):
         output.info(f"Feature group {label} is already online.")
     else:
@@ -1474,15 +1494,8 @@ def fg_update(
                 f"Could not enable online storage on feature group {label}: {exc}"
             ) from exc
         output.success(f"✓ Online storage enabled on feature group {label}")
-    if no_backfill:
+    if rows is None:
         return
-    started = time.time()
-    try:
-        rows = fg.read()
-    except Exception as exc:  # noqa: BLE001
-        raise click.ClickException(
-            f"Could not read the offline rows of feature group {label}: {exc}"
-        ) from exc
     if len(rows) == 0:
         output.info("No offline rows to copy.")
         return
@@ -1500,6 +1513,65 @@ def fg_update(
         ) from exc
     output.success(
         f"✓ Copied {len(rows)} offline rows online in {time.time() - started:.1f}s"
+    )
+
+
+def _rows_as_declared(fg: Any, rows: Any) -> Any:
+    """Cast the columns of `rows` the insert's schema check refuses to the group's declared types.
+
+    `fg.read()` returns decimals as Decimal objects, whose precision pyarrow takes from the
+    values, and a narrow source integer as int32. The cast is the one the SDK's Delta write
+    makes (`DeltaEngine._cast_to_declared_types`); it is safe, so a value that does not fit
+    raises instead of being cut.
+    """
+    import pandas as pd
+    import pyarrow as pa
+    from hsfs.core.delta_engine import DeltaEngine
+
+    if not isinstance(rows, pd.DataFrame):
+        return rows
+    table = pa.Table.from_pandas(rows, preserve_index=False)
+    typed = rows.copy(deep=False)
+    for name in table.column_names:
+        column = table.select([name])
+        try:
+            cast = DeltaEngine._cast_to_declared_types(column, fg)
+        except pa.ArrowInvalid as exc:
+            raise ValueError(f"{name}: {exc}") from exc
+        if cast.schema != column.schema:
+            # An Arrow-backed column keeps its type through the SDK's schema parse.
+            typed[name] = pd.Series(
+                pd.arrays.ArrowExtensionArray(cast.column(0)), index=rows.index
+            )
+    return typed
+
+
+def _check_online_copy(fg: Any, rows: Any) -> None:
+    """Run the schema checks the online insert of `rows` will run, without writing.
+
+    Each group type's engine checks with its own arguments: an external group's
+    (`ExternalFeatureGroupEngine._insert`), a managed group's with online storage on
+    (`FeatureGroupEngine._insert`).
+    """
+    from hsfs import engine
+    from hsfs.core.schema_validation import DataFrameValidator
+
+    sdk = engine._get_instance()
+    frame = sdk._convert_to_default_dataframe(rows)
+    fg_engine = fg._feature_group_engine
+    if _fg_type_label(fg) == "external":
+        schema = sdk._parse_schema_feature_group(frame)
+        fg_engine._verify_schema_compatibility(fg.columns, schema)
+        return
+    schema = sdk._parse_schema_feature_group(
+        frame, fg.time_travel_format, features=fg.columns
+    )
+    schema = DataFrameValidator()._validate_schema(fg, frame, schema)
+    fg_engine._verify_schema_compatibility(
+        fg_engine._columns_for_user_schema(fg),
+        schema,
+        timestamp_ntz_converts=fg.time_travel_format == "DELTA",
+        numbers_widen=fg_engine._python_delta_write(fg),
     )
 
 

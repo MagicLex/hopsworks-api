@@ -5,6 +5,7 @@ from __future__ import annotations
 import inspect
 import json
 import types
+from decimal import Decimal
 from unittest import mock
 
 import pandas as pd
@@ -820,9 +821,13 @@ def _update_online(mock_project, cls):
     fg._feature_group_engine = mock.MagicMock()
     fg.read.return_value = pd.DataFrame({"id": [1, 2, 3]})
     mock_project.get_feature_store.return_value.get_feature_group.return_value = fg
-    result = CliRunner().invoke(
-        cli, ["fg", "update", "customers", "--version", "1", "--online"]
-    )
+    from hsfs import engine
+    from hsfs.engine import python
+
+    with mock.patch.object(engine, "_get_instance", return_value=python.Engine()):
+        result = CliRunner().invoke(
+            cli, ["fg", "update", "customers", "--version", "1", "--online"]
+        )
     return result, fg
 
 
@@ -849,3 +854,98 @@ def test_update_online_copies_a_managed_groups_rows_to_online_storage_only(
         "storage": "online",
         "write_options": {"wait_for_online_ingestion": True},
     }
+
+
+def _mounted_customers(mock_project, monthly_spend, mocker):
+    """A real external group whose monthly_spend is declared decimal(10,2), as the Neon mount declares it.
+
+    Only the REST call that switches online and the Kafka write are replaced: the read
+    rows go through the SDK's own insert and its schema check.
+    """
+    from hsfs import engine
+    from hsfs.engine import python
+    from hsfs.feature import Feature
+
+    mocker.patch.object(engine, "_get_instance", return_value=python.Engine())
+    fg = ExternalFeatureGroup(
+        name="customers",
+        version=1,
+        featurestore_id=67,
+        primary_key=["customer_id"],
+        id=3642,
+        features=[
+            Feature("customer_id", "bigint", primary=True),
+            Feature("monthly_spend", "decimal(10,2)"),
+        ],
+        online_enabled=False,
+    )
+    fg._feature_group_engine._feature_group_api = mock.MagicMock()
+    # No expectation suite on the group.
+    mocker.patch.object(
+        fg._expectation_suite_engine._expectation_suite_api, "_get", return_value=None
+    )
+
+    def switch_online(instance, copy, parameter, value):
+        instance._online_enabled = value
+
+    fg._feature_group_engine._feature_group_api._update_metadata.side_effect = (
+        switch_online
+    )
+    # fg.read() hands decimals over as Decimal objects, whose type pyarrow infers from the values.
+    mocker.patch.object(
+        fg,
+        "read",
+        return_value=pd.DataFrame(
+            {"customer_id": [1, 2], "monthly_spend": monthly_spend}
+        ),
+    )
+    save = mocker.patch.object(python.Engine, "_save_dataframe", return_value=None)
+    mock_project.get_feature_store.return_value.get_feature_group.return_value = fg
+    result = CliRunner().invoke(
+        cli, ["fg", "update", "customers", "--version", "1", "--online"]
+    )
+    return result, fg, save
+
+
+def test_update_online_casts_an_external_groups_decimals_to_its_declared_precision(
+    mock_project, mocker
+):
+    import pyarrow as pa
+
+    spend = [Decimal("91.63"), Decimal("1204.50")]
+    result, fg, save = _mounted_customers(mock_project, spend, mocker)
+    assert result.exit_code == 0, result.output
+    assert "Copied 2 offline rows online" in result.output
+    assert fg.online_enabled
+    frame = save.call_args.kwargs["dataframe"]
+    assert pa.Schema.from_pandas(frame, preserve_index=False).field(
+        "monthly_spend"
+    ).type == pa.decimal128(10, 2)
+    assert list(frame["monthly_spend"]) == spend
+
+
+@pytest.mark.parametrize(
+    ("monthly_spend", "error"),
+    [
+        # 11 digits do not fit decimal(10,2): the cast refuses them.
+        (
+            [Decimal("91.63"), Decimal("123456789.99")],
+            "monthly_spend: Decimal value does not fit",
+        ),
+        # Text is no type the cast takes: the SDK's schema check refuses it.
+        (["91.63", "1204.50"], "monthly_spend (expected type: 'decimal(10,2)'"),
+    ],
+    ids=["decimal-overflow", "string-for-decimal"],
+)
+def test_update_online_leaves_the_group_offline_when_its_rows_cannot_be_copied(
+    mock_project, mocker, monthly_spend, error
+):
+    result, fg, save = _mounted_customers(mock_project, monthly_spend, mocker)
+    assert result.exit_code != 0
+    assert "Could not copy the offline rows of feature group 'customers' v1" in (
+        result.output
+    )
+    assert error in result.output
+    assert not fg.online_enabled
+    fg._feature_group_engine._feature_group_api._update_metadata.assert_not_called()
+    save.assert_not_called()

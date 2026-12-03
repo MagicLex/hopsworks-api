@@ -49,8 +49,9 @@ Before creating a feature group, clarify these decisions with the user:
    - Default to offline unless the user needs online serving.
    - An existing offline group that must serve goes online in place with
      `hops fg update <name> --version <v> --online`: Hopsworks enables it on a managed or external
-     group and the command copies the offline rows; a stream group refuses, and gets a new
-     version with `--online`. Never set `online_enabled` on a feature group object.
+     group and the command copies the offline rows, cast to the group's types; rows it cannot
+     copy leave the group offline and the command fails with the reason. A stream group
+     refuses, and gets a new version with `--online`. Never set `online_enabled` on a feature group object.
 
 2. **Does this FG derive from other FGs?** If so, pass `parents=[fg1, fg2, ...]` at creation time. This sets up explicit provenance/lineage tracking in the Hopsworks UI. Always pass the actual FeatureGroup objects, not names.
 
