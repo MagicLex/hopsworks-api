@@ -10,6 +10,7 @@ reject after the request.
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 from unittest import mock
 
 import pytest
@@ -2710,6 +2711,35 @@ def test_every_browse_command_names_a_missing_data_source(argv):
 
     assert result.exit_code != 0
     assert "does not exist in the project" in result.output
+
+
+
+def _listed(entries):
+    fs = mock.MagicMock()
+    source = fs.get_data_source.return_value
+    source.storage_connector.type = "S3"
+    source.get_tables.return_value = entries
+    with mock.patch.object(ds.session, "get_feature_store", return_value=fs):
+        return CliRunner().invoke(cli, ["datasource", "tables", "bucket", "--json"])
+
+
+def test_tables_lists_each_file_with_its_path():
+    result = _listed(
+        [
+            SimpleNamespace(table="orders.csv", database=None, group=None, path="raw/orders.csv"),
+            SimpleNamespace(table="items.csv", database=None, group=None, path="raw/items.csv"),
+        ]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert [r["PATH"] for r in json.loads(result.output)] == ["raw/orders.csv", "raw/items.csv"]
+
+
+def test_tables_of_a_sql_source_have_no_path_column():
+    result = _listed([SimpleNamespace(table="orders", database="shop", group="public", path=None)])
+
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output) == [{"TABLE": "orders", "DATABASE": "shop", "SCHEMA": "public"}]
 
 
 # endregion
