@@ -71,6 +71,9 @@ a pie turns into bars on their own (`hopsNarrow`).
 | `[aria-busy="true"]` | a list being reloaded, kept and dimmed |
 | `.card` | the one boxed level, for content that must stand apart |
 
+The header is `<header class="band">` in `body`, before `main`, with the app's title and
+controls inside it: it is never replaced with a header of the app's own.
+
 Tabs and the question box are copied as they are, never rebuilt from buttons or a bare
 `textarea`: a filled button is an action, not a tab.
 
