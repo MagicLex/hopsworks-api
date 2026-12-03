@@ -16,7 +16,7 @@ from pathlib import Path
 
 import click
 from hopsworks._skill_catalogue import _collect_skills, _packaged_skills_dir
-from hopsworks.cli import output, scaffold
+from hopsworks.cli import output, saved_skills, scaffold, session
 
 
 def _skills_dir() -> Path | None:
@@ -50,11 +50,13 @@ def skills_group() -> None:
 
 @skills_group.command("list")
 @click.option("--bucket", default=None, help="Only show skills in this bucket.")
-def skills_list(bucket: str | None) -> None:
-    """List the available skills.
+@click.pass_context
+def skills_list(ctx: click.Context, bucket: str | None) -> None:
+    """List the available skills, then your saved ones (bucket `saved`).
 
     \f
     Args:
+        ctx: Click context.
         bucket: When given, restrict the listing to this bucket folder.
     """
     skills_dir = _skills_dir()
@@ -64,6 +66,7 @@ def skills_list(bucket: str | None) -> None:
         )
 
     skills = _collect_skills(skills_dir)
+    skills += _saved_records(ctx, {s["name"] for s in skills})
     if bucket:
         skills = [s for s in skills if s["bucket"] == bucket]
 
@@ -80,13 +83,16 @@ def skills_list(bucket: str | None) -> None:
 @skills_group.command("info")
 @click.argument("name")
 @click.argument("file", required=False)
-def skills_show(name: str, file: str | None) -> None:
+@click.pass_context
+def skills_show(ctx: click.Context, name: str, file: str | None) -> None:
     """Print a skill's SKILL.md, or one of its files.
 
     FILE is relative to the skill's directory, such as references/data.md.
+    A shipped skill wins over a saved one of the same name.
 
     \f
     Args:
+        ctx: Click context.
         name: Skill name (frontmatter `name`) or folder name.
         file: A file inside the skill's directory, relative to it (references/data.md).
     """
@@ -105,7 +111,8 @@ def skills_show(name: str, file: str | None) -> None:
         None,
     )
     if match is None:
-        raise click.ClickException(f"Skill '{name}' not found; run `hops skills list`.")
+        _show_saved(ctx, name, file)
+        return
 
     path = Path(match["path"])
     if file:
@@ -129,6 +136,137 @@ def skills_show(name: str, file: str | None) -> None:
     # On stdout: a pipe reads the skill's path from the second line.
     click.echo(f"# {match['name']}  ({match['bucket']})\n# {path}\n")
     click.echo(path.read_text("utf-8"))
+
+
+def _saved_records(ctx: click.Context, shipped: set[str]) -> list[dict[str, str]]:
+    """Return the saved skills as listing records, or none when not logged in.
+
+    Args:
+        ctx: Click context.
+        shipped: The names of the shipped skills, which win over a saved one.
+
+    Returns:
+        Records in the shape of `_collect_skills`, bucket `saved`.
+    """
+    if not session.get_config(ctx).is_authenticated():
+        return []
+    try:
+        project = session.get_project(ctx)
+        saved = saved_skills.listing(
+            project.get_dataset_api(), saved_skills.root(project)
+        )
+    except Exception as exc:  # noqa: BLE001 - the shipped listing stands without them
+        output.info(
+            "Your saved skills are not listed: %s", getattr(exc, "message", None) or exc
+        )
+        return []
+    records = []
+    for s in saved:
+        shadowed = s["name"] in shipped
+        records.append(
+            {
+                "bucket": "saved",
+                "name": s["name"],
+                "frontmatter_name": "",
+                "description": (
+                    f"(shadowed by the shipped skill {s['name']}: rename it) "
+                    if shadowed
+                    else ""
+                )
+                + s["description"],
+                "path": f"{saved_skills.root(project)}/{s['name']}/SKILL.md",
+                "saved": s["saved"],
+            }
+        )
+    return records
+
+
+def _show_saved(ctx: click.Context, name: str, file: str | None) -> None:
+    """Print a saved skill's SKILL.md or one of its files.
+
+    Args:
+        ctx: Click context.
+        name: The saved skill's name.
+        file: A file of the skill, relative to its folder.
+
+    Raises:
+        ClickException: No shipped or saved skill has that name, or it has no such file.
+    """
+    if not session.get_config(ctx).is_authenticated():
+        raise click.ClickException(f"Skill '{name}' not found; run `hops skills list`.")
+    project = session.get_project(ctx)
+    base = saved_skills.root(project)
+    body = saved_skills.read_file(
+        project.get_dataset_api(), base, name, file or "SKILL.md"
+    )
+    if body is None:
+        raise click.ClickException(
+            f"Skill '{name}' not found; run `hops skills list`."
+            if not file
+            else f"No file {file!r} in the saved skill '{name}'."
+        )
+    path = f"{base}/{name}/{file or 'SKILL.md'}"
+    if output.JSON_MODE:
+        output.print_json({"bucket": "saved", "name": name, "path": path, "body": body})
+        return
+    click.echo(f"# {name}  (saved)\n# {path}\n")
+    click.echo(body)
+
+
+@skills_group.command("add")
+@click.argument("folder", type=click.Path(exists=True, file_okay=False, path_type=Path))
+@click.pass_context
+def skills_add(ctx: click.Context, folder: Path) -> None:
+    """Save a skill folder in your home of the project, replacing one of the same name.
+
+    FOLDER holds SKILL.md (frontmatter name and description) and any files it
+    links to. The skill lands in Users/<you>/.claude/skills/<name>, which only
+    you read and write; `hops skills list` and `info` serve it, and Claude Code
+    in your Hopsworks terminals loads it.
+
+    \f
+    Args:
+        ctx: Click context.
+        folder: The local skill folder.
+    """
+    skills_dir = _skills_dir()
+    shipped = {s["name"] for s in _collect_skills(skills_dir)} if skills_dir else set()
+    skill = saved_skills.check(folder, shipped)
+    project = session.get_project(ctx)
+    path = saved_skills.save(
+        project.get_dataset_api(), saved_skills.root(project), folder, skill
+    )
+    if output.JSON_MODE:
+        output.print_json({"name": skill["name"], "path": path})
+        return
+    output.success("✓ Saved the skill %s in %s", skill["name"], path)
+
+
+@skills_group.command("remove")
+@click.argument("name")
+@click.pass_context
+def skills_remove(ctx: click.Context, name: str) -> None:
+    """Remove one of your saved skills.
+
+    \f
+    Args:
+        ctx: Click context.
+        name: The saved skill's name.
+
+    Raises:
+        ClickException: No saved skill has that name.
+    """
+    project = session.get_project(ctx)
+    if not saved_skills.drop(
+        project.get_dataset_api(), saved_skills.root(project), name
+    ):
+        raise click.ClickException(
+            f"No saved skill '{name}'; run `hops skills list --bucket saved`."
+        )
+    if output.JSON_MODE:
+        output.print_json({"name": name, "removed": True})
+        return
+    output.success("✓ Removed the saved skill %s", name)
 
 
 # region install
@@ -185,14 +323,18 @@ SKILLS_MANIFEST = ".hops-skills.json"
     is_flag=True,
     help="Overwrite skills you have edited.",
 )
-def skills_install(agents: tuple[str, ...], target_dir: str, force: bool) -> None:
-    """Copy the Hopsworks skills into this repository.
+@click.pass_context
+def skills_install(
+    ctx: click.Context, agents: tuple[str, ...], target_dir: str, force: bool
+) -> None:
+    """Copy the Hopsworks skills, and your saved ones when logged in, into this repository.
 
     Re-running updates a skill you have not edited, leaves one you have, and
     removes one this release no longer ships.
 
     \f
     Args:
+        ctx: Click context.
         agents: Agents to materialize for.
         target_dir: Repository root to write into.
         force: Replace skills that differ from the shipped copy.
@@ -217,6 +359,7 @@ def skills_install(agents: tuple[str, ...], target_dir: str, force: bool) -> Non
     payload = _read_skills(source)
     if not payload:
         raise click.ClickException(f"No skills found under {source}.")
+    payload |= _read_saved(ctx, {rel.split("/", 1)[0] for rel in payload})
 
     results = {}
     by_dir: dict[str, scaffold.ScaffoldResult] = {}
@@ -290,6 +433,36 @@ def _read_skills(source: Path) -> dict[str, str]:
                 continue
             rel = path.relative_to(skill_root).as_posix()
             payload[f"{skill_root.name}/{rel}"] = body
+    return payload
+
+
+def _read_saved(ctx: click.Context, shipped: set[str]) -> dict[str, str]:
+    """Collect the user's saved skills as agent-relative path to content.
+
+    Args:
+        ctx: Click context.
+        shipped: The shipped skill names, which win over a saved one.
+
+    Returns:
+        Mapping of ``<name>/<relative path>`` to content; empty when not logged in.
+    """
+    if not session.get_config(ctx).is_authenticated():
+        return {}
+    payload: dict[str, str] = {}
+    try:
+        project = session.get_project(ctx)
+        api, base = project.get_dataset_api(), saved_skills.root(project)
+        for skill in saved_skills.listing(api, base):
+            if skill["name"] in shipped:
+                continue
+            for rel, body in saved_skills.files(api, base, skill["name"]).items():
+                payload[f"{skill['name']}/{rel}"] = body
+    except Exception as exc:  # noqa: BLE001 - the shipped skills install without them
+        output.info(
+            "Your saved skills are not installed: %s",
+            getattr(exc, "message", None) or exc,
+        )
+        return {}
     return payload
 
 
