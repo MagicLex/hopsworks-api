@@ -26,6 +26,7 @@ def project_name(mocker):
     name = "myproject"
     fake_client = mocker.Mock()
     fake_client._project_name = name
+    fake_client._project_backing_name = name
     mocker.patch(
         "hsml.utils.local_paths.client._get_instance",
         return_value=fake_client,
@@ -194,6 +195,39 @@ class TestResolveServingFile:
 
         assert out == f"/Projects/{project_name}/Resources/foo.py"
         local_engine._upload.assert_not_called()
+
+    def test_a_file_under_the_project_mounted_at_its_own_path_is_not_uploaded(
+        self, project_name, local_engine, mocker
+    ):
+        # A sandbox mounts HopsFS at /Projects/<backing name>: an upload of the
+        # deployment's own script onto itself removed it (HABLE-355).
+        mocker.patch("os.path.exists", return_value=True)
+        path = f"/Projects/{project_name}/Deployments/my_dep/resources/predictor/p.py"
+
+        out = _resolve_serving_file(
+            local_engine, "my_dep", path, "script_file", subdir="predictor"
+        )
+
+        assert out == path
+        local_engine._upload.assert_not_called()
+
+    def test_a_local_file_under_another_projects_path_is_uploaded(
+        self, project_name, local_engine, mocker
+    ):
+        mocker.patch("os.path.exists", return_value=True)
+
+        out = _resolve_serving_file(
+            local_engine,
+            "my_dep",
+            "/Projects/other/Resources/p.py",
+            "script_file",
+            subdir="predictor",
+        )
+
+        assert out == (
+            f"/Projects/{project_name}/Deployments/my_dep/resources/predictor/p.py"
+        )
+        local_engine._upload.assert_called_once()
 
     def test_absolute_hopsfs_path_passthrough(self, project_name, local_engine):
         # /Projects/<p>/... that exists in HopsFS → return as-is, no upload.

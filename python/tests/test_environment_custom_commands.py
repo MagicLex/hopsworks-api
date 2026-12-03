@@ -27,7 +27,9 @@ from hopsworks_common.engine import environment_engine
 @pytest.fixture
 def custom_env(mocker):
     env = environment.Environment(name="custom_env")
-    connection = mocker.MagicMock(_project_id=1, _project_name="my_project")
+    connection = mocker.MagicMock(
+        _project_id=1, _project_name="My Project", _project_backing_name="my_project"
+    )
     mocker.patch("hopsworks_common.client._get_instance", return_value=connection)
     mocker.patch.object(env._environment_engine, "_await_environment_command")
     mocker.patch.object(environment_engine.time, "sleep")

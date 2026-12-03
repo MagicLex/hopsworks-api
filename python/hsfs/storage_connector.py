@@ -1038,7 +1038,7 @@ class StorageConnector(ABC):
                     )
                 database = self.database
             elif self.type == StorageConnector.HOPSWORKS:
-                database = self._default_feature_store()
+                self._require_project()
             elif self.type in [
                 StorageConnector.S3,
                 StorageConnector.GCS,
@@ -4246,7 +4246,7 @@ class SqlConnector(StorageConnector):
             user: The database username, stored in your account as an env var when you save it.
             password: The database password, stored in your account as a secret when you save it.
             wallet_path:
-                An Oracle wallet zip already uploaded to your home directory in this project, under `/Projects/<project>/Users/<username>/.datasources/<name>/`, where `<name>` is the lower-cased form of `<NAME>`.
+                An Oracle wallet zip already uploaded to your home directory in this project, under `/Projects/<backing name>/Users/<username>/.datasources/<name>/`, where `<name>` is the lower-cased form of `<NAME>`.
                 The wallet has to be in HopsFS for the test to read it.
                 Defaults to the wallet already bound.
             wallet_password: The password of the wallet, when it has one.
@@ -4322,7 +4322,7 @@ class SqlConnector(StorageConnector):
             user: The database username, stored in your account as an env var.
             password: The database password, stored in your account as a secret.
             wallet_path:
-                An Oracle wallet zip already uploaded to your home directory in this project, under `/Projects/<project>/Users/<username>/.datasources/<name>/`, where `<name>` is the lower-cased form of `<NAME>`.
+                An Oracle wallet zip already uploaded to your home directory in this project, under `/Projects/<backing name>/Users/<username>/.datasources/<name>/`, where `<name>` is the lower-cased form of `<NAME>`.
                 A wallet anywhere else is refused.
                 Defaults to the wallet already bound; to drop a bound wallet, call `delete_credentials()` first.
             wallet_password: The password of the wallet, when it has one.
@@ -5357,7 +5357,7 @@ class HopsworksConnector(StorageConnector):
         ```python
         fs = ...
         sc = fs.get_storage_connector("my_remote_cluster")
-        tables = sc.get_tables("sales_featurestore")
+        tables = sc.get_tables()
         fg = fs.create_external_feature_group(
             name="transactions",
             version=1,
@@ -5425,15 +5425,18 @@ class HopsworksConnector(StorageConnector):
         if not self._host:
             self._refetch()
 
-    def _default_feature_store(self) -> str:
-        """Name of the remote project's own feature store, browsed when no database is given."""
+    def _require_project(self) -> None:
+        """Refuse a browse with no database when the connector names no remote project.
+
+        With a project the backend asks the remote cluster for that project's own feature store,
+        whose name the remote decides.
+        """
         self._ensure_full()
         if not self._project:
             raise ValueError(
                 "Database name is required for Hopsworks connectors without a project. "
                 "Pass the remote feature store name as the `database` argument to get_tables()."
             )
-        return f"{self._project.lower()}_featurestore"
 
     def to_dict(self) -> dict[str, Any]:
         payload = super().to_dict()
@@ -6721,10 +6724,16 @@ class RestConnectorAuthConfig:
         client_secret: str | None = None,
         access_token_request_params: list[dict[str, Any]] | None = None,
         default_token_timeout_minutes: int | None = None,
+        name: str | None = None,
+        location: str | None = None,
+        **kwargs,
     ) -> None:
         self._auth_type = self._normalize_auth_type(auth_type)
         self._bearer_token = bearer_token
         self._api_key = api_key
+        # API_KEY only: the header or query parameter that carries the key (default Authorization, header).
+        self._name = name
+        self._location = location
         self._username = username
         self._password = password
         self._access_token = access_token
@@ -6818,6 +6827,8 @@ class RestConnectorAuthConfig:
             "clientSecret": self._client_secret,
             "accessTokenRequestParams": access_token_request_params,
             "defaultTokenTimeoutMinutes": self._default_token_timeout_minutes,
+            "name": self._name,
+            "location": self._location,
         }
         return {key: value for key, value in payload.items() if value is not None}
 
@@ -8348,7 +8359,7 @@ class GoogleDriveConnector(StorageConnector):
 
     The data source backs files ingestion only: [`ingest_files`][hsfs.storage_connector.StorageConnector.ingest_files] copies the files under a prefix of the folder into a dataset.
     It holds no tables, so it cannot be read through Spark, mounted as a feature group or used as a DLT table source.
-    `key_path` is the HopsFS path of the service account's JSON key, uploaded to the project beforehand as for a GCS data source, e.g. `/Projects/<project>/Resources/key.json`; Hopsworks deletes the key with the data source.
+    `key_path` is the HopsFS path of the service account's JSON key, uploaded to the project beforehand as for a GCS data source, e.g. `/Projects/<backing name>/Resources/key.json`; Hopsworks deletes the key with the data source.
     The folder, or the shared drive it lives in, must be shared with the service account, whose address is returned as `service_account_email`.
 
     Example:
@@ -8358,7 +8369,7 @@ class GoogleDriveConnector(StorageConnector):
             id=None,
             name="shared_docs",
             featurestore_id=fs.id,
-            key_path="/Projects/my_project/Resources/drive-sa.json",
+            key_path=f"/Projects/{project.backing_name}/Resources/drive-sa.json",
             folder_id="1AbCdEfGhIjKlMnOpQrStUvWxYz",
             folder_name="Handbook",
         )

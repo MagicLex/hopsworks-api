@@ -167,6 +167,58 @@ class TestTransport:
         assert evals.tasks.delete("t") is None
 
 
+class TestRateLimited:
+    # nginx's per-source limit answers 429 with an HTML page. Only JSON was
+    # read, so the limit reached callers as "HTTP 429" with retryable False.
+    @staticmethod
+    def _response(status, body, content_type, headers=None):
+        import requests
+
+        response = requests.Response()
+        response.status_code = status
+        response._content = body.encode()
+        response.headers["Content-Type"] = content_type
+        response.headers.update(headers or {})
+        return response
+
+    HTML = "<html><head><title>429 Too Many Requests</title></head></html>"
+
+    def test_an_html_429_with_retry_after_is_retryable_after_that_wait(self):
+        from hopsworks_agents.eval.sdk._transport import _refusal
+
+        err = _refusal(
+            self._response(429, self.HTML, "text/html", {"Retry-After": "2"})
+        )
+        assert err.status == 429
+        assert err.retryable is True
+        assert err.retry_after == 2
+        assert "rate limited" in str(err)
+
+    def test_an_html_429_without_retry_after_has_no_wait(self):
+        from hopsworks_agents.eval.sdk._transport import _refusal
+
+        err = _refusal(self._response(429, self.HTML, "text/html"))
+        assert err.retryable is True
+        assert err.retry_after is None
+        assert str(err) == "rate limited (HTTP 429)"
+
+    def test_an_agents_own_429_keeps_its_retryable(self):
+        from hopsworks_agents.eval.sdk._transport import _refusal
+
+        envelope = {"detail": {"code": "quota", "message": "no", "retryable": False}}
+        err = _refusal(self._response(429, json.dumps(envelope), "application/json"))
+        assert err.retryable is False
+        assert err.code == "quota"
+
+    def test_an_html_500_is_not_retryable(self):
+        from hopsworks_agents.eval.sdk._transport import _refusal
+
+        err = _refusal(self._response(500, "<html>oops</html>", "text/html"))
+        assert err.retryable is False
+        assert err.retry_after is None
+        assert str(err) == "HTTP 500"
+
+
 class TestSuites:
     def test_create_sends_the_checks_with_it_and_sandboxes_attacks(self):
         evals, session = client(
@@ -2765,17 +2817,48 @@ class TestChatApp:
         assert support.chat_app() == "App(support_chat)"
         assert session.sent == [("GET", "/serving/7/chatapp", None, None)]
 
-    def test_customizing_it_asks_the_deployment_and_returns_the_app(self):
-        _, support, session = agent(
-            Reply(
-                {
-                    "name": "support_chat",
-                    "customDir": "Resources/chat-apps/support_chat",
-                }
-            )
+    def test_customizing_it_deploys_the_folder_to_the_chat_app(self, monkeypatch):
+        import click
+        import hopsworks
+        from hopsworks.cli.commands import app as app_commands
+
+        deployed = {}
+
+        def deploy(**kwargs):
+            deployed.update(kwargs, obj=click.get_current_context().obj)
+
+        project = object()
+        monkeypatch.setattr(app_commands.app_deploy, "callback", deploy)
+        monkeypatch.setattr(
+            hopsworks, "get_current_project", lambda: project, raising=False
         )
-        assert support.customize_chat_app() == "App(support_chat)"
-        assert session.sent == [("POST", "/serving/7/chatapp/customize", None, {})]
+        _, support, session = agent(Reply({"name": "support_chat"}))
+        assert support.customize_chat_app("chat_dir") == "App(support_chat)"
+        assert session.sent == [("GET", "/serving/7/chatapp", None, None)]
+        assert deployed["name"] == "support_chat"
+        assert deployed["local_dir"] == "chat_dir"
+        assert deployed["obj"] == {"project": project}
+
+    def test_customizing_it_says_why_the_deploy_refused(self, monkeypatch):
+        import click
+        import hopsworks
+        from hopsworks.cli.commands import app as app_commands
+
+        def deploy(**kwargs):
+            raise click.UsageError("chat_dir lists packages in package.json: left-pad.")
+
+        monkeypatch.setattr(app_commands.app_deploy, "callback", deploy)
+        monkeypatch.setattr(
+            hopsworks, "get_current_project", lambda: object(), raising=False
+        )
+        _, support, _ = agent(Reply({"name": "support_chat"}))
+        with pytest.raises(AgentServingError, match="left-pad"):
+            support.customize_chat_app("chat_dir")
+
+    def test_customizing_it_needs_a_chat_app(self):
+        _, support, _ = agent(Reply(status=404))
+        with pytest.raises(AgentServingError, match="has no chat app"):
+            support.customize_chat_app("chat_dir")
 
     def test_deleting_it(self):
         _, support, session = agent(Reply(status=204))

@@ -10,6 +10,7 @@ reject after the request.
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 from unittest import mock
 
 import pytest
@@ -648,7 +649,7 @@ def test_only_one_secret_can_come_from_stdin():
 
 
 def test_a_required_secret_is_prompted_for_without_echo_on_a_terminal(monkeypatch):
-    monkeypatch.setattr(ds, "_interactive", lambda: True)
+    monkeypatch.setattr(ds.output, "no_input", lambda: False)
     with mock.patch.object(ds, "_create_connector") as create:
         result = CliRunner().invoke(
             cli,
@@ -663,7 +664,7 @@ def test_a_required_secret_is_prompted_for_without_echo_on_a_terminal(monkeypatc
 
 def test_an_empty_required_secret_is_treated_as_missing(monkeypatch):
     """An empty value must not satisfy a required secret and carry an empty credential."""
-    monkeypatch.setattr(ds, "_interactive", lambda: False)
+    monkeypatch.setattr(ds.output, "no_input", lambda: True)
 
     result, create = _invoke(
         ["sap-hana", "n", "--host", "h", "--user", "u", "--password", ""]
@@ -1162,6 +1163,16 @@ def test_test_only_checks_the_connection_and_creates_nothing():
     create.assert_not_called()
     assert send.call_args.args[1][-1] == "testConnection"
     assert send.call_args.kwargs["json_body"]["storageConnectorType"] == "SQL"
+
+
+def test_hopsfs_has_no_connection_test():
+    # The backend's ConnectionChecker refuses HOPSFS; create already checks the dataset.
+    result = CliRunner().invoke(
+        cli, ["datasource", "create", "hopsfs", "n", *_MINIMAL["hopsfs"], "--test"]
+    )
+
+    assert result.exit_code == 2
+    assert "No such option '--test'" in result.output
 
 
 def test_a_failed_test_exits_with_the_checkers_output():
@@ -1846,6 +1857,7 @@ def _create_google_drive(
     """
     project = mock.Mock()
     project.name = "p"
+    project.backing_name = "bk1"
     dataset_api = project.get_dataset_api.return_value
     dataset_api.exists.side_effect = lambda path: path in existing
     with (
@@ -1891,7 +1903,7 @@ def test_google_drive_uploads_the_key_file_and_sends_its_path(tmp_path):
         "description": "",
         "folderId": "1AbC_-x",
         "folderName": "Handbook",
-        "keyPath": "/Projects/p/Resources/datasources/n/drive-sa.json",
+        "keyPath": "/Projects/bk1/Resources/datasources/n/drive-sa.json",
     }
 
 
@@ -1944,7 +1956,8 @@ def test_google_drive_never_replaces_an_existing_key(tmp_path):
     assert result.exit_code == 1, result.output
     assert "already exists" in result.output
     assert (
-        "--key-path /Projects/p/Resources/datasources/n/drive-sa.json" in result.output
+        "--key-path /Projects/bk1/Resources/datasources/n/drive-sa.json"
+        in result.output
     )
     dataset_api.upload.assert_not_called()
     dataset_api.remove.assert_not_called()
@@ -2079,7 +2092,10 @@ def test_google_drive_refuses_a_key_file_with_a_key_path(tmp_path):
 
 
 def _info(sc, *flags: str) -> str:
-    with mock.patch.object(ds.session, "get_feature_store") as fs:
+    with (
+        mock.patch.object(ds.session, "get_feature_store") as fs,
+        mock.patch.object(ds, "_get_connector", return_value={}),
+    ):
         fs.return_value.get_data_source.return_value.storage_connector = sc
         result = CliRunner().invoke(cli, ["datasource", "info", sc.name, *flags])
     assert result.exit_code == 0, result.output
@@ -2188,6 +2204,73 @@ def test_info_renders_the_google_drive_fields():
         "drive@p.iam.gserviceaccount.com",
     ):
         assert value in output
+
+
+def test_info_of_a_service_account_drive_source_asks_for_no_syncs():
+    from hsfs.storage_connector import GoogleDriveConnector
+
+    sc = GoogleDriveConnector(4, "drive", 67, key_path="/Projects/p/k.json")
+    with mock.patch("hopsworks_common.core.rest._send_request") as send:
+        output = _info(sc)
+
+    send.assert_not_called()
+    assert "/Projects/p/k.json" in output
+    assert "sync list" not in output
+
+
+def test_info_of_an_oauth_drive_source_lists_its_syncs():
+    from hsfs.storage_connector import GoogleDriveConnector
+
+    sc = GoogleDriveConnector(4, "drive", 67, oauth_state="CONNECTED", pinned=True)
+    syncs = {"items": [{"id": 9, "datasetName": "picked", "state": "SUCCEEDED"}]}
+    with (
+        mock.patch("hopsworks_common.core.rest._project_path", return_value=["p"]),
+        mock.patch(
+            "hopsworks_common.core.rest._send_request", return_value=syncs
+        ) as send,
+    ):
+        output = _info(sc)
+
+    assert send.call_args.args[0] == "GET"
+    assert "picked (SUCCEEDED)" in output
+    assert "hops datasource google-drive sync list drive" in output
+
+
+def test_a_drive_sync_on_a_service_account_source_shows_the_backend_refusal():
+    from hsfs.storage_connector import GoogleDriveConnector
+
+    sc = GoogleDriveConnector(4, "drive", 67, key_path="/Projects/p/k.json")
+    refusal = RuntimeError("Google Drive is not connected (270386)")
+    with (
+        mock.patch.object(ds.session, "get_feature_store") as fs,
+        mock.patch("hopsworks_common.core.rest._project_path", return_value=["p"]),
+        mock.patch("hopsworks_common.core.rest._send_request", side_effect=refusal),
+    ):
+        fs.return_value.get_data_source.return_value.storage_connector = sc
+        result = CliRunner().invoke(
+            cli, ["datasource", "google-drive", "sync", "list", "drive"]
+        )
+
+    assert result.exit_code == 1
+    assert "Google Drive is not connected (270386)" in result.output
+
+
+def test_ingest_files_on_a_signed_in_drive_source_shows_the_backend_refusal():
+    from hsfs.storage_connector import GoogleDriveConnector
+
+    sc = GoogleDriveConnector(4, "drive", 67, oauth_state="CONNECTED")
+    refusal = RuntimeError("Use the syncs of a signed-in Google Drive data source")
+    with (
+        mock.patch.object(ds.session, "get_feature_store") as fs,
+        mock.patch.object(GoogleDriveConnector, "ingest_files", side_effect=refusal),
+    ):
+        fs.return_value.get_data_source.return_value.storage_connector = sc
+        result = CliRunner().invoke(
+            cli, ["datasource", "ingest-files", "drive", "--dataset", "docs"]
+        )
+
+    assert result.exit_code == 1
+    assert "Use the syncs of a signed-in Google Drive data source" in result.output
 
 
 # endregion
@@ -2381,7 +2464,9 @@ def test_ingest_files_reports_a_failed_create():
         )
 
     assert result.exit_code == 1
-    assert "Create failed: dataset owned by another job" in result.output
+    assert (
+        "Could not create the files job: dataset owned by another job" in result.output
+    )
 
 
 def test_files_jobs_lists_the_jobs():
@@ -2391,6 +2476,270 @@ def test_files_jobs_lists_the_jobs():
     sc.get_files_ingestion_jobs.assert_called_once_with()
     assert "my_s3_docs_files" in result.output
     assert "handbook/" in result.output
+
+
+# endregion
+
+
+# region Snowflake authentication
+
+_SF = [
+    "snowflake",
+    "s",
+    "--url",
+    "u",
+    "--user",
+    "svc_hops",
+    "--database",
+    "DB",
+    "--schema",
+    "PUBLIC",
+    "--warehouse",
+    "WH",
+]
+
+
+def _snowflake_key_file(tmp_path, text=_PEM):
+    key = tmp_path / "k.pem"
+    key.write_text(text)
+    return str(key)
+
+
+def test_snowflake_password_and_token_build_their_body():
+    body = _create([*_SF, "--password", "p"])
+    assert body["password"] == "p" and "token" not in body and "privateKey" not in body
+
+    body = _create([*_SF, "--token", "tok"])
+    assert body["token"] == "tok" and "password" not in body
+
+
+def test_snowflake_key_file_sends_the_pem_and_the_passphrase(tmp_path):
+    path = _snowflake_key_file(tmp_path)
+
+    body = _create([*_SF, "--private-key-file", path, "--passphrase", "pp"])
+
+    assert body["privateKey"] == _PEM and body["passphrase"] == "pp"
+    assert "password" not in body and "token" not in body
+
+    body = _create([*_SF, "--private-key-file", path])
+    assert "passphrase" not in body
+
+
+def test_snowflake_passphrase_dash_reads_stdin(tmp_path):
+    path = _snowflake_key_file(tmp_path)
+    with mock.patch.object(ds, "_create_connector") as create:
+        result = CliRunner().invoke(
+            cli,
+            [
+                "datasource",
+                "create",
+                *_SF,
+                "--private-key-file",
+                path,
+                "--passphrase",
+                "-",
+            ],
+            input="from-stdin\n",
+        )
+    assert result.exit_code == 0, result.output
+    assert create.call_args.args[1]["passphrase"] == "from-stdin"
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        [],
+        ["--password", "p", "--token", "t"],
+        ["--password", "p", "--generate-key", "--egress-ip", "1.2.3.4"],
+        ["--token", "t", "--private-key-file", "PEM"],
+    ],
+)
+def test_snowflake_takes_exactly_one_way_to_authenticate(argv, tmp_path):
+    path = _snowflake_key_file(tmp_path)
+    argv = [path if a == "PEM" else a for a in argv]
+
+    output = _refused([*_SF, *argv])
+
+    assert "snowflake takes exactly one of --password, --token" in output
+
+
+def test_snowflake_refuses_a_passphrase_without_a_key_file():
+    assert "--passphrase needs --private-key-file" in _refused(
+        [*_SF, "--password", "p", "--passphrase", "x"]
+    )
+
+
+def test_snowflake_refuses_a_key_file_that_is_not_pem(tmp_path):
+    path = _snowflake_key_file(tmp_path, "not a key\n")
+
+    assert "is not a PEM private key" in _refused([*_SF, "--private-key-file", path])
+
+
+def test_snowflake_refuses_an_egress_ip_without_generate_key():
+    assert "--egress-ip needs --generate-key" in _refused(
+        [*_SF, "--password", "p", "--egress-ip", "1.2.3.4"]
+    )
+
+
+def test_snowflake_generate_key_needs_the_egress_ip():
+    assert "--generate-key needs --egress-ip" in _refused([*_SF, "--generate-key"])
+
+
+def _generate(extra=(), argv=_SF):
+    with mock.patch.object(ds, "_create_connector", return_value={"id": 7}) as create:
+        result = CliRunner().invoke(
+            cli,
+            [
+                "datasource",
+                *extra,
+                "create",
+                *argv,
+                "--generate-key",
+                "--egress-ip",
+                "203.0.113.9",
+            ],
+        )
+    return result, create
+
+
+def test_snowflake_generate_key_sends_a_pem_and_prints_the_setup_script():
+    from cryptography.hazmat.primitives import serialization
+
+    result, create = _generate()
+
+    assert result.exit_code == 0, result.output
+    body = create.call_args.args[1]
+    pem = body["privateKey"]
+    assert pem.startswith("-----BEGIN PRIVATE KEY-----")
+    key = serialization.load_pem_private_key(pem.encode(), password=None)
+    assert key.key_size == 2048
+    public = (
+        key.public_key()
+        .public_bytes(
+            serialization.Encoding.PEM,
+            serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
+        .decode()
+    )
+    body_b64 = "".join(ln for ln in public.splitlines() if not ln.startswith("-----"))
+    sql = result.stdout
+    assert f"rsa_public_key = '{body_b64}'" in sql
+    assert "allowed_ip_list = ('203.0.113.9')" in sql
+    assert "PRIVATE KEY" not in sql and pem.splitlines()[1] not in sql
+    assert body["role"] == "svc_hops"
+    for line in (
+        "create role if not exists svc_hops;",
+        "grant usage on warehouse WH to role svc_hops;",
+        "grant usage on database DB to role svc_hops;",
+        "grant usage on schema DB.PUBLIC to role svc_hops;",
+        "grant select on all tables in schema DB.PUBLIC to role svc_hops;",
+        "grant select on all views in schema DB.PUBLIC to role svc_hops;",
+        "grant select on future tables in schema DB.PUBLIC to role svc_hops;",
+        "grant select on future views in schema DB.PUBLIC to role svc_hops;",
+        "create network policy if not exists svc_hops allowed_ip_list",
+        "create user if not exists svc_hops type = service",
+        "default_role = svc_hops default_warehouse = WH network_policy = svc_hops;",
+        "grant role svc_hops to user svc_hops;",
+    ):
+        assert line in sql
+
+
+def test_snowflake_generate_key_refuses_a_role():
+    result, create = _invoke(
+        [*_SF, "--generate-key", "--egress-ip", "1.2.3.4", "--role", "OTHER"]
+    )
+
+    assert result.exit_code == 2 and "does not take --role" in result.output
+    create.assert_not_called()
+
+
+def test_snowflake_generate_key_prints_json_under_json():
+    result, _ = _generate(extra=["--json"])
+
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.stdout)
+    assert payload["name"] == "s" and payload["id"] == 7
+    assert "rsa_public_key" in payload["setup_sql"]
+    assert "PRIVATE KEY" not in result.output
+
+
+@pytest.mark.parametrize(
+    ("flag", "value"),
+    [
+        ("--user", "x; drop user y"),
+        ("--user", "svc\n"),
+        ("--user", "1abc"),
+        ("--database", "D B"),
+        ("--schema", "S'--"),
+        ("--warehouse", "w-h"),
+    ],
+)
+def test_snowflake_generate_key_refuses_hostile_identifiers(flag, value):
+    argv = list(_SF)
+    argv[argv.index(flag) + 1] = value
+
+    result, create = _generate(argv=argv)
+
+    assert result.exit_code == 2 and flag in result.output
+    create.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "ip", ["1.2.3.4') or ('0.0.0.0", "999.1.1.1", "::1", "1.2.3", "1.2.3.4/32"]
+)
+def test_snowflake_generate_key_refuses_a_bad_egress_ip(ip):
+    result, create = _invoke([*_SF, "--generate-key", "--egress-ip", ip])
+
+    assert result.exit_code == 2 and "--egress-ip is not an IPv4" in result.output
+    create.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["tables", "ghost"],
+        ["databases", "ghost"],
+        ["preview", "ghost"],
+        ["infer-metadata", "ghost", "T"],
+    ],
+)
+def test_every_browse_command_names_a_missing_data_source(argv):
+    fs = mock.MagicMock()
+    fs.get_data_source.return_value.storage_connector = None
+    with mock.patch.object(ds.session, "get_feature_store", return_value=fs):
+        result = CliRunner().invoke(cli, ["datasource", *argv])
+
+    assert result.exit_code != 0
+    assert "does not exist in the project" in result.output
+
+
+
+def _listed(entries):
+    fs = mock.MagicMock()
+    source = fs.get_data_source.return_value
+    source.storage_connector.type = "S3"
+    source.get_tables.return_value = entries
+    with mock.patch.object(ds.session, "get_feature_store", return_value=fs):
+        return CliRunner().invoke(cli, ["datasource", "tables", "bucket", "--json"])
+
+
+def test_tables_lists_each_file_with_its_path():
+    result = _listed(
+        [
+            SimpleNamespace(table="orders.csv", database=None, group=None, path="raw/orders.csv"),
+            SimpleNamespace(table="items.csv", database=None, group=None, path="raw/items.csv"),
+        ]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert [r["PATH"] for r in json.loads(result.output)] == ["raw/orders.csv", "raw/items.csv"]
+
+
+def test_tables_of_a_sql_source_have_no_path_column():
+    result = _listed([SimpleNamespace(table="orders", database="shop", group="public", path=None)])
+
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output) == [{"TABLE": "orders", "DATABASE": "shop", "SCHEMA": "public"}]
 
 
 # endregion

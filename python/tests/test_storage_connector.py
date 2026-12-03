@@ -4076,7 +4076,7 @@ class TestHopsworksConnector:
         }
         assert payload["verify"] is False
 
-    def test_get_tables_defaults_to_the_remote_project_feature_store(self, mocker):
+    def test_get_tables_leaves_the_default_feature_store_to_the_backend(self, mocker):
         sc = self._connector()
         mock_get_tables = mocker.patch.object(
             sc._data_source_api, "_get_tables", return_value=[]
@@ -4084,7 +4084,7 @@ class TestHopsworksConnector:
 
         sc.get_tables()
 
-        mock_get_tables.assert_called_once_with(sc, "sales_featurestore")
+        mock_get_tables.assert_called_once_with(sc, None)
 
     def test_get_tables_takes_a_shared_feature_store(self, mocker):
         sc = self._connector()
