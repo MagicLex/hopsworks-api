@@ -1486,13 +1486,14 @@ def fg_update(
     if len(rows) == 0:
         output.info("No offline rows to copy.")
         return
+    write_options = {"wait_for_online_ingestion": True}
     try:
         with output.sdk_quiet():
-            fg.insert(
-                rows,
-                storage="online",
-                write_options={"wait_for_online_ingestion": True},
-            )
+            if _fg_type_label(fg) == "external":
+                # An external group's insert writes to the online store only.
+                fg.insert(rows, write_options=write_options)
+            else:
+                fg.insert(rows, storage="online", write_options=write_options)
     except Exception as exc:  # noqa: BLE001
         raise click.ClickException(
             f"Could not copy the offline rows of feature group {label} online: {exc}"

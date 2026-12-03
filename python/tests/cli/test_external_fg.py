@@ -7,13 +7,14 @@ import json
 import types
 from unittest import mock
 
+import pandas as pd
 import pytest
 from click.testing import CliRunner
 from hopsworks.cli.commands.datasource import _preview_rows, _read_target
 from hopsworks.cli.main import cli
 from hopsworks_common.client.exceptions import FeatureStoreException
 from hsfs.core.data_source import DataSource
-from hsfs.feature_group import ExternalFeatureGroup, SpineGroup
+from hsfs.feature_group import ExternalFeatureGroup, FeatureGroup, SpineGroup
 from hsfs.feature_store import FeatureStore
 from hsfs.storage_connector import CRMSource
 
@@ -808,3 +809,43 @@ def test_ingest_on_a_source_that_cannot_be_ingested_says_so_and_names_the_mount(
     assert "Hopsworks does not ingest from this data source" in result.output
     assert "storage connector type 'S3'" in result.output
     assert "hops fg create-external" in result.output
+
+
+def _update_online(mock_project, cls):
+    # Autospec keeps the SDK's insert signature, so a keyword the class does not take fails.
+    fg = mock.create_autospec(cls, instance=True)
+    fg.name = "customers"
+    fg.version = 1
+    fg.online_enabled = False
+    fg._feature_group_engine = mock.MagicMock()
+    fg.read.return_value = pd.DataFrame({"id": [1, 2, 3]})
+    mock_project.get_feature_store.return_value.get_feature_group.return_value = fg
+    result = CliRunner().invoke(
+        cli, ["fg", "update", "customers", "--version", "1", "--online"]
+    )
+    return result, fg
+
+
+def test_update_online_copies_an_external_groups_rows_through_its_own_insert(
+    mock_project,
+):
+    result, fg = _update_online(mock_project, ExternalFeatureGroup)
+    assert result.exit_code == 0, result.output
+    assert "Copied 3 offline rows online" in result.output
+    rows = fg.insert.call_args.args[0]
+    assert list(rows["id"]) == [1, 2, 3]
+    assert fg.insert.call_args.kwargs == {
+        "write_options": {"wait_for_online_ingestion": True}
+    }
+
+
+def test_update_online_copies_a_managed_groups_rows_to_online_storage_only(
+    mock_project,
+):
+    result, fg = _update_online(mock_project, FeatureGroup)
+    assert result.exit_code == 0, result.output
+    assert "Copied 3 offline rows online" in result.output
+    assert fg.insert.call_args.kwargs == {
+        "storage": "online",
+        "write_options": {"wait_for_online_ingestion": True},
+    }
