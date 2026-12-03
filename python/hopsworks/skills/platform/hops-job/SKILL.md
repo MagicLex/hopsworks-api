@@ -50,7 +50,7 @@ from a program, via the SDK:
 ```python
 api = project.get_job_api()
 config = api.get_configuration("PYTHON")
-config["appPath"] = "/Projects/<proj>/Resources/jobs/<name>/feature_pipeline.py"
+config["appPath"] = "/Projects/<backing name>/Resources/jobs/<name>/feature_pipeline.py"
 config["environmentName"] = "python-feature-pipeline"
 job = api.create_job(name="feature-pipeline", config=config)
 job.run(await_termination=True)

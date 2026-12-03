@@ -7,6 +7,8 @@ table always had exactly one row.
 
 from __future__ import annotations
 
+import json
+import re
 from unittest import mock
 
 from click.testing import CliRunner
@@ -237,18 +239,20 @@ QUOTA = {
 }
 
 
-def _run_info(send_request):
+def _run_info(send_request, project=None, args=("project", "info")):
     from hopsworks_common.core import project_api, rest
 
     with (
-        mock.patch.object(auth, "login", return_value=mock.MagicMock(name="Project")),
+        mock.patch.object(
+            auth, "login", return_value=project or mock.MagicMock(name="Project")
+        ),
         mock.patch.object(
             project_api.ProjectApi, "_get_project_teams", return_value=[]
         ),
         mock.patch.object(rest, "_send_request", side_effect=send_request),
         mock.patch.object(rest, "_project_path", side_effect=lambda *p: list(p)),
     ):
-        return CliRunner().invoke(cli, ["project", "info"])
+        return CliRunner().invoke(cli, list(args))
 
 
 def test_project_info_shows_the_compute_quota_and_its_use(authed_config):
@@ -287,6 +291,53 @@ def test_project_info_says_unavailable_when_the_quota_cannot_be_read(authed_conf
     assert result.exit_code == 0, result.output
     assert "unavailable" in result.output
     assert "Project" in result.output
+
+
+def _named_project(backing_name):
+    project = mock.MagicMock()
+    project.name = "Fraud Demo"
+    project.backing_name = backing_name
+    return project
+
+
+def _info_rows(output):
+    cells = (
+        re.split(r"\s{2,}", line.strip(), maxsplit=1) for line in output.splitlines()
+    )
+    return {c[0]: c[1] for c in cells if len(c) == 2}
+
+
+def test_project_info_shows_the_backing_name_and_the_feature_store(authed_config):
+    result = _run_info(lambda method, path: QUOTA, _named_project("1rmmmbjza9ih"))
+    assert result.exit_code == 0, result.output
+    assert "Fraud Demo" in result.output
+    rows = _info_rows(result.output)
+    assert rows["Backing name"] == "1rmmmbjza9ih"
+    assert rows["Feature store"] == "1rmmmbjza9ih_featurestore"
+
+
+def test_project_info_json_carries_the_backing_name_and_the_feature_store(
+    authed_config,
+):
+    result = _run_info(
+        lambda method, path: QUOTA,
+        _named_project("1RMMMBJZA9IH"),
+        ("--json", "project", "info"),
+    )
+    assert result.exit_code == 0, result.output
+    values = {row["FIELD"]: row["VALUE"] for row in json.loads(result.output)}
+    assert values["Backing name"] == "1RMMMBJZA9IH"
+    assert values["Feature store"] == "1rmmmbjza9ih_featurestore"
+
+
+def test_project_info_marks_the_backing_name_unknown_when_the_project_has_none(
+    authed_config,
+):
+    result = _run_info(lambda method, path: QUOTA, _named_project(""))
+    assert result.exit_code == 0, result.output
+    rows = _info_rows(result.output)
+    assert rows["Backing name"] == "?"
+    assert rows["Feature store"] == "?"
 
 
 def test_project_info_shows_the_egress_policy(authed_config):

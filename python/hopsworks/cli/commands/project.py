@@ -128,16 +128,25 @@ def project_info(ctx: click.Context) -> None:
     Args:
         ctx: Click context carrying the resolved `HopsConfig`.
     """
+    from hopsworks_common import util  # noqa: PLC0415 - keeps `hops --help` light
+
     cfg = _require_auth(ctx)
     if not cfg.project and not cfg.project_id and not cfg.internal:
         # The SDK would prompt for a project and wait on stdin.
         raise click.ClickException("No active project. Run `hops project use <name>`.")
     project = session.get_project(ctx)
     team = _team(getattr(project, "id", cfg.project_id))
+    # The store is named after the backing name: no request, as in _feature_store_id.
+    backing = getattr(project, "backing_name", "") or ""
     rows = [
         ["Host", cfg.host or "?"],
         ["Project", getattr(project, "name", cfg.project or "?")],
         ["Project ID", str(getattr(project, "id", cfg.project_id or "?"))],
+        ["Backing name", backing or "?"],
+        [
+            "Feature store",
+            util._append_feature_store_suffix(backing) if backing else "?",
+        ],
         ["Owner", _owner_name(team) or "?"],
         ["Role", (team or {}).get("teamRole") or "?"],
         ["Feature store ID", str(cfg.feature_store_id or "?")],

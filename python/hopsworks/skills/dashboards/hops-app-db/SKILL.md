@@ -405,7 +405,7 @@ missing variable, so guard local development on `inHopsworks()`.
 ## Commands / API
 
 ```bash
-hops app create <name> --path /Projects/<p>/Users/<u>/app.py --entrypoint-command "python app.py" --start   # db access on by default
+hops app create <name> --path /Projects/<backing name>/Users/<u>/app.py --entrypoint-command "python app.py" --start   # db access on by default
 hops app create <name> ... --no-db-access                              # opt out
 hops app info <name>                                                   # "Database access" row
 ```
