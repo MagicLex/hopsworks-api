@@ -77,16 +77,43 @@
   const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
   const format = (chart, value) => (chart.options.plugins.hopsLabels?.format || number.format)(value);
 
-  // Direct labels: each bar's value at its end, each line's name and last value at its right
-  // end, 18px apart at least; a label that would collide with one already drawn is dropped.
-  // Off with `options.plugins.hopsLabels: false`.
+  // Direct labels: each bar's value at its end, each line's name and last value just right of
+  // its last point, 18px apart at least; a label that would collide with one already drawn is
+  // dropped. The plot gives up the room on the right that the widest end label needs, so none
+  // is cut at the edge. Off with `options.plugins.hopsLabels: false`.
   Chart.register({
     id: "hopsLabels",
     // `format` is a function to call per value, not a scriptable option for Chart.js to resolve.
     descriptors: { _scriptable: false, _indexable: false },
+    beforeLayout(chart, _args, opts) {
+      if (opts === false || opts?.display === false) return;
+      const horizontal = chart.options.indexAxis === "y";
+      const ctx = chart.ctx;
+      ctx.save();
+      ctx.font = `12px ${font}`;
+      let room = 0;
+      chart.data.datasets.forEach((dataset, i) => {
+        const type = dataset.type || chart.config.type;
+        if (type === "bar" && horizontal) {
+          for (const value of dataset.data) if (value != null) room = Math.max(room, ctx.measureText(format(chart, value)).width + 8);
+        } else if (type === "line") {
+          const value = dataset.data[dataset.data.length - 1];
+          if (value == null) return;
+          const several = chart.data.datasets.length > 1;
+          const text = several && dataset.label ? `${dataset.label} ${format(chart, value)}` : format(chart, value);
+          room = Math.max(room, ctx.measureText(text).width + 10);
+        }
+      });
+      ctx.restore();
+      // From the chart's own padding (a number or an object), kept from the first layout, so the room
+      // follows the labels when new data makes them shorter.
+      chart.$hopsPadding ??= Chart.helpers.toPadding(chart.options.layout.padding);
+      const { top, left, bottom, right } = chart.$hopsPadding;
+      chart.options.layout.padding = { top, left, bottom, right: Math.max(right, room) };
+    },
     afterDatasetsDraw(chart, _args, opts) {
       if (opts === false || opts?.display === false) return;
-      const { ctx, chartArea } = chart;
+      const { ctx } = chart;
       const horizontal = chart.options.indexAxis === "y";
       ctx.save();
       ctx.font = `12px ${font}`;
@@ -118,9 +145,9 @@
           if (value == null || !free(point.x, point.y)) return;
           const several = chart.data.datasets.length > 1;
           const text = several && dataset.label ? `${dataset.label} ${format(chart, value)}` : format(chart, value);
-          ctx.textAlign = "right";
-          ctx.textBaseline = "bottom";
-          ctx.fillText(text, Math.min(point.x, chartArea.right), point.y - 6);
+          ctx.textAlign = "left";
+          ctx.textBaseline = "middle";
+          ctx.fillText(text, point.x + 6, point.y);
           placed.push({ x: point.x, y: point.y });
         }
       });
