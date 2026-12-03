@@ -279,8 +279,12 @@ class Environment:
             hopsworks.client.exceptions.EnvironmentException: If the build fails or a wait times out.
             hopsworks.client.exceptions.RestAPIError: If the backend rejects the request.
         """
+        _client = client._get_instance()
         request = environment_api._build_custom_commands_request(
-            client._get_instance()._project_name, path, artifacts, env_vars
+            _client._project_backing_name or _client._project_name,
+            path,
+            artifacts,
+            env_vars,
         )
         self._environment_engine._await_environment_command(self.name, timeout)
         build_timeout = (

@@ -70,10 +70,20 @@ class TestModelPath:
         assert m.model_path == "/Projects/backing1/Models/m"
         assert m.version_path == "/Projects/backing1/Models/m/1"
 
-    def test_falls_back_to_the_project_name(self):
+    def test_falls_back_to_the_backing_name(self, mocker):
+        mocker.patch(
+            "hopsworks_common.client._get_instance",
+            return_value=mocker.Mock(_project_backing_name="backing1"),
+        )
         m = model.Model(id=1, name="m", project_name="Display")
 
-        assert m.model_path == "/Projects/Display/Models/m"
+        assert m.model_path == "/Projects/backing1/Models/m"
+
+    def test_a_shared_registry_model_falls_back_to_its_own_project(self):
+        m = model.Model(id=1, name="m", project_name="other")
+        m.shared_registry_project_name = "other"
+
+        assert m.model_path == "/Projects/other/Models/m"
 
 
 class TestModel:

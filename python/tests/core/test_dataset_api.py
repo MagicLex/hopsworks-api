@@ -470,7 +470,8 @@ class TestDatasetApiMkdir:
     def _patch_client(self, mocker, send_request_return) -> MagicMock:
         client_instance = MagicMock()
         client_instance._project_id = 119
-        client_instance._project_name = "my_project"
+        client_instance._project_name = "My Project"
+        client_instance._project_backing_name = "my_project"
         client_instance._send_request.return_value = send_request_return
         mocker.patch(
             "hopsworks_common.core.dataset_api.client._get_instance",

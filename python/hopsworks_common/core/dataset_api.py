@@ -807,7 +807,9 @@ class DatasetApi:
         # A subdirectory comes back as an inode, whose attributes carry its path.
         # A top-level dataset comes back as a dataset, whose attributes the backend leaves empty.
         created_path = response.get("attributes", {}).get("path")
-        return created_path or util._convert_to_abs(path, _client._project_name)
+        return created_path or util._convert_to_abs(
+            path, _client._project_backing_name or _client._project_name
+        )
 
     @public
     @usage._method_logger
