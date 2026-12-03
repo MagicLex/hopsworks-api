@@ -11,6 +11,7 @@ import pytest
 from click.testing import CliRunner
 from hopsworks.cli.commands.datasource import _preview_rows, _read_target
 from hopsworks.cli.main import cli
+from hopsworks_common.client.exceptions import FeatureStoreException
 from hsfs.core.data_source import DataSource
 from hsfs.feature_group import ExternalFeatureGroup, SpineGroup
 from hsfs.feature_store import FeatureStore
@@ -499,6 +500,76 @@ def test_ingest_json_stdout_is_the_payload_only(mock_project, wait):
     payload = json.loads(result.stdout)
     assert payload["job"] == "my_salesforce_to_sf_accounts_1"
     assert payload["execution"]["id"] == 5
+
+
+def _waited_ingest(mock_project, execution, executions=(), json_mode=False):
+    fs = _ingest_project(mock_project)
+    fg = fs.create_feature_group.return_value
+    fg.sink_job.get_executions.return_value = list(executions)
+    args = [a for a in _ingest_args() if a != "--no-wait"]
+    with mock.patch("hopsworks.cli.commands.job._run", return_value=execution):
+        return CliRunner().invoke(cli, ["--json", *args] if json_mode else args)
+
+
+def _ingested(rows, success=True, id=5):
+    return types.SimpleNamespace(
+        id=id,
+        state="FINISHED",
+        final_status="SUCCEEDED",
+        submission_time=None,
+        success=success,
+        total_ingested_records=rows,
+    )
+
+
+def test_ingest_says_the_rows_it_loaded(mock_project):
+    result = _waited_ingest(mock_project, _ingested(128))
+    assert result.exit_code == 0, result.output
+    assert "Loaded 128 rows into events v1" in result.output
+
+
+def test_ingest_warns_when_it_loaded_no_row(mock_project):
+    result = _waited_ingest(mock_project, _ingested(0))
+    assert result.exit_code == 0, result.output
+    assert "Loaded 0 rows into events v1" in result.output
+
+
+def test_ingest_says_nothing_extra_without_a_count(mock_project):
+    result = _waited_ingest(mock_project, _ingested(None), [_ingested(None)])
+    assert result.exit_code == 0, result.output
+    assert "Loaded" not in result.output
+
+
+def test_ingest_rereads_the_execution_when_the_wait_lacks_the_count(mock_project):
+    result = _waited_ingest(mock_project, _ingested(None), [_ingested(7)])
+    assert result.exit_code == 0, result.output
+    assert "Loaded 7 rows into events v1" in result.output
+
+
+def test_ingest_json_carries_the_rows(mock_project):
+    result = _waited_ingest(mock_project, _ingested(128), json_mode=True)
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["rows"] == 128
+
+
+def test_ingest_json_rows_is_null_without_a_count(mock_project):
+    result = _waited_ingest(mock_project, _ingested(None), json_mode=True)
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["rows"] is None
+
+
+def test_ingest_relays_the_refusal_of_an_empty_sample(mock_project):
+    fs = _ingest_project(mock_project)
+    fs.create_feature_group.return_value.save.side_effect = FeatureStoreException(
+        "shop returned no row for orders, so its columns are not known."
+        " Ingest it once it has rows."
+    )
+    result = CliRunner().invoke(cli, _ingest_args())
+    assert result.exit_code == 1
+    assert (
+        "Could not create feature group: shop returned no row for orders, so its "
+        "columns are not known. Ingest it once it has rows." in result.output
+    )
 
 
 def test_ingest_without_a_primary_key_is_refused_before_any_call(mock_project):

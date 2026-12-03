@@ -52,10 +52,12 @@ class Execution:
         resources_id=None,
         attempts=None,
         files_progress=None,
+        total_ingested_records=None,
         **kwargs,
     ):
         self._id = id
         self._files_progress = files_progress
+        self._total_ingested_records = total_ingested_records
         self._rerun_count = rerun_count
         self._resources = resources
         self._resources_id = resources_id
@@ -279,6 +281,12 @@ class Execution:
         ):
             return None
         return progress
+
+    @public
+    @property
+    def total_ingested_records(self) -> int | None:
+        """Number of rows an ingestion job loaded, or `None` for other jobs and for a backend that does not report it."""
+        return self._total_ingested_records
 
     @public
     @property
