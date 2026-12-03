@@ -927,6 +927,26 @@ class TestFeatureGroup:
         assert [f.name for f in fg.features] == ["id"]
         mock_save_metadata.assert_called_once()
 
+    def test_a_sink_on_a_source_that_cannot_be_one_is_refused_by_name(self):
+        # An object store is no sink source: asked for, it is refused where the group is made,
+        # with the supported types, not dropped and failed later for a missing schema.
+        connector = mock.MagicMock()
+        connector.type = storage_connector.StorageConnector.S3
+        with pytest.raises(FeatureStoreException) as e:
+            feature_group.FeatureGroup(
+                name="s3_customers",
+                version=1,
+                featurestore_id=99,
+                time_travel_format="DELTA",
+                primary_key=["id"],
+                foreign_key=[],
+                partition_key=[],
+                data_source=DataSource(storage_connector=connector, table="customers"),
+                sink_enabled=True,
+            )
+        assert "Sink cannot be enabled for storage connector type 'S3'" in str(e.value)
+        assert "Supported connector types" in str(e.value)
+
     def test_save_exception_empty_input(self):
         fg = feature_group.FeatureGroup(
             name="test_fg",
