@@ -152,7 +152,7 @@ def _table_hint(ctx: click.Context, exc: Exception, schema: str | None) -> str:
 def _external_hint(
     ctx: click.Context, name: str, version: int, schema: str | None
 ) -> str:
-    """Say that the missing table is an external feature group of the queried store."""
+    """Say that the missing table is a group of the queried store that Trino has no table for."""
     from hopsworks.cli.commands import fg as fg_commands  # noqa: PLC0415
 
     try:
@@ -166,7 +166,16 @@ def _external_hint(
         group = store.get_feature_group(name, version=version)
     except Exception:  # noqa: BLE001 - without the group the Trino error stands as it is
         return ""
-    if group is None or fg_commands._fg_type_label(group) != "external":
+    if group is None:
+        return ""
+    connector_store = fg_commands._connector_store(group)
+    if connector_store:
+        return (
+            f". {name} v{version} keeps its files on the data source {connector_store}: "
+            "the project's Trino catalog has no table for it. Read it with "
+            f"`hops fg preview {name}` or `fg.read()`."
+        )
+    if fg_commands._fg_type_label(group) != "external":
         return ""
     return (
         f". {name} v{version} is an external feature group (a mounted data source): "

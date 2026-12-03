@@ -90,14 +90,20 @@ def test_offline_size_none_only_on_404():
             fg._offline_size(api, group)
 
 
-def _fg_info(mock_project, error, *flags, store="p_featurestore"):
+def _fg_info(
+    mock_project,
+    error,
+    *flags,
+    store="p_featurestore",
+    location="hopsfs://nn:8020/apps/hive/warehouse/p.db/orders_1",
+):
     from click.testing import CliRunner
     from hopsworks.cli.main import cli
 
     mock_project.get_feature_store.return_value.name = "p_featurestore"
     group = mock.MagicMock(
         feature_store_name=store,
-        location="hopsfs://nn:8020/apps/hive/warehouse/p.db/orders_1",
+        location=location,
         id=7,
         version=1,
         features=[],
@@ -162,3 +168,17 @@ def test_fg_info_of_its_own_group_still_fails_on_dataset_not_found(mock_project)
     result = _fg_info(mock_project, DATASET_NOT_FOUND)
     assert result.exit_code == 1, result.output
     assert "Offline size could not be read" in result.output
+
+
+def test_fg_info_of_a_group_stored_on_a_connector_reads_no_size(mock_project):
+    # Its files are not in HopsFS: the size read answered "DataSet not found" (HABLE-345).
+    on_s3 = {"location": "s3a://bucket/fg/orders_1"}
+    result = _fg_info(mock_project, BROKEN, **on_s3)
+    assert result.exit_code == 0, result.output
+    assert "could not be read" not in result.output
+    assert "not read (files on the data source" in result.output
+    mock_project.get_dataset_api.return_value._list_dataset_path.assert_not_called()
+    as_json = _fg_info(mock_project, BROKEN, "--json", **on_s3)
+    assert as_json.exit_code == 0, as_json.output
+    assert '"sql_table": null' in as_json.output
+    assert "offline_size_error" not in as_json.output
