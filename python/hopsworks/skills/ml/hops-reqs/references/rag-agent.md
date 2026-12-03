@@ -35,11 +35,14 @@ with the options "Uploaded", "Use the sample documents" (copy
 after an upload). Count the files with `hops files list`; `data.docs.files` records
 the count and `data.docs.status: present` when there is at least one.
 
-The LLM is not asked here. The `ml-agent` factory's form asked for its URL and API key and saved
-them as the user's account environment variables `LLM_URL`, `LLM_API_KEY` and
-`LLM_MODEL`, which Hopsworks sets in every job, app and deployment the user
-starts; `inference.agent.llm` records their names, never their values. When
-they are missing (`python -c "import hopsworks; hopsworks.login(); print([v.name
+The LLM is not asked here. By default the agent calls the project's LLM gateway, whose base URL
+and model Hopsworks sets in the deployment (`HOPSWORKS_LLM_OPENAI_BASE_URL`, `HOPSWORKS_LLM_MODEL`)
+with the project's API key (`SERVING_API_KEY`): no provider key. `hops llm gateway status` shows
+whether access is on and, when it is off, why. A user who wants their own endpoint has the account
+environment variables `LLM_URL`, `LLM_API_KEY` and `LLM_MODEL` (the `ml-agent` factory's form
+saves them), which Hopsworks sets in every job, app and deployment the user starts and which then
+win; `inference.agent.llm` records their names, never their values. When
+neither is there (`python -c "import hopsworks; hopsworks.login(); print([v.name
 for v in hopsworks.get_env_vars_api().get_env_vars(include_value=False)])"`), the agent still
 deploys and answers with the retrieved passages only, and the report says how to
 add them (Account settings, Environment variables).

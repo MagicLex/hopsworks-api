@@ -13,7 +13,7 @@ Three loops, cheapest first:
 3. **Failure analysis** — a model triages every negative signal (thumbs-down, tool errors, timeouts, judge failures), reads the agent's source, groups failures into clusters and proposes fixes; a person promotes a cluster into a regression task.
 
 ## Contract
-- **Input:** a running, traced agent deployment; for suites, tasks with expectations; for judges, an LLM provider key stored as a project secret and named by `api_key_env`.
+- **Input:** a running, traced agent deployment; for suites, tasks with expectations; for judges, a model: the project's LLM gateway (no key to ask for), or a provider key stored as a project secret and named by `api_key_env` when the user wants their own.
 - **Output:** runs with trial results and metrics, feedback and triage on traces, failure clusters, and a standing `<agent>_feedback_regressions` suite.
 - **Pre-condition:** the agent speaks the agent protocol (`AgentApp`) so trials can be correlated to traces; sandboxed suites need the agent to honour `in_evaluation()` in its writing tools (or a dedicated deployment with `EVAL_MODE=true`).
 
@@ -28,9 +28,9 @@ agents.suites.list(); agents.runs.list(agent.id)
 ```
 
 ## Ask the user (only when state is ambiguous)
-- **What "good" means.** Exact strings and tool calls (deterministic checks) or a rubric (LLM judge)? A judge needs a provider and a key; deterministic checks need expectations per task.
+- **What "good" means.** Exact strings and tool calls (deterministic checks) or a rubric (LLM judge)? A judge needs a model, the project's LLM gateway unless the user wants their own provider key; deterministic checks need expectations per task.
 - **Read-only or sandboxed.** A suite whose tasks make the agent write (refunds, tickets) must be `sandboxed`; the agent must skip real writes under evaluation.
-- **Provider for judges and analysis.** `anthropic`, `openai`, `google`, `mistral`, `fireworks`, `groq`, `deepseek`, `xai` or `custom` (any OpenAI-compatible endpoint with `base_url`, optional `headers`).
+- **Provider for judges and analysis.** The project's LLM gateway by default (see **The judge's key**); ask only when the user wants their own key: `anthropic`, `openai`, `google`, `mistral`, `fireworks`, `groq`, `deepseek`, `xai` or `custom` (any OpenAI-compatible endpoint with `base_url`, optional `headers`).
 - **Schedule.** Run suites on demand, on every deployment update (`run_on_update`, the canary), or from the per-agent evaluation job on a cron.
 
 ## 1. Suites: author, publish, run
@@ -43,8 +43,10 @@ agent = agents.get_agent("refunds_agent")     # the deployment these are written
 suite = agents.suites.create(
     "Refunds",
     checks=[
-        check("llm_judge", "quality", provider="anthropic", model="claude-sonnet-5-5",
-              api_key_env="ANTHROPIC_API_KEY",
+        check("llm_judge", "quality", provider="anthropic",
+              model="<model>",                  # from `hops llm gateway status` (External models, or default), or HOPSWORKS_LLM_MODEL
+              base_url="<anthropic base URL>",  # baseUrls.anthropic, or HOPSWORKS_LLM_ANTHROPIC_BASE_URL
+              api_key_env="SERVING_API_KEY",    # the project's API key, where Hopsworks injects it
               criteria=["Answers the question", "Uses the customer key the user gave"]),
         check("tool_call"),                 # each task names the tool it expects
         check("no_tool_error"),

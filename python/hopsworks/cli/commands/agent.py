@@ -529,6 +529,8 @@ _PRICES = {
     "claude-sonnet-4-5": (3.00, 15.00),
 }
 _SUPPORTED_PROVIDERS = ("anthropic",)
+_DEFAULT_MODEL = "anthropic/claude-sonnet-5-5"
+_OWN_KEY = "Pass --key-secret <secret> to call the provider with your own key."
 _AGENT_NAME = re.compile(r"[A-Za-z][A-Za-z0-9]*")
 _PY_CASTS = {
     "int": "int",
@@ -560,14 +562,13 @@ _PY_CASTS = {
 )
 @click.option(
     "--model",
-    default="anthropic/claude-sonnet-5-5",
-    show_default=True,
-    help="The LLM as PROVIDER/MODEL; only anthropic is supported.",
+    help="The LLM, anthropic/claude-sonnet-5-5 by default: anthropic/<model>, or through "
+    "the gateway one of its External models or `default`.",
 )
 @click.option(
     "--key-secret",
-    help="The Hopsworks secret holding the provider's API key; PROVIDER_api_key "
-    "by default. Check it with `hops secrets list`.",
+    help="Call the provider with your own key, held in this Hopsworks secret, instead "
+    "of the project's LLM gateway. Check it with `hops secrets list`.",
 )
 @click.option(
     "--force", is_flag=True, help="Overwrite agents/NAME/agent.py if it exists."
@@ -578,7 +579,7 @@ def agent_init(
     name: str,
     reads: tuple[str, ...],
     search: str | None,
-    model: str,
+    model: str | None,
     key_secret: str | None,
     force: bool,
 ) -> None:
@@ -590,30 +591,40 @@ def agent_init(
     names the groups and their columns. Edit the prompt and tools, then deploy
     with the hint printed at the end. Nothing is deployed here.
 
+    The agent calls the model through the project's LLM gateway, with the
+    project's API key Hopsworks sets in the deployment: no provider key. Init
+    refuses when `hops llm gateway status` does not show `Access: on`, and says
+    why. With --key-secret it calls the provider with the key in that secret.
+
     \f
     Args:
         ctx: Click context.
         name: Agent name: a letter first, then letters and digits.
         reads: Feature groups, `name` or `name:version`.
         search: An embedding feature group, `name` or `name:version`.
-        model: `provider/model`.
-        key_secret: Secret name holding the provider's API key.
+        model: `provider/model`, or a gateway model name.
+        key_secret: Secret name holding the user's own provider key.
         force: Overwrite an existing script.
     """
     if not _AGENT_NAME.fullmatch(name):
         raise click.BadParameter(
             "Use a letter first, then letters and digits.", param_hint="NAME"
         )
-    provider, _, model_name = model.partition("/")
-    if provider not in _SUPPORTED_PROVIDERS or not model_name:
-        raise click.BadParameter(
-            f"Use anthropic/<model>; got '{model}'.", param_hint="--model"
-        )
+    model = model or _DEFAULT_MODEL
     target = Path("agents") / name / "agent.py"
     if target.exists() and not force:
         raise click.ClickException(
             f"{target} already exists. Pass --force to overwrite it."
         )
+    gateway_url = None
+    if key_secret:
+        provider, _, model_name = model.partition("/")
+        if provider not in _SUPPORTED_PROVIDERS or not model_name:
+            raise click.BadParameter(
+                f"Use anthropic/<model>; got '{model}'.", param_hint="--model"
+            )
+    else:
+        gateway_url, model_name = _gateway_llm(ctx, model)
 
     from hopsworks.cli.commands import fg as fg_commands  # noqa: PLC0415
 
@@ -630,7 +641,7 @@ def agent_init(
         search_group = _read_group(ctx, fg_commands, search, search=True)
 
     code = _render_agent(
-        name, model_name, key_secret or f"{provider}_api_key", groups, search_group
+        name, model_name, key_secret, gateway_url, groups, search_group
     )
     ast.parse(code)
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -638,11 +649,62 @@ def agent_init(
 
     tools = [t["name"] for t in _tool_specs(groups, search_group)]
     if output.JSON_MODE:
-        output.print_json({"path": str(target), "tools": tools, "model": model})
+        output.print_json(
+            {
+                "path": str(target),
+                "tools": tools,
+                "model": model_name if gateway_url else model,
+                "llm": "gateway" if gateway_url else "secret",
+            }
+        )
         return
     output.success("✓ Wrote %s", target)
     click.echo("Tools: " + ", ".join(tools))
+    if gateway_url:
+        click.echo(f"LLM: {model_name} through the project's LLM gateway")
+    else:
+        click.echo(f"LLM: {model} with the key in secret {key_secret}")
     click.echo(_deploy_hint(name, target, model_name, search_group))
+
+
+def _gateway_llm(ctx: click.Context, model: str) -> tuple[str, str]:
+    """The Anthropic base URL of the project's LLM gateway and the gateway's name for `model`."""
+    from hopsworks.cli.commands import llm  # noqa: PLC0415
+
+    try:
+        state = llm._gateway_state(llm._login(ctx))
+    except click.ClickException as exc:
+        # from None: the message already says why, and main would swap it for the cause's.
+        raise click.ClickException(f"{exc.message} {_OWN_KEY}") from None
+    if state["access"] != "on":
+        why = state["message"] or (
+            "Hopsworks could not read it; run `hops llm gateway status` again."
+        )
+        raise click.ClickException(
+            f"The project's LLM gateway access is {state['access']}: {why} {_OWN_KEY}"
+        )
+    base_url = state["baseUrls"]["anthropic"]
+    if not base_url:
+        raise click.ClickException(
+            f"The project's LLM gateway shows no Anthropic base URL. {_OWN_KEY}"
+        )
+    names = state["externalModels"]
+    choices = names + (["default"] if state["defaultRoutable"] else [])
+    if model in choices:
+        return base_url, model
+    provider, _, bare = model.partition("/")
+    matches = [
+        n
+        for n in names
+        if n.partition("/")[2] == bare and n.partition("/")[0].endswith(provider)
+    ]
+    if len(matches) == 1:
+        return base_url, matches[0]
+    raise click.BadParameter(
+        f"The project's LLM gateway has no model '{model}'. Pass one of: "
+        f"{', '.join(choices) or 'none'}. {_OWN_KEY}",
+        param_hint="--model",
+    )
 
 
 def _split_refs(values: tuple[str, ...]) -> list[str]:
@@ -769,7 +831,8 @@ def _has_lookup(group: dict) -> bool:
 def _render_agent(
     name: str,
     model_name: str,
-    key_secret: str,
+    key_secret: str | None,
+    gateway_url: str | None,
     groups: list[dict],
     search_group: dict | None,
 ) -> str:
@@ -821,7 +884,25 @@ def _render_agent(
         IMPORTS=imports,
         PRICE_COMMENT=_price_comment(model_name),
         MODEL=json.dumps(model_name),
-        KEY_SECRET=json.dumps(key_secret),
+        LLM_SETTINGS=(
+            "# The project's LLM gateway. Hopsworks sets its URL in a deployment's environment;\n"
+            "# the one `hops agent init` read is the fallback.\n"
+            'GATEWAY_URL = os.environ.get("HOPSWORKS_LLM_ANTHROPIC_BASE_URL") or '
+            + json.dumps(gateway_url)
+            if gateway_url
+            else f"KEY_SECRET = {json.dumps(key_secret)}"
+        ),
+        LLM_CLIENT=(
+            "# The project's API key, which Hopsworks sets in a deployment's environment.\n"
+            'if not os.environ.get("SERVING_API_KEY"):\n'
+            "    raise RuntimeError(\n"
+            '        "SERVING_API_KEY is not set: Hopsworks sets it in a deployment. "\n'
+            '        "Elsewhere, export the project\'s API key as SERVING_API_KEY."\n'
+            "    )\n"
+            'client = Anthropic(base_url=GATEWAY_URL, api_key=os.environ["SERVING_API_KEY"])'
+            if gateway_url
+            else "client = Anthropic(api_key=hopsworks.get_secrets_api().get(KEY_SECRET))"
+        ),
         SYSTEM_PROMPT=_system_prompt(name, groups, search_group),
         DESCRIPTION=json.dumps(
             f"Answers questions about {', '.join(g['name'] for g in groups)}."
@@ -881,8 +962,13 @@ def _suggested_prompts(groups: list[dict]) -> list[str]:
     return prompts
 
 
+def _price(model_name: str) -> tuple[float, float] | None:
+    """The list price of a model, a gateway name such as `hopsable-anthropic/<model>` by its model."""
+    return _PRICES.get(model_name) or _PRICES.get(model_name.partition("/")[2])
+
+
 def _price_comment(model_name: str) -> str:
-    price = _PRICES.get(model_name)
+    price = _price(model_name)
     if price:
         return (
             f"# Prices, USD per million tokens, as of {_PRICES_AS_OF}: "
@@ -916,7 +1002,7 @@ def _deploy_hint(
         }
         if settings:
             description += f"      env_vars={json.dumps(settings)},\n"
-    price = _PRICES.get(model_name)
+    price = _price(model_name)
     tracing = '{"enabled": True'
     if price:
         tracing += (

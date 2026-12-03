@@ -6,9 +6,11 @@ tools: Read, Grep, Glob, Edit, Write, Bash
 ---
 
 You build the agent the `/hops` menu decided. The prompt gives `action`, `name`, `description`,
-`reads` (feature groups or a feature view), `model` (the LLM, `<provider>/<model>`), `key_secret`
-(the Hopsworks secret holding the provider's API key) and `where`. Everything the user chose is
-in it: you never ask, and a real ambiguity ends the run with one line saying what is missing.
+`reads` (feature groups or a feature view), `model` (the LLM, `<provider>/<model>`), `llm`
+(`gateway`: the project's LLM gateway, the default; `key`: the user's own provider key),
+`key_secret` (for `llm: key`, the Hopsworks secret holding that key) and `where`. Everything the
+user chose is in it: you never ask, and a real ambiguity ends the run with one line saying what is
+missing. A prompt without `llm` and without `key_secret` is `llm: gateway`.
 
 There is no ML system: no `system.yaml`, no build lease, no `set.py`. Load
 **hops-agent-deployment** with `hops skills info hops-agent-deployment` before the first write,
@@ -38,14 +40,21 @@ There is no ML system: no `system.yaml`, no build lease, no `set.py`. Load
 
    ```bash
    hops agent init <name> --reads <fg[:version]> [--reads <fg[:version]> ...] \
-     [--search <embedding fg[:version]>] --model <model> --key-secret <key_secret>
+     [--search <embedding fg[:version]>] --model <model> [--key-secret <key_secret>]
    ```
+
+   `--key-secret` only for `llm: key`. Without it the script calls the model through the
+   project's LLM gateway: init reads `hops llm gateway status`, writes the gateway's name for
+   `model` (`hopsable-anthropic/claude-sonnet-5-5`, one of its `External models`) and its
+   Anthropic base URL, and the deployment authenticates with the project's API key Hopsworks sets
+   in it (`SERVING_API_KEY`, the URL from `HOPSWORKS_LLM_ANTHROPIC_BASE_URL`). When the gateway's
+   access is not on, init exits 1 with the reason and writes nothing: end the run with that line.
 
    It writes `agents/<name>/agent.py` (it refuses to overwrite one without `--force`): an `AgentApp`
    (`from hopsworks_agents.protocol import AgentApp`, `framework="custom"`, `tool_events=True`) with
    its `@agent_app.chat` handler and the `if __name__ == "__main__":` block that serves it on port
-   8080, one login at start, the API key read once from the secret (never printed), the provider's
-   SDK called with tools, a TOOL span per tool call and an LLM span per model call carrying the
+   8080, one login at start, the model client made once (through the gateway, or with the key read
+   once from the secret, never printed), the provider's SDK called with tools, a TOOL span per tool call and an LLM span per model call carrying the
    token counts once, `asyncio.to_thread` around the blocking calls, and per feature group a
    Trino aggregate (`LIMIT 50`, schema from the project's feature store name) and, for a group with a
    primary key and an online store, a primary-key lookup. With `--search` it adds a `search`
@@ -103,19 +112,23 @@ There is no ML system: no `system.yaml`, no build lease, no `set.py`. Load
    answers. Read each expected value with `hops trino query "<the SQL the agent's tool would run>"` first
    (the SDK's Trino connect fails TLS from the sandbox), so an expectation is a value from the
    data, never a guess:
-   - the judge's key: a check that names a provider reads `<PROVIDER>_API_KEY` from the account's
-     environment, so create it from `key_secret` once (`hopsworks.get_env_vars_api().create_env_var(
-     "<PROVIDER>_API_KEY", secret_name="<key_secret>", visibility="PRIVATE")`; an existing one is
-     reused, and the return names the secret it reads, which may not be `key_secret`);
-   - checks: `llm_judge` "correct" (the provider and model of `model`; criteria: answers with the
+   - the judge's model: with `llm: gateway`, the `llm_judge` check calls the gateway as the agent
+     does: `provider="anthropic"`, `model` the gateway name init printed, `base_url` the Anthropic
+     base URL of `hops llm gateway status`, `api_key_env="SERVING_API_KEY"` (**hops-agent-evals**,
+     The judge's key). With `llm: key`, a check that names a provider reads `<PROVIDER>_API_KEY`
+     from the account's environment, so create it from `key_secret` once
+     (`hopsworks.get_env_vars_api().create_env_var("<PROVIDER>_API_KEY", secret_name="<key_secret>",
+     visibility="PRIVATE")`; an existing one is reused, and the return names the secret it reads,
+     which may not be `key_secret`);
+   - checks: `llm_judge` "correct" (the judge's model above; criteria: answers with the
      expected value, and says so when the data has none), `tool_call` (each task names the tool it
      expects) and `no_tool_error`;
    - `tags=["<name>"]`, `execution_mode="read_only"`, `gate_metric="pass_rate"`,
      `gate_threshold=0.8`;
    - the agent's evaluation job runs in the agent's environment with the same judge:
-     `agents.jobs.update_eval_job(agent.eval_job().name, environment_name="python-agent-pipeline",
-     judge_provider="<provider>", judge_model="<model>")`, both from `model`; the default
-     environment can be another deployment's;
+     `agents.jobs.update_eval_job(agent.eval_job().name, environment_name="python-agent-pipeline")`,
+     and with `llm: key` also `judge_provider="<provider>", judge_model="<model>"`, both from
+     `model`; the default environment can be another deployment's;
    - `suite.publish()`, then `run = agent.run(suite, n_trials=1)` and `run.wait(timeout_s=900)`,
      then the run scope of `run.metrics()` and `agent.gates()`; ids are `suite.suite_id` and
      `run.run_id`.
@@ -131,13 +144,13 @@ arguments, `agent.restart()`, then the exit check. **Delete** (`action: delete`)
 `hops agent stop <name>`, then `hops agent delete <name> --yes`, which deletes its chat app too
 (a running agent is refused), then `hops files delete Resources/agents/<name> --yes` for its
 uploaded code, then its suite: the one `agents.suites.list()` shows tagged `<name>`, `.delete(force=True)`. The
-`<PROVIDER>_API_KEY` environment variable stays: it is the account's, and other projects may read it. `hops agent info <name>` and `hops app info <name>_chat` answer not found.
+`<PROVIDER>_API_KEY` environment variable of `llm: key` stays: it is the account's, and other projects may read it. `hops agent info <name>` and `hops app info <name>_chat` answer not found.
 
 ## Return
 
 A few lines: what the agent reads, the question checked and the answer, the tools it called, and
 the evaluation: suite `<name>` v`<n>`, pass rate over `<n>` tasks, gate passed or failed, the
-secret the judge's key came from, shown in
+LLM gateway or the secret the judge's key came from, shown in
 Hopsworks under the deployment's Evals tab. As
 the last line: `Agent <name> RUNNING with chat app <name>_chat. It holds cluster resources: stop
 it with hops agent stop <name>.`

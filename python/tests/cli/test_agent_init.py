@@ -42,10 +42,44 @@ def in_tmp(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
 
 
+_ANTHROPIC_URL = "https://gw.example/v1/demo/v1/anthropic"
+
+
+def _gateway(blocked=False, reason=None, routable=False):
+    """The GET of the project's LLM gateway, as hopsworks-ee answers it."""
+    return {
+        "enabled": True,
+        "available": True,
+        "externalAccess": {"blocked": blocked, "reason": reason},
+        "ownerEnabled": True,
+        "baseUrls": {
+            "openai": "https://gw.example/v1/demo/v1",
+            "anthropic": _ANTHROPIC_URL,
+        },
+        "externalModels": [
+            {"name": "hopsable-anthropic/claude-sonnet-5-5"},
+            {"name": "hopsable-anthropic/claude-haiku-5-5"},
+        ],
+        "defaultModel": {"source": "hopsable", "id": "claude-sonnet-5-5"},
+        "defaultRoutable": routable,
+    }
+
+
+@pytest.fixture(autouse=True)
+def rest(mock_project, monkeypatch):
+    """The Hopsworks REST client: the project's LLM gateway with access on."""
+    from hopsworks_common import client
+
+    rest = mock.MagicMock(_project_id=119)
+    rest._send_request.return_value = _gateway()
+    monkeypatch.setattr(client, "_get_instance", lambda: rest)
+    return rest
+
+
 def _init(tmp_path, *args):
     result = CliRunner().invoke(cli, ["agent", "init", *args])
-    files = list(tmp_path.glob("agents/*/agent.py"))
-    return result, files[0].read_text() if files else None
+    path = tmp_path / "agents" / args[0] / "agent.py"
+    return result, path.read_text() if path.exists() else None
 
 
 def test_init_writes_a_script_that_parses(contacts, tmp_path):
@@ -138,7 +172,22 @@ def test_init_search_with_the_embedding_module(mock_project, tmp_path):
     ("args", "message"),
     [
         (["1bot", "--reads", "contacts"], "letter first"),
-        (["bot1", "--reads", "contacts", "--model", "openai/gpt"], "anthropic/<model>"),
+        (
+            [
+                "bot1",
+                "--reads",
+                "contacts",
+                "--model",
+                "openai/gpt",
+                "--key-secret",
+                "k",
+            ],
+            "anthropic/<model>",
+        ),
+        (
+            ["bot1", "--reads", "contacts", "--model", "openai/gpt"],
+            "has no model 'openai/gpt'. Pass one of: hopsable-anthropic/claude-sonnet-5-5",
+        ),
     ],
 )
 def test_init_rejects_bad_input(contacts, tmp_path, args, message):
@@ -159,3 +208,119 @@ def test_lookup_filters_through_get_feature():
     ).read_text()
     assert "getattr(fg, column)" not in template
     assert "fg.get_feature(column) == cast(keys[column])" in template
+
+
+def test_init_calls_the_project_gateway_by_default_with_no_provider_key(
+    contacts, tmp_path, rest
+):
+    result, code = _init(tmp_path, "bot1", "--reads", "contacts")
+    assert result.exit_code == 0, result.output
+    ast.parse(code)
+    rest._send_request.assert_called_once()
+    assert rest._send_request.call_args.args[:2] == (
+        "GET",
+        ["project", 119, "serving", "llmGateway"],
+    )
+    assert (
+        'GATEWAY_URL = os.environ.get("HOPSWORKS_LLM_ANTHROPIC_BASE_URL") or '
+        f'"{_ANTHROPIC_URL}"' in code
+    )
+    assert (
+        'client = Anthropic(base_url=GATEWAY_URL, api_key=os.environ["SERVING_API_KEY"])'
+        in code
+    )
+    assert (
+        'MODEL = os.environ.get("AGENT_MODEL", "hopsable-anthropic/claude-sonnet-5-5")'
+        in code
+    )
+    assert "get_secrets_api" not in code and "KEY_SECRET" not in code
+    assert "claude-sonnet-5-5 input 2.00, output 10.00" in code
+    assert "through the project's LLM gateway" in result.output
+
+
+def test_init_gateway_takes_a_gateway_model_name_and_default_when_it_routes(
+    contacts, tmp_path, rest
+):
+    result, code = _init(
+        tmp_path,
+        "bot1",
+        "--reads",
+        "contacts",
+        "--model",
+        "hopsable-anthropic/claude-haiku-5-5",
+    )
+    assert result.exit_code == 0, result.output
+    assert '"hopsable-anthropic/claude-haiku-5-5")' in code
+
+    refused, _ = _init(tmp_path, "bot2", "--reads", "contacts", "--model", "default")
+    assert refused.exit_code == 2
+    assert "has no model 'default'" in refused.output
+
+    rest._send_request.return_value = _gateway(routable=True)
+    result, code = _init(tmp_path, "bot3", "--reads", "contacts", "--model", "default")
+    assert result.exit_code == 0, result.output
+    assert 'MODEL = os.environ.get("AGENT_MODEL", "default")' in code
+
+
+def test_init_with_the_gateway_off_says_why_and_writes_nothing(
+    contacts, tmp_path, rest
+):
+    rest._send_request.return_value = _gateway(blocked=True, reason="credit")
+    result, code = _init(tmp_path, "bot1", "--reads", "contacts")
+    assert result.exit_code == 1
+    assert (
+        "The project's LLM gateway access is off: The project's credit is used up."
+        in result.output
+    )
+    assert "Pass --key-secret <secret>" in result.output
+    assert code is None
+
+
+def test_init_on_a_cluster_without_the_gateway_names_the_own_key_option(
+    contacts, tmp_path, rest
+):
+    from hopsworks_common.client.exceptions import RestAPIError
+
+    response = mock.MagicMock(status_code=404)
+    response.json.return_value = {"errorCode": 120000, "usrMsg": "not found"}
+    rest._send_request.side_effect = RestAPIError("url", response)
+    result, code = _init(tmp_path, "bot1", "--reads", "contacts")
+    assert result.exit_code == 1
+    assert (
+        "does not support LLM gateway access control. Pass --key-secret"
+        in result.output
+    )
+    assert code is None
+
+
+def test_init_with_key_secret_reads_the_own_key_and_never_asks_the_gateway(
+    contacts, tmp_path, rest
+):
+    result, code = _init(
+        tmp_path, "bot1", "--reads", "contacts", "--key-secret", "anthropic_api_key"
+    )
+    assert result.exit_code == 0, result.output
+    rest._send_request.assert_not_called()
+    assert 'KEY_SECRET = "anthropic_api_key"' in code
+    assert (
+        "client = Anthropic(api_key=hopsworks.get_secrets_api().get(KEY_SECRET))"
+        in code
+    )
+    assert 'MODEL = os.environ.get("AGENT_MODEL", "claude-sonnet-5-5")' in code
+    assert "GATEWAY_URL" not in code and "SERVING_API_KEY" not in code
+
+
+def test_the_agent_playbooks_take_the_gateway_before_a_provider_key():
+    templates = Path(__file__).parents[2] / "hopsworks" / "cli" / "templates"
+    piece = (templates / "hops-piece-agent.md").read_text()
+    step = piece[piece.index("3. **The LLM.**") : piece.index("4. **Edit.**")]
+    assert step.index("`hops llm gateway status`") < step.index("Ask for a provider")
+    assert "With `Access: on`" in step and "no key is asked" in step
+    assert "llm: gateway | key" in piece
+    builder = (templates / "hops-agent-builder.md").read_text()
+    assert "[--key-secret <key_secret>]" in builder
+    assert "`--key-secret` only for `llm: key`" in builder
+    assert 'api_key_env="SERVING_API_KEY"' in builder
+    for name in ("hops-semantic-layer.md", "hops.md"):
+        text = (templates / name).read_text()
+        assert "LLM gateway" in text and "its API key saved as a secret" not in text

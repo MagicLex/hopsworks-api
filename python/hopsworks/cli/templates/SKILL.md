@@ -238,6 +238,19 @@ hops job schedule delete <name> --yes
 hops job delete <name> --yes
 ```
 
+## LLM gateway
+
+```bash
+hops llm gateway status [--project <name>] [--json]   # access, block reason, base URLs, default model, external models
+hops llm gateway enable|disable [--project <name>]    # Data owner only
+```
+
+To call a model from a deployed app, agent or job, use the project's LLM gateway: the base URL (`baseUrls.openai` for OpenAI clients, `baseUrls.anthropic` for Anthropic clients) and a model from `hops llm gateway status` (one of its `External models`, or `default` when it shows a `Default model` and `Default routes: yes`), or, inside the workload, the injected `HOPSWORKS_LLM_OPENAI_BASE_URL`, `HOPSWORKS_LLM_ANTHROPIC_BASE_URL` and `HOPSWORKS_LLM_MODEL`. Authenticate with the project's API key (`SERVING_API_KEY` inside the workload). These variables exist where Hopsworks injects them. Where one is missing, take the base URL from `hops llm gateway status` and pass the project's API key as a project secret, read in the workload with `hopsworks.get_secrets_api().get_secret("<name>").value`. Never ask the user for a provider key unless they want to use their own.
+
+Claude 5 models reject `temperature`: send only `model`, `messages` and `max_tokens`.
+
+`Access: off` names its reason: `off` is the Data owner's switch (`access on` turns it back on); `credit`, `cap`, `metering`, `admin` and `budget` are set by the platform and stay in force whatever the switch says. `Access: unavailable` means Hopsworks could not read the block: run `status` again. A 403 on `access` means the caller is not the project's Data owner or the API key lacks the SERVING scope; "does not support" means the cluster has no access switch.
+
 ## Storage Connectors
 
 ```bash

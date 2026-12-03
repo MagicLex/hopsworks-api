@@ -15,9 +15,11 @@ categorical dimension with at most 60 of them, and never a query's result or the
 The filters it writes are bound as literals, never run as SQL (translator.py). Queries run on Trino as the member
 who started the app, so they see what that member can read.
 
-The LLM is any OpenAI-compatible chat endpoint, from the account environment variables of the member
-who started the app: LLM_URL (its base URL, such as https://api.openai.com/v1), LLM_MODEL and
-LLM_API_KEY. Without them the app says so and still runs queries edited by hand.
+The LLM is the project's LLM gateway by default: Hopsworks sets its OpenAI base URL and model in the app
+(HOPSWORKS_LLM_OPENAI_BASE_URL, HOPSWORKS_LLM_MODEL), called with the project's API key SERVING_API_KEY.
+A member who wants their own OpenAI-compatible endpoint sets the account environment variables LLM_URL
+(its base URL, such as https://api.openai.com/v1), LLM_MODEL and LLM_API_KEY, which then win. Without
+either the app says so and still runs queries edited by hand.
 The semantic project is named in app.json, beside this file.
 
 A custom Hopsworks app: one process serving a JSON API under /api and a static JavaScript UI, bound
@@ -33,7 +35,6 @@ import decimal
 import json
 import logging
 import os
-import re
 import threading
 import time
 from functools import lru_cache
@@ -54,6 +55,7 @@ SETTINGS = json.loads((HERE / "app.json").read_text(encoding="utf-8"))
 # A new build can add metrics: the catalog is read again after this long.
 CATALOG_SECONDS = 600
 LLM_TIMEOUT_S = 90
+LLM_MAX_TOKENS = 1024
 
 app = FastAPI(title="Ask the shop", docs_url=None, redoc_url=None)
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
@@ -105,26 +107,18 @@ def _unit(metric: dict[str, Any]) -> str:
 
 
 def _llm_settings() -> tuple[str, str, str] | None:
-    url, model, key = (
-        os.environ.get(k, "").strip() for k in ("LLM_URL", "LLM_MODEL", "LLM_API_KEY")
-    )
-    return (url, model, key) if url and model and key else None
-
-
-def _temperature(model: str) -> dict[str, float]:
-    """Temperature 0 for repeatable answers, left out for OpenAI's reasoning models.
-
-    The o-series, GPT-5 and GPT-6 set their own sampling, so they are sent none. Only
-    their whole ids match (o3, o4-mini, gpt-5.1), so a deployment named o11y keeps 0.
-    """
-    name = model.strip().lower().rsplit("/", 1)[-1]
-    if re.match(r"(o[134]|gpt-[56])([.-]|$)", name):
-        return {}
-    return {"temperature": 0}
+    for names in (
+        ("LLM_URL", "LLM_MODEL", "LLM_API_KEY"),
+        ("HOPSWORKS_LLM_OPENAI_BASE_URL", "HOPSWORKS_LLM_MODEL", "SERVING_API_KEY"),
+    ):
+        url, model, key = (os.environ.get(k, "").strip() for k in names)
+        if url and model and key:
+            return url, model, key
+    return None
 
 
 def _chat(messages: list[dict[str, str]]) -> str:
-    """One reply of the OpenAI-compatible endpoint, at temperature 0 where the model takes one."""
+    """One reply of the OpenAI-compatible endpoint."""
     url, model, key = _llm_settings()
     url = url.rstrip("/")
     if not url.endswith("/chat/completions"):
@@ -132,7 +126,7 @@ def _chat(messages: list[dict[str, str]]) -> str:
     reply = requests.post(
         url,
         headers={"Authorization": f"Bearer {key}"},
-        json={"model": model, "messages": messages, **_temperature(model)},
+        json={"model": model, "messages": messages, "max_tokens": LLM_MAX_TOKENS},
         timeout=LLM_TIMEOUT_S,
     )
     if reply.status_code >= 400:
@@ -219,8 +213,9 @@ def ask(body: Ask) -> dict:
     if _llm_settings() is None:
         raise HTTPException(
             503,
-            "No LLM is configured: set LLM_URL, LLM_MODEL and LLM_API_KEY in your account settings "
-            "(Environment variables) and restart the app. Queries edited by hand still run.",
+            "No LLM is configured: Hopsworks set no LLM gateway in this app (`hops llm gateway status` "
+            "says why), and LLM_URL, LLM_MODEL and LLM_API_KEY are not set in your account settings "
+            "(Environment variables). Restart the app once either is there. Queries edited by hand still run.",
         )
     found = catalog()
     outcome = translator.translate(
