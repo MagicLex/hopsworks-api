@@ -118,6 +118,7 @@ def app_info(ctx: click.Context, name: str) -> None:
         ["Description", getattr(a, "description", None) or "-"],
         ["URL", getattr(a, "app_url", None) or "-"],
         ["Public link", "on" if getattr(a, "public_access", False) else "off"],
+        ["Draft", _draft_text(a) or "-"],
     ]
     output.print_table(["FIELD", "VALUE"], rows)
 
@@ -771,9 +772,9 @@ def app_deploy(
             "App %s keeps its description; --description applies when the app is created.",
             name,
         )
-    contents = {relative: Path(local_dir, relative).read_bytes() for relative in files}
-    if own_env:
-        contents[_installed_file(node)] = f"{env_name}\n{wanted}".encode()
+    contents = _app_contents(
+        local_dir, files, node, f"{env_name}\n{wanted}" if own_env else None
+    )
     try:
         _prune(dataset_api, remote_dir, set(contents))
     except Exception as exc:  # noqa: BLE001
@@ -857,6 +858,80 @@ def app_deploy(
         )
     else:
         click.echo(url)
+
+
+@app_group.command("draft")
+@click.argument("name")
+@click.argument(
+    "local_dir",
+    required=False,
+    type=click.Path(exists=True, file_okay=False, dir_okay=True),
+)
+@click.option(
+    "--env",
+    "environment",
+    default=None,
+    help="The --env the app is deployed with, when it is: the hash then leaves out the app's own environment record.",
+)
+@click.option(
+    "--clear", is_flag=True, help="Clear the app's draft instead of recording one."
+)
+@click.pass_context
+def app_draft(
+    ctx: click.Context,
+    name: str,
+    local_dir: str | None,
+    environment: str | None,
+    clear: bool,
+) -> None:
+    """Record unpublished changes to an app from its folder.
+
+    Sends the hash `hops app deploy` would record for LOCAL_DIR. Until a deploy
+    of the same files, `hops app info` shows "Changes not published". Prints
+    "<name> is up to date" when the folder equals the deployed files. Only the
+    app's creator or a Data owner can record a draft.
+
+    \f
+    Args:
+        ctx: Click context.
+        name: App name.
+        local_dir: The app's folder as edited; not with --clear.
+        environment: The app's --env at deploy, if any.
+        clear: Clear the draft.
+    """
+    if clear == (local_dir is not None):
+        raise click.UsageError("Pass LOCAL_DIR, or --clear alone.")
+    a = _get_app(ctx, name)
+    files_sha256 = None if clear else _folder_sha256(local_dir, a, environment)
+    try:
+        a = a.set_draft(files_sha256)
+    except Exception as exc:  # noqa: BLE001
+        if getattr(getattr(exc, "response", None), "status_code", None) == 403:
+            raise click.ClickException(
+                f"Only the creator of app '{name}' or a Data owner can record its draft."
+            ) from exc
+        raise click.ClickException(
+            f"Could not record the draft of app '{name}': {exc}"
+        ) from exc
+    up_to_date = files_sha256 is not None and files_sha256 == getattr(
+        a, "app_files_sha256", None
+    )
+    if output.JSON_MODE:
+        output.print_json(
+            {
+                "name": name,
+                "files_sha256": files_sha256,
+                "app_files_sha256": getattr(a, "app_files_sha256", None),
+                "update_available": bool(getattr(a, "update_available", False)),
+                "draft_at": _epoch_ms_text(getattr(a, "draft_at", None)),
+            }
+        )
+    elif clear:
+        click.echo(f"Draft of {name} cleared")
+    elif up_to_date:
+        click.echo(f"{name} is up to date")
+    else:
+        click.echo(f"Draft of {name} recorded: changes not published")
 
 
 @app_group.command("chat-template")
@@ -1410,6 +1485,36 @@ def _deploy_files(local_dir: str, node: bool = False) -> list[str]:
     return sorted(found)
 
 
+def _app_contents(
+    local_dir: str, files: list[str], node: bool, installed: str | None
+) -> dict[str, bytes]:
+    """What the app's folder holds after a deploy: `files`, plus the install record when the app has its own environment."""
+    contents = {relative: Path(local_dir, relative).read_bytes() for relative in files}
+    if installed is not None:
+        contents[_installed_file(node)] = installed.encode()
+    return contents
+
+
+def _folder_sha256(local_dir: str, a: Any, environment: str | None) -> str:
+    """The hash `hops app deploy` would give app `a`'s files for `local_dir`, with the same --env."""
+    if _chat_folder(local_dir):
+        _chat_entry(local_dir)
+        node, wanted = True, None
+    else:
+        kind, _ = _app_entry(local_dir)
+        node = kind == "NODEJS"
+        wanted = _wanted(local_dir, node)
+    # A deploy on the app's own environment records it beside the files, as its environment's name and what it installed.
+    installed = (
+        f"{a.environment_name}\n{wanted}"
+        if environment is None and wanted is not None
+        else None
+    )
+    return _tree_sha256(
+        _app_contents(local_dir, _deploy_files(local_dir, node), node, installed)
+    )
+
+
 def _tree_sha256(files: dict[str, bytes]) -> str:
     """The hash of an app folder, as the app's container computes it over its copy before running it.
 
@@ -1904,7 +2009,28 @@ def _app_to_dict(a: Any) -> dict[str, Any]:
         "description": getattr(a, "description", None),
         "app_url": getattr(a, "app_url", None),
         "public_access": bool(getattr(a, "public_access", False)),
+        "app_files_sha256": getattr(a, "app_files_sha256", None),
+        "update_available": bool(getattr(a, "update_available", False)),
+        "draft_at": _epoch_ms_text(getattr(a, "draft_at", None)),
+        "draft": _draft_text(a),
     }
+
+
+def _epoch_ms_text(value: Any) -> str | None:
+    if not isinstance(value, (int, float)):
+        return None
+    from datetime import datetime, timezone
+
+    return datetime.fromtimestamp(value / 1000, tz=timezone.utc).strftime(
+        "%Y-%m-%dT%H:%M:%SZ"
+    )
+
+
+def _draft_text(a: Any) -> str | None:
+    """The mark of a draft that differs from the deployed files, else None."""
+    if not getattr(a, "update_available", False):
+        return None
+    return f"Changes not published since {_epoch_ms_text(getattr(a, 'draft_at', None)) or '-'}"
 
 
 def _routing_text(app: Any) -> str:

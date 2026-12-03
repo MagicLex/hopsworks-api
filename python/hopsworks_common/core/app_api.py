@@ -435,6 +435,22 @@ class AppApi:
         headers = {"content-type": "application/json"}
         return _client._send_request("POST", path_params, headers=headers)
 
+    def _set_draft(self, app_name: str, files_sha256: str | None) -> app.App:
+        """Record the hash of the app's files as last edited outside Hopsworks; None clears it."""
+        from hopsworks_common import app
+
+        _client = client._get_instance()
+        path_params = ["project", _client._project_id, "apps", app_name, "draft"]
+        headers = {"content-type": "application/json"}
+        return app.App.from_response_json(
+            _client._send_request(
+                "PUT",
+                path_params,
+                headers=headers,
+                data=json.dumps({"filesSha256": files_sha256}),
+            )
+        )
+
     def _set_public(self, app_name: str, enabled: bool):
         """Enable or disable public (no-login) access for an app.
 
