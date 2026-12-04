@@ -8,35 +8,110 @@ it for raw REST calls (connector create/delete).
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
 from datetime import datetime, timezone
+from types import SimpleNamespace
 from unittest import mock
 
 import pytest
 from click.testing import CliRunner
 from hopsworks.cli.main import cli
+from hopsworks_common.client.exceptions import RestAPIError
+
+from tests.cli.conftest import execution as execution_body
 
 
 # --- deployment ------------------------------------------------------------
 
 
-def test_deployment_start_calls_sdk(mock_project):
-    ms = mock.MagicMock()
+def _state(status, reason=None):
+    return SimpleNamespace(
+        status=status,
+        condition=SimpleNamespace(reason=reason) if reason is not None else None,
+    )
+
+
+def _deployment(mock_project, *states):
     deployment = mock.MagicMock()
-    ms.get_deployment.return_value = deployment
-    mock_project.get_model_serving.return_value = ms
+    deployment.get_state.side_effect = list(states)
+    mock_project.get_model_serving.return_value.get_deployment.return_value = deployment
+    return deployment
+
+
+def test_deployment_start_polls_the_state_itself(mock_project, clock):
+    deployment = _deployment(mock_project, _state("Stopped"), _state("Running"))
     result = CliRunner().invoke(cli, ["deployment", "start", "fraud"])
     assert result.exit_code == 0, result.output
-    deployment.start.assert_called_with(await_running=600)
+    deployment.start.assert_called_with(await_running=0)
+    deployment._serving_engine._await_route.assert_called_once_with(deployment, 600)
 
 
-def test_deployment_stop_calls_sdk(mock_project):
-    ms = mock.MagicMock()
-    deployment = mock.MagicMock()
-    ms.get_deployment.return_value = deployment
-    mock_project.get_model_serving.return_value = ms
-    result = CliRunner().invoke(cli, ["deployment", "stop", "fraud", "--wait", "30"])
+def test_deployment_start_prints_each_status_once(mock_project, clock):
+    unschedulable = (
+        "Failed to be scheduled: 0/5 nodes are available: 3 Insufficient memory"
+    )
+    _deployment(
+        mock_project,
+        _state("Stopped"),
+        _state("Starting", "Deployment is starting"),
+        _state("Starting", "Deployment is starting"),
+        _state("Starting", unschedulable),
+        _state("Starting", unschedulable),
+        _state("Running", "Deployment is ready"),
+    )
+    result = CliRunner().invoke(cli, ["deployment", "start", "fraud"])
     assert result.exit_code == 0, result.output
-    deployment.stop.assert_called_with(await_stopped=30)
+    lines = [line for line in result.output.splitlines() if "Deployment fraud:" in line]
+    assert lines == [
+        "Deployment fraud: Starting: Deployment is starting (0 s)",
+        f"Deployment fraud: Starting: {unschedulable} (10 s)",
+        "Deployment fraud: Running: Deployment is ready (20 s)",
+    ]
+
+
+def test_deployment_start_names_the_stuck_state_on_timeout(mock_project, clock):
+    unschedulable = (
+        "Failed to be scheduled: 0/5 nodes are available: 3 Insufficient memory"
+    )
+    _deployment(
+        mock_project, _state("Stopped"), *[_state("Starting", unschedulable)] * 20
+    )
+    result = CliRunner().invoke(
+        cli, ["deployment", "start", "fraud", "--timeout", "30"]
+    )
+    assert result.exit_code == 1
+    assert (
+        f"Deployment fraud still Starting after 30 s: {unschedulable}. "
+        "Read `hops deployment logs fraud`" in result.output
+    )
+
+
+def test_deployment_start_fails_at_once_on_failed(mock_project, clock):
+    deployment = _deployment(
+        mock_project,
+        _state("Stopped"),
+        _state("Failed", "Predictor container terminated: OOMKilled"),
+    )
+    result = CliRunner().invoke(cli, ["deployment", "start", "fraud"])
+    assert result.exit_code == 1
+    assert (
+        "Deployment fraud failed: Predictor container terminated: OOMKilled"
+        in result.output
+    )
+    assert deployment.get_state.call_count == 2
+    assert clock.now == 0
+
+
+def test_deployment_stop_polls_until_stopped(mock_project, clock):
+    deployment = _deployment(
+        mock_project, _state("Stopping"), _state("Stopped", "Deployment is stopped")
+    )
+    result = CliRunner().invoke(cli, ["deployment", "stop", "fraud", "--timeout", "30"])
+    assert result.exit_code == 0, result.output
+    deployment.stop.assert_called_with(await_stopped=0)
+    assert "Deployment fraud: Stopped: Deployment is stopped (5 s)" in result.output
 
 
 def test_deployment_predict_parses_json_data(mock_project):
@@ -61,7 +136,12 @@ def test_deployment_logs_defaults_to_kubernetes_source(mock_project):
     result = CliRunner().invoke(cli, ["deployment", "logs", "fraud", "--tail", "5"])
     assert result.exit_code == 0, result.output
     deployment.read_logs.assert_called_with(
-        component="predictor", tail=5, source="kubernetes", since=None, until=None
+        component="predictor",
+        tail=5,
+        source="kubernetes",
+        since=None,
+        until=None,
+        previous=False,
     )
     assert "line1" in result.output
 
@@ -134,6 +214,113 @@ def test_deployment_create_via_model_deploy(mock_project):
     model.deploy.assert_called_once()
 
 
+def test_deployment_create_does_not_upload_a_script_under_the_mounted_project(
+    mock_project,
+):
+    # A sandbox mounts HopsFS at /Projects/<backing name>: the file is local and
+    # is already its Hopsworks path (HABLE-355).
+    mr = mock.MagicMock()
+    model = mock.MagicMock()
+    model.version = 1
+    model.deploy.return_value.name = "fraud"
+    mr.get_models.return_value = [model]
+    mock_project.get_model_registry.return_value = mr
+    mock_project.backing_name = "demo"
+    script = "/Projects/demo/Resources/deployments/fraud/predictor.py"
+    with (
+        mock.patch("pathlib.Path.is_file", return_value=True),
+        mock.patch("hsml.utils.predict_init.check_predict_init"),
+    ):
+        result = CliRunner().invoke(
+            cli,
+            ["deployment", "create", "fraud", "--name", "fraud", "--script", script],
+        )
+    assert result.exit_code == 0, result.output
+    mock_project.get_dataset_api.return_value.upload.assert_not_called()
+    assert model.deploy.call_args.kwargs["script_file"] == script
+
+
+def test_deployment_create_uploads_a_script_that_leaves_the_mounted_project(
+    mock_project, tmp_path
+):
+    mr = mock.MagicMock()
+    model = mock.MagicMock()
+    model.version = 1
+    model.deploy.return_value.name = "fraud"
+    mr.get_models.return_value = [model]
+    mock_project.get_model_registry.return_value = mr
+    mock_project.backing_name = "demo"
+    dataset = mock_project.get_dataset_api.return_value
+    dataset.upload.return_value = "Resources/deployments/fraud/predictor.py"
+    with (
+        mock.patch("pathlib.Path.is_file", return_value=True),
+        mock.patch("hsml.utils.predict_init.check_predict_init"),
+    ):
+        result = CliRunner().invoke(
+            cli,
+            [
+                "deployment",
+                "create",
+                "fraud",
+                "--name",
+                "fraud",
+                "--script",
+                "/Projects/demo/../other/predictor.py",
+            ],
+        )
+    assert result.exit_code == 0, result.output
+    dataset.upload.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("args", "suggested"),
+    [
+        (["order_returns"], "orderreturns"),
+        (["m", "--name", "order-returns"], "orderreturns"),
+        (["m", "--name", "2024churn"], "m2024churn"),
+        (["m", "--name", "1-churn"], "m1churn"),
+    ],
+)
+def test_deployment_create_refuses_a_name_hopsworks_refuses(
+    mock_project, args, suggested
+):
+    result = CliRunner().invoke(cli, ["deployment", "create", *args])
+    assert result.exit_code == 2
+    assert (
+        "a letter first, then letters and digits ([a-zA-Z][a-zA-Z0-9]*)"
+        in result.output
+    )
+    assert f"--name {suggested}" in result.output
+    mock_project.get_model_registry.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("framework", "has_view", "args", "expected"),
+    [
+        ("SKLEARN", True, [], True),
+        ("PYTHON", True, [], True),
+        ("SKLEARN", False, [], None),
+        ("TENSORFLOW", True, [], None),
+        ("SKLEARN", True, ["--no-default-predictor"], False),
+        ("TENSORFLOW", True, ["--default-predictor"], True),
+    ],
+)
+def test_deployment_create_serves_a_model_with_a_view_by_the_default_predictor(
+    mock_project, framework, has_view, args, expected
+):
+    mr = mock.MagicMock()
+    model = mock.MagicMock()
+    model.version = 1
+    model.framework = framework
+    model.get_feature_view.return_value = mock.MagicMock() if has_view else None
+    model.deploy.return_value = mock.MagicMock()
+    mr.get_models.return_value = [model]
+    mock_project.get_model_registry.return_value = mr
+    result = CliRunner().invoke(cli, ["deployment", "create", "fraud", *args])
+    assert result.exit_code == 0, result.output
+    assert model.deploy.call_args.kwargs["default_predictor"] is expected
+
+
 def test_deployment_create_sets_the_cores_and_memory_it_is_given(mock_project):
     mr = mock.MagicMock()
     model = mock.MagicMock()
@@ -144,9 +331,22 @@ def test_deployment_create_sets_the_cores_and_memory_it_is_given(mock_project):
     result = CliRunner().invoke(cli, ["deployment", "create", "fraud", "--cores", "2"])
     assert result.exit_code == 0, result.output
     resources = model.deploy.call_args.kwargs["resources"]
-    assert (resources.limits.cores, resources.limits.memory) == (2, 1024)
-    assert (resources.requests.cores, resources.requests.memory) == (1, 1024)
+    assert resources.to_dict()["predictorResources"] == {
+        "requests": {"cores": 1.0, "gpus": 0},
+        "limits": {"cores": 2.0, "gpus": 0},
+    }
     assert resources.num_instances == 1
+
+    model.deploy.reset_mock()
+    result = CliRunner().invoke(
+        cli, ["deployment", "create", "fraud", "--memory", "2048"]
+    )
+    assert result.exit_code == 0, result.output
+    resources = model.deploy.call_args.kwargs["resources"]
+    assert resources.to_dict()["predictorResources"] == {
+        "requests": {"memory": 2048, "gpus": 0},
+        "limits": {"memory": 2048, "gpus": 0},
+    }
 
     model.deploy.reset_mock()
     result = CliRunner().invoke(cli, ["deployment", "create", "fraud"])
@@ -177,7 +377,7 @@ def test_deployment_create_requests_the_gpus_it_is_given(mock_project):
     kwargs = model.deploy.call_args.kwargs
     resources = kwargs["resources"]
     assert (resources.limits.gpus, resources.requests.gpus) == (2, 2)
-    assert (resources.limits.cores, resources.limits.memory) == (1, 1024)
+    assert (resources.limits.cores, resources.limits.memory) == (None, None)
     assert kwargs["loading_strategy"] == "RUNAI_STREAMER"
 
     result = CliRunner().invoke(cli, ["deployment", "create", "llm", "--gpus", "-1"])
@@ -201,6 +401,37 @@ def test_deployment_create_forwards_the_loading_strategy(mock_project):
     result = CliRunner().invoke(cli, ["deployment", "create", "fraud"])
     assert result.exit_code == 0, result.output
     assert model.deploy.call_args.kwargs["loading_strategy"] is None
+
+
+def test_deployment_create_refuses_an_unsupported_predict_init_before_upload(tmp_path):
+    # A fresh interpreter, as `hops` runs: nothing of hsml is imported before the check. No host is
+    # configured, so a request would fail differently.
+    script = tmp_path / "bad.py"
+    script.write_text("class Predict:\n    def __init__(self, config):\n        pass\n")
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith(("HOPSWORKS_", "REST_ENDPOINT", "PROJECT_NAME"))
+    }
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "from hopsworks.cli.main import main; main()",
+            "deployment",
+            "create",
+            "fraud",
+            "--script",
+            str(script),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        env={**env, "HOME": str(tmp_path)},
+    )
+
+    assert result.returncode != 0
+    assert f"{script}:2: Predict.__init__ takes config" in result.stderr + result.stdout
 
 
 def test_deployment_create_deploys_the_latest_version_whatever_the_order(mock_project):
@@ -228,21 +459,55 @@ def test_deployment_create_deploys_the_latest_version_whatever_the_order(mock_pr
 
 def test_job_run_with_wait(mock_project):
     api = mock.MagicMock()
-    job = mock.MagicMock()
+    job = mock.MagicMock(job_type="PYTHON")
     execution = mock.MagicMock()
     execution.id, execution.state = 5, "RUNNING"
     job.run.return_value = execution
     api.get_job.return_value = job
     mock_project.get_job_api.return_value = api
-    result = CliRunner().invoke(cli, ["job", "run", "etl", "--wait"])
+    with _polled("FINISHED", 5, "SUCCEEDED"):
+        result = CliRunner().invoke(cli, ["job", "run", "etl", "--wait"])
     assert result.exit_code == 0, result.output
+    # The CLI holds the execution it started and waits on that one, not the job's latest.
     job.run.assert_called_with(
         args=None,
-        await_termination=True,
+        await_termination=False,
         start_time=None,
         end_time=None,
         resources=None,
     )
+
+
+def _polled(state, ident, final_status):
+    """The CLI's wait sees the execution in `state` straight away, as the backend returns it."""
+    body = {
+        **execution_body("get_python_failed"),
+        "id": ident,
+        "state": state,
+        "finalStatus": final_status,
+    }
+    backend_client = mock.MagicMock(_project_id=119)
+    backend_client._send_request.return_value = body
+    return mock.patch(
+        "hopsworks_common.client._get_instance", return_value=backend_client
+    )
+
+
+@pytest.mark.parametrize("command", [["run", "etl", "--wait"], ["wait", "etl"]])
+def test_a_failed_wait_prints_the_log_tails_and_exits_1(mock_project, hopsfs, command):
+    failed = execution_body("get_python_failed")
+    hopsfs.files[failed["stdoutPath"]] = ("".join(f"line {i}\n" for i in range(80)), 1)
+    hopsfs.files[failed["stderrPath"]] = ("ValueError: bad column\n", 1)
+    execution = mock.MagicMock(id=7, state="FAILED", final_status="FAILED")
+    job = _job_api(mock_project, execution)
+    job.get_executions.return_value = [execution]
+    with _polled("FAILED", 7, "FAILED"):
+        result = CliRunner().invoke(cli, ["job", *command])
+    assert result.exit_code == 1
+    assert "ValueError: bad column" in result.output
+    assert "line 79" in result.output and "line 29" not in result.output
+    assert "etl: execution #7 FAILED" in result.output
+    assert "hops job logs etl --execution 7 --stdout" in result.output
 
 
 def test_job_run_passes_the_resources_of_the_execution(mock_project):
@@ -298,13 +563,52 @@ def test_job_backfill_reads_a_timestamp_without_offset_as_utc(mock_project):
     assert kwargs["end_time"] == datetime(2026, 10, 24, 9, 8, 33, tzinfo=timezone.utc)
 
 
+def _job_api(mock_project, execution):
+    api = mock.MagicMock()
+    api.get_job.return_value.run.return_value = execution
+    api.get_job.return_value.job_type = "PYTHON"
+    mock_project.get_job_api.return_value = api
+    return api.get_job.return_value
+
+
+def test_a_waited_run_says_it_finished_and_how(mock_project):
+    execution = mock.MagicMock(id=5, state="FINISHED", final_status="SUCCEEDED")
+    _job_api(mock_project, execution)
+    with _polled("FINISHED", 5, "SUCCEEDED"):
+        result = CliRunner().invoke(
+            cli,
+            [
+                "job",
+                "backfill",
+                "etl",
+                "--start-time",
+                "2026-10-01",
+                "--end-time",
+                "2026-10-02",
+            ],
+        )
+    assert result.exit_code == 0, result.output
+    assert (
+        "etl finished for 2026-10-01T00:00:00+00:00 to 2026-10-02T00:00:00+00:00: "
+        "execution #5 SUCCEEDED" in result.output
+    )
+
+
+def test_an_unwaited_run_says_it_only_started(mock_project):
+    execution = mock.MagicMock(id=6, state="INITIALIZING", final_status=None)
+    _job_api(mock_project, execution)
+    result = CliRunner().invoke(cli, ["job", "run", "etl", "--no-wait"])
+    assert result.exit_code == 0, result.output
+    assert "etl started: execution #6, INITIALIZING" in result.output
+
+
 def test_job_schedule(mock_project):
     api = mock.MagicMock()
     job = mock.MagicMock()
     job.schedule.return_value = mock.MagicMock()
     api.get_job.return_value = job
     mock_project.get_job_api.return_value = api
-    result = CliRunner().invoke(cli, ["job", "schedule", "etl", "0 0 * * * ?"])
+    result = CliRunner().invoke(cli, ["job", "schedule", "set", "etl", "0 0 * * * ?"])
     assert result.exit_code == 0, result.output
     # Use call_args + kwargs check rather than a full assert_called_with so the
     # test isn't tied to every backfill/catchup option the schedule API grows.
@@ -319,7 +623,7 @@ def test_job_unschedule(mock_project):
     job = mock.MagicMock()
     api.get_job.return_value = job
     mock_project.get_job_api.return_value = api
-    result = CliRunner().invoke(cli, ["job", "unschedule", "etl"])
+    result = CliRunner().invoke(cli, ["job", "schedule", "delete", "etl", "--yes"])
     assert result.exit_code == 0, result.output
     job.unschedule.assert_called_once()
 
@@ -391,11 +695,119 @@ def test_job_logs_stdout(mock_project):
 
 def test_files_mkdir(mock_project):
     api = mock.MagicMock()
-    api.mkdir.return_value = "/Projects/demo/newdir"
+    api.exists.side_effect = lambda path: path == "/Projects/demo"
     mock_project.get_dataset_api.return_value = api
     result = CliRunner().invoke(cli, ["files", "mkdir", "/Projects/demo/newdir"])
     assert result.exit_code == 0, result.output
-    api.mkdir.assert_called_with("/Projects/demo/newdir")
+    api.mkdir.assert_called_once_with("/Projects/demo/newdir")
+
+
+def test_files_mkdir_creates_missing_parents_top_down(mock_project):
+    api = mock.MagicMock()
+    api.exists.side_effect = lambda path: path == "Resources"
+    mock_project.get_dataset_api.return_value = api
+    result = CliRunner().invoke(cli, ["files", "mkdir", "Resources/app/static"])
+    assert result.exit_code == 0, result.output
+    assert api.mkdir.call_args_list == [
+        mock.call("Resources/app"),
+        mock.call("Resources/app/static"),
+    ]
+
+
+def test_files_mkdir_of_a_top_level_dataset_exits_0_with_its_path(mock_project):
+    # The backend answers a top-level dataset create with a dataset whose attributes are
+    # empty; DatasetApi.mkdir read attributes.path and raised KeyError after the create.
+    from hopsworks_common.core.dataset_api import DatasetApi
+
+    api = DatasetApi()
+    api.exists = mock.MagicMock(return_value=False)
+    created = []
+    sdk_mkdir = api.mkdir
+    api.mkdir = lambda path: created.append(sdk_mkdir(path))
+    mock_project.get_dataset_api.return_value = api
+    backend = mock.MagicMock(
+        _project_id=119, _project_name="Demo", _project_backing_name="demo"
+    )
+    backend._send_request.return_value = {
+        "name": "my_dataset",
+        "datasetType": "DATASET",
+        "attributes": {},
+    }
+    with mock.patch(
+        "hopsworks_common.core.dataset_api.client._get_instance", return_value=backend
+    ):
+        result = CliRunner().invoke(cli, ["files", "mkdir", "my_dataset"])
+    assert result.exit_code == 0, result.output
+    assert "Created my_dataset" in result.output
+    assert created == ["/Projects/demo/my_dataset"]
+    call = backend._send_request.call_args
+    assert call.args[:2] == ("POST", ["project", 119, "dataset", "my_dataset"])
+    assert call.kwargs["query_params"]["action"] == "create"
+
+
+def _rest_api_error():
+    response = mock.MagicMock(status_code=400)
+    response.json.return_value = {"errorCode": 110047, "usrMsg": "already exists"}
+    return RestAPIError("url", response)
+
+
+def test_files_mkdir_goes_on_past_a_level_another_caller_made(mock_project):
+    # Two deployments created at once both find Resources/deployments missing;
+    # the later create answers 400, and the directory is there.
+    made = {"Resources"}
+    api = mock.MagicMock()
+    api.exists.side_effect = lambda path: path in made
+
+    def mkdir(path):
+        if path == "Resources/deployments":
+            made.add(path)
+            raise _rest_api_error()
+        made.add(path)
+
+    api.mkdir.side_effect = mkdir
+    mock_project.get_dataset_api.return_value = api
+    result = CliRunner().invoke(cli, ["files", "mkdir", "Resources/deployments/fraud"])
+    assert result.exit_code == 0, result.output
+    assert api.mkdir.call_args_list == [
+        mock.call("Resources/deployments"),
+        mock.call("Resources/deployments/fraud"),
+    ]
+
+
+def test_files_mkdir_raises_a_refused_create_that_leaves_no_directory(mock_project):
+    api = mock.MagicMock()
+    api.exists.side_effect = lambda path: path == "Resources"
+    api.mkdir.side_effect = _rest_api_error()
+    mock_project.get_dataset_api.return_value = api
+    result = CliRunner().invoke(cli, ["files", "mkdir", "Resources/app/static"])
+    assert result.exit_code != 0
+    api.mkdir.assert_called_once_with("Resources/app")
+
+
+def test_files_mkdir_on_an_existing_directory_succeeds(mock_project):
+    api = mock.MagicMock()
+    api.exists.return_value = True
+    mock_project.get_dataset_api.return_value = api
+    result = CliRunner().invoke(cli, ["files", "mkdir", "Resources/app"])
+    assert result.exit_code == 0, result.output
+    assert "already exists" in result.output
+    api.mkdir.assert_not_called()
+
+
+def test_files_upload_creates_the_remote_parents(mock_project, tmp_path):
+    site = tmp_path / "site"
+    site.mkdir()
+    (site / "index.html").write_text("<p>hi</p>")
+    api = mock.MagicMock()
+    api.exists.side_effect = lambda path: path == "Resources"
+    api.upload.return_value = "Resources/apps/site"
+    mock_project.get_dataset_api.return_value = api
+    result = CliRunner().invoke(
+        cli, ["files", "upload", str(site), "Resources/apps/site"]
+    )
+    assert result.exit_code == 0, result.output
+    api.mkdir.assert_called_once_with("Resources/apps")
+    assert api.upload.call_args.kwargs["upload_path"] == "Resources/apps"
 
 
 def test_files_upload_strips_matching_basename(mock_project, tmp_path):
@@ -434,7 +846,7 @@ def test_files_remove(mock_project):
     api = mock.MagicMock()
     mock_project.get_dataset_api.return_value = api
     result = CliRunner().invoke(
-        cli, ["files", "remove", "/Projects/demo/stale", "--yes"]
+        cli, ["files", "delete", "/Projects/demo/stale", "--yes"]
     )
     assert result.exit_code == 0, result.output
     api.remove.assert_called_with("/Projects/demo/stale")
@@ -529,17 +941,54 @@ def test_datasource_create_carries_type_discriminator(mock_project):
     assert bq["parentProject"] == "bill"
 
 
-def test_datasource_delete_calls_rest(mock_project):
-    fs = mock_project.get_feature_store.return_value
-    fs.id = 67
+def _delete_client(answers):
     fake_client = mock.MagicMock()
     fake_client._project_id = 119
+    fake_client._send_request.side_effect = lambda method, path, **_: answers[
+        (method, path[-1])
+    ]
+    return fake_client
+
+
+_GROUPS = [
+    {"name": "made", "version": 1, "dataSource": {"storageConnector": {"id": 5}}},
+    {"name": "other", "version": 2, "dataSource": {"storageConnector": {"id": 6}}},
+    {"name": "cached", "version": 1},
+]
+
+
+def test_datasource_delete_names_its_groups_and_sends_the_id_it_read(mock_project):
+    fs = mock_project.get_feature_store.return_value
+    fs.id = 67
+    fake_client = _delete_client(
+        {
+            ("GET", "mydb"): {"id": 5, "name": "mydb"},
+            ("GET", "featuregroups"): _GROUPS,
+            ("DELETE", "mydb"): None,
+        }
+    )
     with mock.patch("hopsworks_common.client._get_instance", return_value=fake_client):
         result = CliRunner().invoke(cli, ["datasource", "delete", "mydb", "--yes"])
     assert result.exit_code == 0, result.output
+    assert "made v1" in result.output
+    assert "other" not in result.output
     call = fake_client._send_request.call_args
     assert call.args[0] == "DELETE"
     assert "mydb" in call.args[1]
+    assert call.kwargs["query_params"] == {"expectedId": 5}
+
+
+def test_datasource_delete_json_needs_yes_and_names_the_groups(mock_project):
+    fs = mock_project.get_feature_store.return_value
+    fs.id = 67
+    fake_client = _delete_client(
+        {("GET", "mydb"): {"id": 5}, ("GET", "featuregroups"): _GROUPS}
+    )
+    with mock.patch("hopsworks_common.client._get_instance", return_value=fake_client):
+        result = CliRunner().invoke(cli, ["--json", "datasource", "delete", "mydb"])
+    assert result.exit_code != 0
+    assert "made v1" in result.output
+    assert all(c.args[0] != "DELETE" for c in fake_client._send_request.call_args_list)
 
 
 def test_datasource_databases_delegates_to_sdk(mock_project):
@@ -573,12 +1022,16 @@ def test_superset_dashboard_list(mock_project):
     assert "Ops" in result.output
 
 
-def test_superset_outside_the_cluster_fails_with_a_reason(mock_project):
+def test_superset_dashboards_list_uses_the_sdk(mock_project):
+    api = mock.MagicMock()
+    api.list_dashboards.return_value = {
+        "result": [{"id": 4, "dashboard_title": "Deals", "published": True}]
+    }
+    mock_project.get_superset_api.return_value = api
     with mock.patch("hopsworks_common.client._is_external", return_value=True):
         result = CliRunner().invoke(cli, ["superset", "dashboard", "list"])
-    assert result.exit_code != 0
-    assert "only inside the cluster" in result.output
-    mock_project.get_superset_api.assert_not_called()
+    assert result.exit_code == 0, result.output
+    assert "Deals" in result.output
 
 
 def test_superset_dashboard_create(mock_project):
@@ -594,6 +1047,15 @@ def test_superset_dashboard_create(mock_project):
     )
 
 
+def test_superset_dashboard_create_json_prints_the_id(mock_project):
+    api = mock.MagicMock()
+    api.create_dashboard.return_value = {"id": 3, "result": {"dashboard_title": "D"}}
+    mock_project.get_superset_api.return_value = api
+    result = CliRunner().invoke(cli, ["--json", "superset", "dashboard", "create", "D"])
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.stdout)["id"] == 3
+
+
 def test_superset_dataset_list(mock_project):
     api = mock.MagicMock()
     api.list_datasets.return_value = {
@@ -603,6 +1065,51 @@ def test_superset_dataset_list(mock_project):
     result = CliRunner().invoke(cli, ["superset", "dataset", "list"])
     assert result.exit_code == 0, result.output
     assert "txn" in result.output
+
+
+@pytest.fixture
+def superset_api(mocker, mock_project):
+    """A real SupersetApi behind the CLI, with its HTTP layer recorded."""
+    from hopsworks_common.core.superset_api import SupersetApi
+
+    mocker.patch("hopsworks_common.core.superset_api.VariableApi")
+    mocker.patch(
+        "hopsworks_common.core.superset_api.client._is_external", return_value=False
+    )
+    api = SupersetApi(project=mock_project)
+    api._request = mock.MagicMock(return_value={"id": 12})
+    mock_project.get_superset_api.return_value = api
+    return api
+
+
+def test_superset_dataset_create_refuses_an_unquoted_digit_schema(superset_api):
+    sql = "SELECT * FROM delta.17eb6uxl2o9f_featurestore.hn_stories_1"
+    result = CliRunner().invoke(
+        cli,
+        ["superset", "dataset", "create", "--database-id", "95"]
+        + ["--table-name", "hn", "--schema", "17eb6uxl2o9f_featurestore", "--sql", sql],
+    )
+    assert result.exit_code != 0
+    assert 'delta."17eb6uxl2o9f_featurestore".hn_stories_1' in result.output
+    superset_api._request.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        'SELECT * FROM delta."17eb6uxl2o9f_featurestore".hn_stories_1',
+        "SELECT * FROM delta.demo_featurestore.hn_stories_1",
+        "SELECT 1 AS x",
+    ],
+)
+def test_superset_dataset_create_sends_other_sql_unchanged(superset_api, sql):
+    result = CliRunner().invoke(
+        cli,
+        ["superset", "dataset", "create", "--database-id", "95"]
+        + ["--table-name", "hn", "--sql", sql],
+    )
+    assert result.exit_code == 0, result.output
+    assert superset_api._request.call_args.kwargs["json_data"]["sql"] == sql
 
 
 def test_superset_chart_create(mock_project):

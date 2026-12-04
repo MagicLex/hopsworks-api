@@ -31,8 +31,9 @@ builds/reuses the container behind the scenes — no Dockerfile to write. One
 customized environment can back many jobs.
 
 `hops job deploy` is the one-shot: it uploads a local script, sets the Python
-environment, schedules, and runs — everything `create` + `schedule` + `run` do
-separately, plus the environment selection `create` cannot do.
+environment and resources, schedules, and runs: everything `create` + `schedule`
++ `run` do separately. A redeploy of a job of the same type keeps its stored
+configuration and changes only what the command gives.
 
 ```bash
 # Positional args are NAME then SCRIPT (a local script is uploaded for you).
@@ -49,20 +50,20 @@ from a program, via the SDK:
 ```python
 api = project.get_job_api()
 config = api.get_configuration("PYTHON")
-config["appPath"] = "/Projects/<proj>/Resources/jobs/<name>/feature_pipeline.py"
+config["appPath"] = "/Projects/<backing name>/Resources/jobs/<name>/feature_pipeline.py"
 config["environmentName"] = "python-feature-pipeline"
 job = api.create_job(name="feature-pipeline", config=config)
 job.run(await_termination=True)
 ```
 
-`hops job deploy` sets no memory or cores (a Python job gets the default,
-2048 MB and 1 core). Set them once after the deploy; a later `--overwrite`
-deploy keeps them:
+A job without `--resources` gets the cluster's default for its type. Set the
+job's own resources with `--resources` on `hops job create` or
+`hops job deploy`; fields not given keep their value, and a later deploy keeps
+them. A start beyond the project's quota is refused (412).
 
-```python
-job = hopsworks.login().get_job_api().get_job("telco-churn-features")
-job.config["resourceConfig"]["memory"] = 4096      # MB; "cores" beside it
-job.save()
+```bash
+hops job deploy telco-churn-features features.py \
+  --resources '{"resourceConfig": {"cores": 2, "memory": 4096}}'
 ```
 
 To give one run more (a backfill, a retry after an out-of-memory kill) without
@@ -153,8 +154,8 @@ the read window in the program from `HOPS_END_TIME`, for example "the newest
 snapshot in the 8 days before the window's end", recorded in `system.yaml`:
 
 ```bash
-hops job schedule telco-churn-inference "0 0 4 1 * ?"         # server default window
-hops job schedule-info telco-churn-inference                  # verify cron, enabled, next fire
+hops job schedule set telco-churn-inference "0 0 4 1 * ?"         # server default window
+hops job schedule info telco-churn-inference                  # verify cron, enabled, next fire
 ```
 
 The **same program** serves history: `hops job backfill` runs it once over a past
@@ -203,14 +204,18 @@ runs, so count it against the system's `budget.operations.streams`.
 ## Alerts
 
 Every job a system owns gets a failure alert, so a failed run reaches a person
-without anyone watching a terminal:
+without anyone watching a terminal. The receiver is one `hops alert receiver list`
+shows. Hopsworks makes none for a project: with none, add no alert, say in one line
+that failure alerts need a receiver (email, Slack or a webhook, which the project's
+Data owner creates with `hops alert receiver create` and the user's own address),
+and record the alert as unavailable. Never pass a receiver name the list does not show.
 
 ```bash
 hops alert receiver list
 hops alert receiver create ml-oncall --email oncall@acme.example --slack "#ml-alerts"
-hops alert job create telco-churn-features --receiver ml-oncall --status failed --severity critical
-hops alert job create telco-churn-train --receiver ml-oncall --status long_running --severity warning
-hops alert job list telco-churn-features
+hops job alert create telco-churn-features --receiver ml-oncall --status failed --severity critical
+hops job alert create telco-churn-train --receiver ml-oncall --status long_running --severity warning
+hops job alert list telco-churn-features
 ```
 
 ## Orchestrating Hopsworks Jobs with Airflow
@@ -249,5 +254,5 @@ with DAG(
 
 - What goes in the script: **hops-features** (feature pipeline), **hops-train** (training), **hops-batch-inference** (scoring).
 - Custom libraries for the job: [hops-environments](../hops-environments/SKILL.md) — clone a base env and install requirements.
-- Inspect runs: `hops job list`, `hops job info <name>`, `hops job logs <name>`, `hops job history <name>`.
+- Inspect runs: `hops job list`, `hops job info <name>` (the last run's state, read once), `hops job logs <name>`, `hops job history <name>`. Wait for a run with `hops job wait <name> [--execution ID] --timeout 840`, never a loop over `info` or `history`.
   `hops job logs` downloads `logs-job-<name>-exec-<id>_*` into the working directory unless given `--stdout` (print, no files) or `--dir <dir>`; never download logs into a git work tree such as an ML system's directory (factory logs go to `${HOPSFS_USER_HOME_DIR:-$HOME}/Logs/factory/<slug>/`).

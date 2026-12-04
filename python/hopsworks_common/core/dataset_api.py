@@ -20,20 +20,22 @@ import copy
 import logging
 import math
 import os
+import posixpath
 import shutil
 import time
+import uuid
 from concurrent.futures import ThreadPoolExecutor, wait
 from typing import TYPE_CHECKING, Literal
 
 from hopsworks_apigen import also_available_as, public
-from hopsworks_common import client, tag, usage, util
+from hopsworks_common import client, events, tag, usage, util
 from hopsworks_common.client.exceptions import DatasetException, RestAPIError
 from hopsworks_common.core import dataset, inode, users_api, variable_api
-from tqdm.auto import tqdm
 
 
 if TYPE_CHECKING:
     import pandas as pd
+    from hopsworks_common.project import Project
     from hsfs.feature_group import FeatureGroup
 
 
@@ -44,6 +46,21 @@ class Chunk:
         self.number = number
         self.status = status
         self.retries = 0
+
+
+def _target_project_params(target_project: str | int | Project) -> dict:
+    """Query params naming the target project. An id is sent as `target_project_id`; a Project object sends its name too."""
+    # Imported here: hopsworks_common.project imports this module.
+    from hopsworks_common.project import Project  # noqa: PLC0415
+
+    if isinstance(target_project, Project):
+        return {
+            "target_project": target_project.name,
+            "target_project_id": target_project.id,
+        }
+    if isinstance(target_project, int):
+        return {"target_project_id": target_project}
+    return {"target_project": target_project}
 
 
 @public(
@@ -61,10 +78,13 @@ class DatasetApi:
     DEFAULT_UPLOAD_MAX_CHUNK_RETRIES = 1
 
     DEFAULT_DOWNLOAD_FLOW_CHUNK_SIZE = 1024 * 1024
-    FLOW_PERMANENT_ERRORS = [404, 413, 415, 500, 501]
+    FLOW_PERMANENT_ERRORS = [404, 412, 413, 415, 500, 501]
 
     # Backend error code for DatasetErrorCode.UPLOAD_DISK_SPACE_ERROR (110000 + 55)
     DATASET_ERROR_CODE_UPLOAD_DISK_SPACE = 110055
+
+    # Backend error code for DatasetErrorCode.PROJECT_STORAGE_QUOTA_EXCEEDED (110000 + 59)
+    DATASET_ERROR_CODE_PROJECT_STORAGE_QUOTA = 110059
 
     # Backend error code for DatasetErrorCode.UPLOAD_NOT_ALLOWED (110000 + 56)
     DATASET_ERROR_CODE_UPLOAD_NOT_ALLOWED = 110056
@@ -147,10 +167,13 @@ class DatasetApi:
         ):
             pbar = None
             try:
+                from tqdm.auto import tqdm
+
                 pbar = tqdm(
                     total=file_size,
                     bar_format="{desc}: {percentage:.3f}%|{bar}| {n_fmt}/{total_fmt} elapsed<{elapsed} remaining<{remaining}",
                     desc="Downloading",
+                    disable=util._progress_disabled(),
                 )
             except Exception:
                 self._log.exception("Failed to initialize progress bar.")
@@ -181,6 +204,8 @@ class DatasetApi:
         simultaneous_chunks: int = DEFAULT_UPLOAD_SIMULTANEOUS_CHUNKS,
         max_chunk_retries: int = DEFAULT_UPLOAD_MAX_CHUNK_RETRIES,
         chunk_retry_interval: int = 1,
+        *,
+        _into_new_folder: bool = False,
     ) -> str:
         """Upload a file or directory to the Hopsworks filesystem.
 
@@ -227,71 +252,80 @@ class DatasetApi:
 
         destination_path = upload_path + "/" + file_name
 
-        if self.exists(destination_path):
-            if overwrite:
-                if "datasetType" in self._get(destination_path):
-                    raise DatasetException(
-                        "overwrite=True not supported on a top-level dataset"
-                    )
-                # Before the removal, never after: see _assert_upload_allowed.
-                self._assert_upload_allowed(destination_path)
-                self.remove(destination_path)
-            else:
-                raise DatasetException(
-                    f"{destination_path} already exists, set overwrite=True to overwrite it"
-                )
-
-        if os.path.isdir(local_path):
-            self.mkdir(destination_path)
-
-        if os.path.isdir(local_path):
-            with ThreadPoolExecutor(simultaneous_uploads) as executor:
-                # if path is a dir, upload files and folders iteratively
-                for root, dirs, files in os.walk(local_path):
-                    # os.walk(local_model_path), where local_model_path is expected to be an absolute path
-                    # - root is the absolute path of the directory being walked
-                    # - dirs is the list of directory names present in the root dir
-                    # - files is the list of file names present in the root dir
-                    # we need to replace the local path prefix with the hdfs path prefix (i.e., /srv/hops/....../root with /Projects/.../)
-                    remote_base_path = root.replace(
-                        local_path, destination_path
-                    ).replace(os.sep, "/")
-                    for d_name in dirs:
-                        self.mkdir(remote_base_path + "/" + d_name)
-
-                    # uploading files in the same folder is done concurrently
-                    futures = [
-                        executor.submit(
-                            self._upload_file,
-                            f_name,
-                            root + os.sep + f_name,
-                            remote_base_path,
-                            chunk_size,
-                            simultaneous_chunks,
-                            max_chunk_retries,
-                            chunk_retry_interval,
+        with events.tracked(
+            "file", "create", long=True, path=destination_path
+        ) as change:
+            # A folder this client just made holds nothing yet: no lookup per file.
+            if not _into_new_folder and self.exists(destination_path):
+                if overwrite:
+                    if "datasetType" in self._get(destination_path):
+                        raise DatasetException(
+                            "overwrite=True not supported on a top-level dataset"
                         )
-                        for f_name in files
-                    ]
+                    # Before the removal, never after: see _assert_upload_allowed.
+                    self._assert_upload_allowed(destination_path)
+                    self.remove(destination_path)
+                else:
+                    raise DatasetException(
+                        f"{destination_path} already exists, set overwrite=True to overwrite it"
+                    )
 
-                    # wait for all upload tasks to complete
-                    _, _ = wait(futures)
-                    try:
-                        _ = [future.result() for future in futures]
-                    except Exception as e:
-                        raise e
-        else:
-            self._upload_file(
-                file_name,
-                local_path,
-                upload_path,
-                chunk_size,
-                simultaneous_chunks,
-                max_chunk_retries,
-                chunk_retry_interval,
-            )
+            if os.path.isdir(local_path):
+                self.mkdir(destination_path)
 
+            if os.path.isdir(local_path):
+                with ThreadPoolExecutor(simultaneous_uploads) as executor:
+                    # if path is a dir, upload files and folders iteratively
+                    for root, dirs, files in os.walk(local_path):
+                        # os.walk(local_model_path), where local_model_path is expected to be an absolute path
+                        # - root is the absolute path of the directory being walked
+                        # - dirs is the list of directory names present in the root dir
+                        # - files is the list of file names present in the root dir
+                        # we need to replace the local path prefix with the hdfs path prefix (i.e., /srv/hops/....../root with /Projects/.../)
+                        remote_base_path = root.replace(
+                            local_path, destination_path
+                        ).replace(os.sep, "/")
+                        for d_name in dirs:
+                            self.mkdir(remote_base_path + "/" + d_name)
+
+                        # uploading files in the same folder is done concurrently
+                        futures = [
+                            executor.submit(
+                                self._upload_tracked_file,
+                                f_name,
+                                root + os.sep + f_name,
+                                remote_base_path,
+                                chunk_size,
+                                simultaneous_chunks,
+                                max_chunk_retries,
+                                chunk_retry_interval,
+                            )
+                            for f_name in files
+                        ]
+
+                        # wait for all upload tasks to complete
+                        _, _ = wait(futures)
+                        try:
+                            _ = [future.result() for future in futures]
+                        except Exception as e:
+                            raise e
+            else:
+                self._upload_file(
+                    file_name,
+                    local_path,
+                    upload_path,
+                    chunk_size,
+                    simultaneous_chunks,
+                    max_chunk_retries,
+                    chunk_retry_interval,
+                    change,
+                )
         return upload_path + "/" + os.path.basename(local_path)
+
+    def _upload_tracked_file(self, file_name, local_path, upload_path, *args):
+        # One line per file of a directory upload, as a single-file upload writes.
+        with events.tracked("file", "create", path=upload_path + "/" + file_name):
+            self._upload_file(file_name, local_path, upload_path, *args)
 
     def _upload_file(
         self,
@@ -302,6 +336,7 @@ class DatasetApi:
         simultaneous_chunks,
         max_chunk_retries,
         chunk_retry_interval,
+        change=None,
     ):
         file_size = os.path.getsize(local_path)
 
@@ -315,10 +350,13 @@ class DatasetApi:
         with open(local_path, "rb") as f:
             pbar = None
             try:
+                from tqdm.auto import tqdm
+
                 pbar = tqdm(
                     total=file_size,
                     bar_format="{desc}: {percentage:.3f}%|{bar}| {n_fmt}/{total_fmt} elapsed<{elapsed} remaining<{remaining}",
                     desc=f"Uploading {local_path}",
+                    disable=util._progress_disabled(),
                 )
             except Exception:
                 self._log.exception("Failed to initialize progress bar.")
@@ -365,11 +403,27 @@ class DatasetApi:
                         if pbar:
                             pbar.close()
                         raise
+                    if change is not None:
+                        change.progress(
+                            min((chunk_number - 1) * chunk_size, file_size),
+                            file_size,
+                            "bytes",
+                        )
 
             if pbar is not None:
                 pbar.close()
             else:
                 self._log.info("Upload finished")
+
+        # An older server answers 200 when HopsFS refused the bytes at the quota edge, leaving an empty file.
+        if file_size > 0:
+            remote_path = upload_path + "/" + file_name
+            stored_size = int(self._get(remote_path)["attributes"]["size"])
+            if stored_size != file_size:
+                raise DatasetException(
+                    f"Upload failed: {remote_path} holds {stored_size} of {file_size} bytes. "
+                    "The project's storage quota may be reached."
+                )
 
     def _upload_chunk(
         self,
@@ -399,6 +453,14 @@ class DatasetApi:
                     or chunk.retries > max_chunk_retries
                 ):
                     chunk.status = "failed"
+                    if (
+                        re.error_code
+                        == DatasetApi.DATASET_ERROR_CODE_PROJECT_STORAGE_QUOTA
+                    ):
+                        raise DatasetException(
+                            re.user_message
+                            or "Upload failed: the project's storage quota is reached."
+                        ) from re
                     if re.error_code == DatasetApi.DATASET_ERROR_CODE_UPLOAD_DISK_SPACE:
                         raise DatasetException(
                             "Upload failed: HopsFS storage is full. "
@@ -422,11 +484,13 @@ class DatasetApi:
             pbar.update(query_params["flowCurrentChunkSize"])
 
     def _get_flow_base_params(self, file_name, num_chunks, size, chunk_size):
+        # The uuid is per call, so every chunk of one attempt shares it and a retry cannot
+        # join the flow of an aborted attempt.
         return {
             "templateId": -1,
             "flowChunkSize": chunk_size,
             "flowTotalSize": size,
-            "flowIdentifier": str(size) + "_" + file_name,
+            "flowIdentifier": f"{size}_{file_name}_{uuid.uuid4().hex}",
             "flowFilename": file_name,
             "flowRelativePath": file_name,
             "flowTotalChunks": num_chunks,
@@ -570,7 +634,8 @@ class DatasetApi:
         """
         _client = client._get_instance()
         path_params = ["project", _client._project_id, "dataset", path]
-        return _client._send_request("DELETE", path_params)
+        with events.tracked("file", "delete", path=path):
+            return _client._send_request("DELETE", path_params)
 
     @public
     def rm(self, remote_path: str):
@@ -591,7 +656,7 @@ class DatasetApi:
     def share(
         self,
         path: str,
-        target_project: str,
+        target_project: str | int | Project,
         permission: Literal[
             "READ_ONLY", "EDITABLE", "EDITABLE_BY_OWNERS"
         ] = "READ_ONLY",
@@ -614,7 +679,7 @@ class DatasetApi:
 
         Parameters:
             path: Dataset path in the active project (e.g. ``Resources/my_dir``).
-            target_project: Name of the project to share with.
+            target_project: Name or id of the project to share with, or the Project object. Pass the id or the object when several projects share a name.
             permission: One of ``READ_ONLY`` (default), ``EDITABLE``,
                 ``EDITABLE_BY_OWNERS``. The target project's data owners
                 still have to accept the share before its members see it.
@@ -633,13 +698,13 @@ class DatasetApi:
                 f"permission must be one of READ_ONLY, EDITABLE, "
                 f"EDITABLE_BY_OWNERS; got {permission!r}"
             )
-        if not target_project:
-            raise ValueError("target_project must be a non-empty project name")
+        if not target_project and target_project != 0:
+            raise ValueError("target_project must be a non-empty project name or id")
         _client = client._get_instance()
         path_params = ["project", _client._project_id, "dataset", path]
         query_params = {
             "action": "SHARE",
-            "target_project": target_project,
+            **_target_project_params(target_project),
             "permission": permission,
         }
         try:
@@ -647,7 +712,7 @@ class DatasetApi:
         except RestAPIError as e:
             if getattr(e.response, "status_code", None) == 403:
                 raise PermissionError(
-                    f"Sharing dataset '{path}' with project '{target_project}' "
+                    f"Sharing dataset '{path}' with project '{getattr(target_project, 'name', target_project)}' "
                     f"requires the Data Owner role in the source project "
                     f"'{_client._project_name}'. Ask a data owner of "
                     f"'{_client._project_name}' to run this, or be granted that role."
@@ -656,7 +721,7 @@ class DatasetApi:
 
     @public
     @usage._method_logger
-    def unshare(self, path: str, target_project: str) -> None:
+    def unshare(self, path: str, target_project: str | int | Project) -> None:
         """Revoke a previously-granted dataset share with another project.
 
         Like :meth:`share`, requires Data Owner role in the active (source) project.
@@ -673,7 +738,7 @@ class DatasetApi:
 
         Parameters:
             path: Dataset path in the active project.
-            target_project: Name of the project to revoke the share from.
+            target_project: Name or id of the project to revoke the share from, or the Project object. Pass the id or the object when several projects share a name.
 
         Raises:
             PermissionError: If the caller lacks the Data Owner role in the
@@ -683,20 +748,20 @@ class DatasetApi:
                 or the backend otherwise rejects the request.
             ValueError: If ``target_project`` is empty.
         """
-        if not target_project:
-            raise ValueError("target_project must be a non-empty project name")
+        if not target_project and target_project != 0:
+            raise ValueError("target_project must be a non-empty project name or id")
         _client = client._get_instance()
         path_params = ["project", _client._project_id, "dataset", path]
         query_params = {
             "action": "UNSHARE",
-            "target_project": target_project,
+            **_target_project_params(target_project),
         }
         try:
             _client._send_request("DELETE", path_params, query_params=query_params)
         except RestAPIError as e:
             if getattr(e.response, "status_code", None) == 403:
                 raise PermissionError(
-                    f"Unsharing dataset '{path}' from project '{target_project}' "
+                    f"Unsharing dataset '{path}' from project '{getattr(target_project, 'name', target_project)}' "
                     f"requires the Data Owner role in the source project "
                     f"'{_client._project_name}'. Ask a data owner of "
                     f"'{_client._project_name}' to run this, or be granted that role."
@@ -736,13 +801,16 @@ class DatasetApi:
             "type": "DATASET",
         }
         headers = {"content-type": "application/json"}
-        response = _client._send_request(
-            "POST", path_params, headers=headers, query_params=query_params
-        )
+        with events.tracked("file", "create", path=path):
+            response = _client._send_request(
+                "POST", path_params, headers=headers, query_params=query_params
+            )
         # A subdirectory comes back as an inode, whose attributes carry its path.
         # A top-level dataset comes back as a dataset, whose attributes the backend leaves empty.
         created_path = response.get("attributes", {}).get("path")
-        return created_path or util._convert_to_abs(path, _client._project_name)
+        return created_path or util._convert_to_abs(
+            path, _client._project_backing_name or _client._project_name
+        )
 
     @public
     @usage._method_logger
@@ -786,7 +854,8 @@ class DatasetApi:
             "action": "copy",
             "destination_path": destination_path,
         }
-        _client._send_request("POST", path_params, query_params=query_params)
+        with events.tracked("file", "create", path=destination_path):
+            _client._send_request("POST", path_params, query_params=query_params)
 
     @public
     @usage._method_logger
@@ -830,7 +899,9 @@ class DatasetApi:
             "action": "move",
             "destination_path": destination_path,
         }
-        _client._send_request("POST", path_params, query_params=query_params)
+        with events.tracked("file", "create", path=destination_path):
+            _client._send_request("POST", path_params, query_params=query_params)
+        events.emit("file", "delete", "done", path=source_path)
 
     @public
     @usage._method_logger
@@ -906,7 +977,8 @@ class DatasetApi:
         _client = client._get_instance()
         # Normalize path so we can check if the path refers to the root or not
         # That is needed as different backend entities are returned depending on if it is a top level dataset or a subdirectory
-        normalized_path = os.path.normpath(path)
+        # A Hopsworks path is POSIX on every client OS; os.path would turn / into \ on Windows.
+        normalized_path = posixpath.normpath(path)
         if normalized_path == "/":
             normalized_path = ""
             cls = dataset.Dataset
@@ -920,7 +992,9 @@ class DatasetApi:
         files = []
         for item in items:
             files.append(
-                util._convert_to_project_rel_path(item.path, _client._project_name)
+                util._convert_to_project_rel_path(
+                    item.path, _client._project_backing_name
+                )
             )
         return files
 
@@ -968,7 +1042,7 @@ class DatasetApi:
         """Read the content of a file.
 
         Parameters:
-            path: The path to the file to read.
+            path: The path to the file to read, absolute or relative to the project.
             dataset_type:
                 The type of dataset, can be `DATASET` or `HIVEDB`; defaults to `DATASET`.
                 `HIVEDB` type is used to read files from Apache Hive.
@@ -984,7 +1058,7 @@ class DatasetApi:
             "dataset",
             "download",
             "with_auth",
-            path[1:],
+            path.lstrip("/"),
         ]
 
         query_params = {
