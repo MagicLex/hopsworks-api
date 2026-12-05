@@ -291,17 +291,6 @@ def test_every_example_creates_a_valid_system(tmp_path, example):
     assert doc["app"]["wanted"] is True
 
 
-def test_no_hops_reqs_file_names_the_source_checkout():
-    # The sandbox image keeps no source tree at /opt/hopsworks-api; the build names the skill's own directory.
-    found = [
-        str(path.relative_to(REQS.parent))
-        for path in REQS.parent.rglob("*")
-        if path.is_file()
-        and path.suffix in {".md", ".yaml", ".py", ".txt"}
-        and "/opt/hopsworks-api" in path.read_text(encoding="utf-8")
-    ]
-    assert found == []
-
 
 def _build_text() -> str:
     """/hops-build: its command and the parts it reads from hops-reqs/references."""
@@ -2829,3 +2818,17 @@ def test_a_score_request_asks_kumo_first_and_an_app_reads_its_current_run():
     app = piece.split("## App", 1)[1]
     assert "asks how to score first" in app
     assert "`<name>_scores` rows of the current run" in app
+
+
+def test_no_skill_file_names_the_source_checkout():
+    # An image without the source checkout at /opt/hopsworks-api still runs the skills:
+    # they name a skill's directory or the installed package instead.
+    found = [
+        str(path)
+        for root in (SKILLS, TEMPLATES)
+        for path in root.rglob("*")
+        if path.is_file()
+        and path.suffix in {".md", ".yaml", ".py", ".txt", ".template"}
+        and "/opt/hopsworks-api" in path.read_text(encoding="utf-8")
+    ]
+    assert found == []
