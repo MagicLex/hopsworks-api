@@ -112,7 +112,7 @@ feature group for batch, which has no deployment, so a what-if score embeds the 
 the deployment for realtime; the entity, the consumers), and spawn **hops-dashboard-builder** (`action: create`,
 `program: <slug>/dashboards/<slug>.py`) or **hops-app-builder** (`action: create`, the source under
 `<slug>/app/`, `deploy: no`, then the deploy question of `/hops` App) with the prompt `/hops` gives them, so the program or source is committed with the
-system. Record `app`. On no, `app: {wanted: false, status: skipped}`.
+system. Record the top-level `app` block of `system.yaml` (never under `requirements`). On no, `app: {wanted: false, status: skipped}`.
 
 When `app.wanted` is recorded and `training` is satisfied, spawn the builder in the same turn as the
 **hops-infer-agent**, not after it: the app takes as long as an inference round's jobs, and the
