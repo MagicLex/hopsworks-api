@@ -423,8 +423,8 @@ def test_files_upload_strips_matching_basename(mock_project, tmp_path):
 def _missing(path):
     from hopsworks_common.client.exceptions import RestAPIError
 
-    response = mock.MagicMock(status_code=404)
-    response.json.return_value = {"errorCode": 110018, "usrMsg": "not found"}
+    response = mock.MagicMock(status_code=400)
+    response.json.return_value = {"errorCode": 110018, "usrMsg": "Path not found"}
     raise RestAPIError("url", response)
 
 
@@ -477,6 +477,21 @@ def test_files_upload_onto_an_existing_file_takes_its_name(mock_project, tmp_pat
     assert result.exit_code == 0, result.output
     assert api.upload.call_args.kwargs["upload_path"] == "Resources"
     assert api.upload.call_args.kwargs["file_name"] == "b"
+
+
+def test_files_upload_stops_when_the_destination_cannot_be_read(mock_project, tmp_path):
+    from hopsworks_common.client.exceptions import RestAPIError
+
+    response = mock.MagicMock(status_code=500)
+    response.json.return_value = {"errorCode": 100000, "usrMsg": "boom"}
+    api = mock.MagicMock()
+    api._get.side_effect = RestAPIError("url", response)
+    mock_project.get_dataset_api.return_value = api
+    src = tmp_path / "a.json"
+    src.write_text("{}")
+    result = CliRunner().invoke(cli, ["files", "upload", str(src), "Resources/v1.2"])
+    assert result.exit_code != 0
+    api.upload.assert_not_called()
 
 
 def test_files_upload_into_an_existing_directory_with_a_dot(mock_project, tmp_path):

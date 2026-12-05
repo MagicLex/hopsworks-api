@@ -80,6 +80,10 @@ def dataset_mkdir(ctx: click.Context, path: str) -> None:
     output.success("✓ Created %s", created or path)
 
 
+# Hopsworks answers a missing path with 400: 110018 (path) or 110011 (dataset).
+PATH_NOT_FOUND = (110018, 110011)
+
+
 @files_group.command("upload")
 @click.argument("local_path", type=click.Path(exists=True))
 @click.argument("remote_path")
@@ -119,7 +123,9 @@ def dataset_upload(
         else:
             try:
                 as_name = not dataset_api._get(remote_path)["attributes"]["dir"]
-            except RestAPIError:
+            except RestAPIError as exc:
+                if exc.error_code not in PATH_NOT_FOUND:
+                    raise
                 as_name = os.path.isfile(local_path) and bool(os.path.splitext(name)[1])
         upload_path = (os.path.dirname(remote_path) or ".") if as_name else remote_path
         uploaded = dataset_api.upload(
