@@ -71,8 +71,9 @@ that is only downloaded takes minutes, a training round its budget's wall clock,
 Factory page shows these estimates as the build runs.
 
 When `requirements.reference_code` is set, the system is based on that sample code: read it before
-writing any. A path is read where it is (the examples' reference code is under
-`/opt/hopsworks-api/python/hopsworks/skills/ml/hops-reqs/references/` in the terminal); a URL is
+writing any. A path is read where it is; the examples' reference code is under
+`<hops-reqs>/references/`, where `<hops-reqs>` is the directory of the `SKILL.md` path on the
+second line `hops skills info hops-reqs` prints. A URL is
 cloned or downloaded into a scratch directory outside the system's repository. Take what fits the
 requirements, adapt the names, and record in `decisions` what came from it and what was changed.
 

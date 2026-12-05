@@ -282,13 +282,25 @@ def test_every_example_creates_a_valid_system(tmp_path, example):
         "requirements"
     ].get("reference_code")
     if reference:
-        prefix = "/opt/hopsworks-api/python/hopsworks/skills/ml/hops-reqs/references/"
+        prefix = "<hops-reqs>/references/"
         assert (
             reference.startswith(prefix) and (REQS / reference[len(prefix) :]).is_dir()
         )
     doc = yaml.safe_load((target / "system.yaml").read_text(encoding="utf-8"))
     assert doc["system"]["example"] == example
     assert doc["app"]["wanted"] is True
+
+
+def test_no_hops_reqs_file_names_the_source_checkout():
+    # The sandbox image keeps no source tree at /opt/hopsworks-api; the build names the skill's own directory.
+    found = [
+        str(path.relative_to(REQS.parent))
+        for path in REQS.parent.rglob("*")
+        if path.is_file()
+        and path.suffix in {".md", ".yaml", ".py", ".txt"}
+        and "/opt/hopsworks-api" in path.read_text(encoding="utf-8")
+    ]
+    assert found == []
 
 
 def _build_text() -> str:
