@@ -31,6 +31,9 @@ breakdown predicts.
   whose lookup fails while the feature view's own lookup (`fv.get_feature_vector`) returns the
   vector for the same key is a platform bug: stop, set `status: unmet` with the error and both
   results, and never work around it.
+- The harness may end this run at its time limit and ask for your report: then report what you
+  tried, what failed and your conclusion, and do not propose to try again. A run the harness
+  paused and resumed gets its full limit again.
 - Every `measured` line comes from a benchmark run's `result.json`, with its identity (run id,
   commit, execution, model version, deployment configuration). Nothing is estimated into the YAML.
 - The benchmark protocol is frozen for the round (`inference.benchmark.protocol.frozen_at`): an

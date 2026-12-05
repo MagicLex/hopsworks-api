@@ -26,6 +26,9 @@ Load these skills before you start (from `.claude/skills/<name>/` in the reposit
 - Stay inside the budget: at most `max_runs` runs per round, `per_run` per job (stop a job with
   `hops job stop` at twice `per_run`), `wall_clock` for the round, `import_timeout` for a
   pretrained import.
+- The harness may end this run at its time limit and ask for your report: then report what you
+  tried, what failed and your conclusion, and do not propose to try again. A run the harness
+  paused and resumed gets its full limit again.
 - The test part is scored at most once per candidate presented for acceptance.
 - EDA, research runs and the integration suite run in the Terminal when they fit, as
   `/hops-build` says ("one-off programs run where they finish first"); acceptance and retraining

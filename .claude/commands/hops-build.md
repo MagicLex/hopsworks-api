@@ -338,6 +338,9 @@ round: <n> of <budget.training.rounds>; this is <the first round | a new round a
 instruction: <the phase instruction, or "none">
 ```
 
+When the Agent tool takes `minutes`, pass `max_runs` x `per_run` + 10 (in minutes, from `budget.training`):
+the run ends there with its report.
+
 While it runs, a second terminal's `python <slug>/status.py` shows its rows. It returns
 `{status: met | unmet | interrupted, best: {run_id, model, metric}, runs, recommendation:
 {kind: feature | data | unreachable, detail}, partial}`. Check `len(training.runs)` against
@@ -359,6 +362,9 @@ budget: <requirements.budget.inference, verbatim>
 mode: <batch | realtime>
 instruction: <the phase instruction, or "none">
 ```
+
+When the Agent tool takes `minutes`, pass `max_attempts` x 3 + 5 (from `budget.inference`): the run
+ends there with its report.
 
 On `unmet`, ask with the measured table: change the SLA, change the design (realtime to batch),
 or accept as is (`inference.status: accepted` and a `decisions` line). An example system asks
