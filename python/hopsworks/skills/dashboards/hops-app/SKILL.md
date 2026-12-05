@@ -256,8 +256,9 @@ for await (const result of query) {
 The whole app (server with `/health`, `/api/rows` and the static UI) is
 [references/trino_js/](references/trino_js/). Install `trino-client` into the
 app directory before the upload, so the app starts without the network, and
-copy `app.css` from the skeleton (`<skills>` is
-`/opt/hopsworks-api/python/hopsworks/skills` in a Hopsworks terminal):
+copy `app.css` from the skeleton (`<skills>` is the `skills` directory of the installed
+`hopsworks` package, which
+`python -c "import hopsworks, pathlib; print(pathlib.Path(hopsworks.__file__).parent / 'skills')"` prints):
 
 ```bash
 cp -r <skills>/dashboards/hops-app/references/trino_js apps/customers

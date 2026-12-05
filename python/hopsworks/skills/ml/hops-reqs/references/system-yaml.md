@@ -158,7 +158,7 @@ requirements:                         # owner: reqs
     ordering: cadence | dag           # cadence gaps sized from measured durations, or one Airflow DAG per system
     alerts: {receiver: ml-oncall, events: [job_failed, freshness_missed, retrain_rejected]}
   consumers: ui | api | both
-  reference_code: /opt/hopsworks-api/python/hopsworks/skills/ml/hops-reqs/references/recommender   # optional: a path or URL of sample code the system is based on; the build reads it first
+  reference_code: <hops-reqs>/references/recommender   # optional: a path or URL of sample code the system is based on; the build reads it first
   monitoring:                         # batch and realtime; built by infer, recorded in inference.monitoring
     feature_logging: true             # every prediction logs its features: the feature view's logging_enabled
     tracing: {sampling_percentage: 10, duration_days: 7}   # realtime only; absent = no tracing: the deployment is created with prediction latency tracing

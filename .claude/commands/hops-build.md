@@ -238,7 +238,7 @@ Factory page shows these estimates as the build runs.
 
 When `requirements.reference_code` is set, the system is based on that sample code: read it before
 writing any. A path is read where it is (the examples' reference code is under
-`/opt/hopsworks-api/python/hopsworks/skills/ml/hops-reqs/references/` in the terminal); a URL is
+`<hops-reqs>/references/`, `<hops-reqs>` being the hops-reqs skill directory found above); a URL is
 cloned or downloaded into a scratch directory outside the system's repository. Take what fits the
 requirements, adapt the names, and record in `decisions` what came from it and what was changed.
 

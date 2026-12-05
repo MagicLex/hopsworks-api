@@ -9,7 +9,7 @@ Names and shapes are fixed by the HWORKS-3744 contract; nothing here may rename 
 ```bash
 SLUG=<slug>                                  # the system, also the app's name
 SLUG_=${SLUG//-/_}                           # feature groups and the semantic project use underscores
-REF=/opt/hopsworks-api/python/hopsworks/skills/data/hops-ontology/references/auto_ontology
+REF=$(python -c "import hopsworks, pathlib; print(pathlib.Path(hopsworks.__file__).parent / 'skills/data/hops-ontology/references/auto_ontology')")
 SYSTEM_DIR=$(python -c "import os, pathlib; h = pathlib.Path(os.environ['HOPSFS_USER_HOME_DIR']); print(pathlib.Path.cwd().resolve().relative_to(h.parent.parent.resolve()))")
 echo "$SYSTEM_DIR"                           # project-relative, such as Users/meb10000/sales-ontology
 AO_COMMIT=$(grep -o '@[0-9a-f]\{40\}' $REF/requirements.txt | tr -d @)
@@ -334,7 +334,7 @@ from hsml.resources import PredictorResources, Resources
 from hsml.scaling_config import PredictorScalingConfig
 
 SLUG = "<slug>"
-REF = "/opt/hopsworks-api/python/hopsworks/skills/data/hops-ontology/references/auto_ontology"
+REF = os.path.join(os.path.dirname(hopsworks.__file__), "skills/data/hops-ontology/references/auto_ontology")
 CONFIGS = "Resources/ontology-vllm"   # shared by the project's ontology systems, outlives each of them
 WANTED = [  # embed for embedding_mode: local, llm for llm_mode or llm_fast_mode local; embed first
     ("embed", "nvidia/Nemotron-3.5-Embed-1B-BF16", "e24ca1e346bcc53572bd7bdc02b3e8ebf66c197c",
@@ -451,7 +451,7 @@ import sys
 import hopsworks
 
 SLUG, SYSTEM_DIR, ENV = "<slug>", "<SYSTEM_DIR>", "<ENV>"
-REF = "/opt/hopsworks-api/python/hopsworks/skills/data/hops-ontology/references/auto_ontology"
+REF = os.path.join(os.path.dirname(hopsworks.__file__), "skills/data/hops-ontology/references/auto_ontology")
 # The row of requirements.embedding_deployment_model; for registry, REPO and REVISION are None and VERSION is requirements.embedding_registry_version.
 REPO, REVISION, REGISTRY_NAME, VERSION = (
     "intfloat/multilingual-e5-base", "d128750597153bb5987e10b1c3493a34e5a4502a", "multilingual_e5_base", None,
@@ -524,7 +524,7 @@ from hsml.resources import PredictorResources, Resources
 from hsml.scaling_config import PredictorScalingConfig, ScaleMetric
 
 SLUG = "<slug>"
-REF = "/opt/hopsworks-api/python/hopsworks/skills/data/hops-ontology/references/auto_ontology"
+REF = os.path.join(os.path.dirname(hopsworks.__file__), "skills/data/hops-ontology/references/auto_ontology")
 ENV = "ontology-embedding"            # shared by the project's ontology systems, outlives each of them
 SCRIPTS = "Resources/ontology-embedding"
 # The row of requirements.embedding_deployment_model; for registry, REPO and REVISION are None.

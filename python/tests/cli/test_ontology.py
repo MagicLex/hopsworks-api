@@ -1617,7 +1617,7 @@ def test_the_cpu_deployment_block_stops_before_changing_a_deployment_of_another_
     deployment.predict.return_value = {"predictions": [[0.0] * 768]}
     monkeypatch.setattr(hopsworks, "login", lambda *a, **k: project)
     code = _readme_python("### The CPU embedding deployment").replace(
-        '"/opt/hopsworks-api/python/hopsworks/skills/data/hops-ontology/references/auto_ontology"',
+        'os.path.join(os.path.dirname(hopsworks.__file__), "skills/data/hops-ontology/references/auto_ontology")',
         repr(str(REF)),
     )
 
@@ -2011,7 +2011,7 @@ def _cpu_models_block():
         '"<slug>", "<SYSTEM_DIR>", "<ENV>"',
         '"sales", "Users/me/sales", "python-feature-pipeline"',
     ).replace(
-        '"/opt/hopsworks-api/python/hopsworks/skills/data/hops-ontology/references/auto_ontology"',
+        'os.path.join(os.path.dirname(hopsworks.__file__), "skills/data/hops-ontology/references/auto_ontology")',
         repr(str(REF)),
     )
 
