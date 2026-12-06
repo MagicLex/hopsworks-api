@@ -3237,10 +3237,33 @@ class TestDeltaRsStorageOptionsS3:
             name="s3",
             featurestore_id=1,
             bucket="landing",
-            access_key="ak",
-            secret_key="sk",
             region="us-east-1",
             **connector_fields,
+        )
+        # What the backend answers for a role source fetched with temporaryCredentials.
+        answer = {
+            "type": "featurestoreS3ConnectorDTO",
+            "storageConnectorType": "S3",
+            "id": 1,
+            "name": "s3",
+            "featurestoreId": 1,
+            "bucket": "landing",
+            "region": "us-east-1",
+            "iamRole": "arn:aws:iam::123456789012:role/r",
+            "accessKey": "ak",
+            "secretKey": "sk",
+            "sessionToken": "st",
+            **{
+                "".join(
+                    w if i == 0 else w.capitalize()
+                    for i, w in enumerate(k.split("_"))
+                ): v
+                for k, v in connector_fields.items()
+            },
+        }
+        get = mocker.patch(
+            "hsfs.core.storage_connector_api.StorageConnectorApi._get_response",
+            return_value=answer,
         )
         engine = DeltaEngine(
             feature_store_id=1,
@@ -3249,12 +3272,15 @@ class TestDeltaRsStorageOptionsS3:
             spark_session=None,
             spark_context=None,
         )
-        return engine._get_delta_rs_storage_options()
+        options = engine._get_delta_rs_storage_options()
+        get.assert_called_once_with(1, "s3")
+        return options
 
     def test_aws_data_source_gets_only_credentials_and_region(self, mocker):
         assert self._options(mocker) == {
             "AWS_ACCESS_KEY_ID": "ak",
             "AWS_SECRET_ACCESS_KEY": "sk",
+            "AWS_SESSION_TOKEN": "st",
             "AWS_REGION": "us-east-1",
         }
 

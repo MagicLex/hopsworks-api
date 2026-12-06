@@ -962,6 +962,9 @@ class DeltaEngine:
         if connector is None or connector.type == sc.StorageConnector.HOPSFS:
             return {}
         if connector.type == sc.StorageConnector.S3:
+            # The connector a save leaves on the feature group has no session
+            # credentials: a role source gets them only from a fetch.
+            connector._refetch()
             opts = {}
             if connector.access_key:
                 opts["AWS_ACCESS_KEY_ID"] = connector.access_key
