@@ -66,6 +66,12 @@ RECORDED = {
         "an exception: 404 Client Error: Not Found for url: "
         "https://example.atlassian.net/rest/api/space?next=true&limit=5&start=5"
     ),
+    # Localhost turn 2026-12-07 13:09:49Z, Supabase source main_db (HABLE-393).
+    "postgres-rls-recursion": (
+        "Could not preview data source 'main_db': Schema fetch failed for table "
+        "'users' on data source 'main_db':\ninfinite recursion detected in "
+        'policy for relation "users". Detail: Failed'
+    ),
 }
 
 

@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, Any
 
 import click
 from click.core import ParameterSource
-from hopsworks.cli import output, rest_endpoint, session
+from hopsworks.cli import causes, output, rest_endpoint, session
 from hopsworks.cli.commands import fg as fg_cmd
 from hopsworks.cli.commands import job as job_cmd
 from hopsworks.cli.commands.files import makedirs
@@ -2971,7 +2971,9 @@ def _read_target(table: str | None, ds: Any, name: str) -> str:
         "is in several schemas. Required for every connector type unless the "
         "data source already names one; list them with `hops datasource tables`. "
         "Repeat it to preview several tables in one call: a CRM (but Google "
-        "Analytics), Google Sheets or REST source fetches them with one job."
+        "Analytics), Google Sheets or REST source fetches them with one job; "
+        "any other source reads each on its own, and a table that fails shows "
+        "its error while the rest are still read."
     ),
 )
 @click.option(
@@ -3004,7 +3006,10 @@ def connector_preview(
 
     With --json, one table prints {"features": [{"name", "type"}], "preview":
     [{column: value}]}; several tables print that same object under each
-    table's name: {"<table>": {"features": [...], "preview": [...]}}.
+    table's name: {"<table>": {"features": [...], "preview": [...]}}. A
+    table that failed holds {"error": ..., "cause": ...} instead, the other
+    tables are still read, and the exit code is 1. A failure of the whole
+    command prints that error object alone.
 
     \f
     Args:
@@ -3054,16 +3059,17 @@ def connector_preview(
             (table, _resolve_table(copy.copy(ds), table, database, listed))
             for table in tables
         ]
+    if len(reads) > 1 and not _batch_fetches(ds):
+        _preview_each(name, reads, listed, limit)
+        return
     try:
         datas = _read_previews(ds, [read for _, read in reads])
     except Exception as exc:  # noqa: BLE001
         hint = _unlisted_hint(reads, listed) if tables else ""
-        reason = str(exc).rstrip()
-        if hint and not reason.endswith("."):
-            reason += "."
-        raise click.ClickException(
-            f"Could not preview data source '{name}': {reason}{hint}"
-        ) from exc
+        message = f"Could not preview data source '{name}': {_reason(exc, hint)}"
+        if output.JSON_MODE:
+            output.print_json(_error_entry(message))
+        raise click.ClickException(message) from exc
     shown = [
         _show_preview(name, table, read, data, limit, len(reads) > 1)
         for (table, read), data in zip(reads, datas, strict=True)
@@ -3095,6 +3101,64 @@ def _batch_fetches(ds: Any) -> bool:
     return kind == StorageConnector.CRM and getattr(crm, "value", crm) != (
         CRMSource.GOOGLE_ANALYTICS.value
     )
+
+
+def _reason(exc: BaseException, hint: str) -> str:
+    """A read's failure text, with the listed-tables hint after it."""
+    reason = str(exc).rstrip()
+    if hint and not reason.endswith("."):
+        reason += "."
+    return reason + hint
+
+
+def _error_entry(message: str) -> dict:
+    """The JSON of a failed read: its text and the Cause line's text, if any."""
+    return {"error": message, "cause": causes.cause(message)}
+
+
+def _preview_each(name: str, reads: list, listed: list, limit: int) -> None:
+    """Preview several tables of a source that reads them one by one.
+
+    A failed table gets its error and Cause in place of rows, and the other
+    tables are still read. The second table to fail with the same text stops
+    the reads: the rest get that text too, unread (a refused login or an
+    unreachable host fails every table alike). Exits non-zero when any failed.
+    """
+    shown: dict[str, dict] = {}
+    failed: list[str] = []
+    seen: dict[str, int] = {}
+    stopped: str | None = None
+    for table, read in reads:
+        target = _read_target(table, read, name)
+        if stopped is not None:
+            entry = _error_entry(stopped)
+            entry["error"] = f"Not read: two tables before it failed with: {stopped}"
+        else:
+            try:
+                data = read.get_data()
+            except Exception as exc:  # noqa: BLE001
+                reason = _reason(exc, _unlisted_hint([(table, read)], listed))
+                entry = _error_entry(reason)
+                seen[reason] = seen.get(reason, 0) + 1
+                if seen[reason] >= 2:
+                    stopped = reason
+            else:
+                shown[target] = _show_preview(name, table, read, data, limit, True)
+                continue
+        shown[target] = entry
+        failed.append(target)
+        if not output.JSON_MODE:
+            click.echo(f"\n{target}")
+            click.echo(f"Error: {entry['error']}")
+            if entry["cause"]:
+                click.echo(f"Cause: {entry['cause']}")
+    if output.JSON_MODE:
+        output.print_json(shown)
+    if failed:
+        raise click.ClickException(
+            f"{len(failed)} of {len(reads)} tables of '{name}' failed: "
+            + ", ".join(failed)
+        )
 
 
 def _read_previews(ds: Any, reads: list[Any]) -> list[Any]:

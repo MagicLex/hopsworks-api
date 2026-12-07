@@ -84,6 +84,14 @@ CAUSES: tuple[Cause, ...] = (
         "wrong for this API. Check the endpoint against the API's "
         "documentation.",
     ),
+    Cause(
+        "postgres-rls-recursion",
+        re.compile(r"infinite recursion detected in policy for relation"),
+        "the data source's database",
+        "A row-level security policy on this table refers to itself. The "
+        "table's owner fixes the policy in the database; the read-only login "
+        "is not the cause.",
+    ),
 )
 
 

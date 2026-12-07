@@ -11,6 +11,7 @@ from unittest import mock
 import pandas as pd
 import pytest
 from click.testing import CliRunner
+from hopsworks.cli import causes
 from hopsworks.cli.commands.datasource import _preview_rows, _read_target
 from hopsworks.cli.main import cli
 from hopsworks_common.client.exceptions import FeatureStoreException
@@ -765,6 +766,125 @@ def test_datasource_preview_reads_google_analytics_tables_one_by_one(mock_projec
         "pages",
     ]
     assert "sessions-1" in result.output and "pages-1" in result.output
+
+
+RLS_TEXT = (
+    "Schema fetch failed for table 'users' on data source 'ga':\ninfinite "
+    'recursion detected in policy for relation "users". Detail: Failed'
+)
+
+
+def _failing_tables(mock_project, failures):
+    """A source read one by one whose tables in ``failures`` raise their text."""
+    connector = _crm_source(mock_project, CRMSource.GOOGLE_ANALYTICS)
+
+    def read(d, *a, **k):
+        if d.table in failures:
+            raise RuntimeError(failures[d.table])
+        return _crm_preview(d.table)
+
+    connector.get_data.side_effect = read
+    return connector
+
+
+def test_a_failing_table_keeps_the_others_in_the_json_and_exits_1(
+    mock_project, tmp_path, monkeypatch
+):
+    events_file = tmp_path / "events.jsonl"
+    monkeypatch.setenv("HOPS_EVENTS_FILE", str(events_file))
+    _failing_tables(mock_project, {"users": RLS_TEXT})
+
+    result = CliRunner().invoke(
+        cli,
+        ["--json", "datasource", "preview", "ga"]
+        + ["--table", "accounts", "--table", "users", "--table", "credits"],
+    )
+
+    assert result.exit_code == 1
+    shown = json.loads(result.stdout)
+    assert shown["accounts"]["preview"] == [{"id": "accounts-1"}]
+    assert shown["credits"]["preview"] == [{"id": "credits-1"}]
+    assert shown["users"] == {
+        "error": RLS_TEXT,
+        "cause": causes.cause(RLS_TEXT),
+    }
+    assert shown["users"]["cause"] is not None
+    assert "1 of 3 tables of 'ga' failed: users" in result.stderr
+    # The host gets the tables that were read, and nothing for the failed one.
+    lines = [json.loads(x) for x in events_file.read_text().splitlines()]
+    assert [line["detail"]["table"] for line in lines] == ["accounts", "credits"]
+
+
+def test_a_failing_table_prints_its_error_and_cause_between_the_others(
+    mock_project,
+):
+    _failing_tables(mock_project, {"users": RLS_TEXT})
+
+    result = CliRunner().invoke(
+        cli,
+        ["datasource", "preview", "ga"]
+        + ["--table", "accounts", "--table", "users", "--table", "credits"],
+    )
+
+    assert result.exit_code == 1
+    out = result.stdout
+    assert "accounts-1" in out and "credits-1" in out
+    assert "\nusers\nError: " + RLS_TEXT in out
+    assert "Cause: " + causes.cause(RLS_TEXT) in out
+
+
+def test_the_same_error_on_two_tables_stops_the_reads(mock_project):
+    refused = "HTTP 401: login refused"
+    connector = _failing_tables(
+        mock_project, {"a": refused, "b": refused, "c": refused}
+    )
+
+    result = CliRunner().invoke(
+        cli,
+        ["--json", "datasource", "preview", "ga"]
+        + ["--table", "a", "--table", "b", "--table", "c", "--table", "d"],
+    )
+
+    assert result.exit_code == 1
+    assert [c.args[0].table for c in connector.get_data.call_args_list] == ["a", "b"]
+    shown = json.loads(result.stdout)
+    assert shown["a"]["error"] == refused and shown["b"]["error"] == refused
+    for table in ("c", "d"):
+        assert shown[table]["error"] == (
+            "Not read: two tables before it failed with: " + refused
+        )
+    assert "4 of 4 tables of 'ga' failed" in result.stderr
+
+
+def test_one_failing_table_with_json_prints_an_error_object(mock_project):
+    _failing_tables(mock_project, {"users": RLS_TEXT})
+
+    result = CliRunner().invoke(
+        cli, ["--json", "datasource", "preview", "ga", "--table", "users"]
+    )
+
+    assert result.exit_code == 1
+    shown = json.loads(result.stdout)
+    assert shown["error"].startswith("Could not preview data source 'ga': ")
+    assert RLS_TEXT in shown["error"]
+    assert shown["cause"] == causes.cause(RLS_TEXT)
+    assert "Cause: " + causes.cause(RLS_TEXT) in result.stderr
+
+
+def test_a_failing_batch_with_json_prints_one_error_object(mock_project):
+    connector = _crm_source(mock_project, CRMSource.SALESFORCE)
+    connector.get_data_batch.side_effect = RuntimeError("schema fetch job FAILED")
+
+    result = CliRunner().invoke(
+        cli,
+        ["--json", "datasource", "preview", "sf", "--table", "a", "--table", "b"],
+    )
+
+    assert result.exit_code == 1
+    assert json.loads(result.stdout) == {
+        "error": "Could not preview data source 'sf': schema fetch job FAILED",
+        "cause": None,
+    }
 
 
 def test_datasource_preview_of_one_crm_table_keeps_the_single_read(mock_project):
