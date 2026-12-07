@@ -188,8 +188,11 @@ pre {
 .failed { border-left: 4px solid var(--danger); }
 
 /* Wider than this, the chart's fixed aspect makes it taller than the screen. */
-.chart { width: 100%; max-width: 56rem; height: auto; display: block; margin-bottom: 0.75rem; }
-.chart text { fill: var(--muted); font-size: 11px; }
+/* A chart keeps at least its drawn width, so its 12 px text never shrinks: a narrow pane scrolls it sideways. */
+.chart-wrap { overflow-x: auto; margin-bottom: 0.75rem; }
+.chart { width: 100%; min-width: 760px; max-width: 56rem; height: auto; display: block; }
+.chart text { fill: var(--muted); font-size: 12px; }
+.chart text.end { fill: var(--text); }
 .chart .grid line { stroke: var(--line); }
 .legend { display: flex; flex-wrap: wrap; gap: 0.75rem; font-size: 0.82rem; margin-bottom: 0.5rem; }
 .legend span { display: inline-flex; align-items: center; gap: 0.35rem; }

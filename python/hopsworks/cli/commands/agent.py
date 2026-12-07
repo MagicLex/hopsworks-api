@@ -12,8 +12,12 @@ agent-only lookup that excludes model-backed deployments.
 
 from __future__ import annotations
 
+import ast
+import importlib.util
 import json
 import os
+import re
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -23,7 +27,7 @@ from hopsworks.cli import output, session
 
 @click.group("agent")
 def agent_group() -> None:
-    """Python agent deployment commands."""
+    """Agents: Python agents served as deployments."""
 
 
 @agent_group.command("list")
@@ -31,6 +35,7 @@ def agent_group() -> None:
 def agent_list(ctx: click.Context) -> None:
     """List every agent deployment in the active project.
 
+    \f
     Args:
         ctx: Click context.
     """
@@ -62,6 +67,7 @@ def agent_list(ctx: click.Context) -> None:
 def agent_info(ctx: click.Context, name: str) -> None:
     """Show details for a single agent.
 
+    \f
     Args:
         ctx: Click context.
         name: Agent name.
@@ -98,7 +104,8 @@ def agent_info(ctx: click.Context, name: str) -> None:
     help="Local requirements.txt to install into the agent environment.",
 )
 @click.option(
-    "--environment",
+    "--env",
+    "environment",
     help="Python environment name; defaults to the agent name.",
 )
 @click.option(
@@ -154,16 +161,17 @@ def agent_create(
 ) -> None:
     """Create (or update) an agent from a local script or package.
 
-    ``ENTRY`` is a ``.py`` file or a directory containing ``pyproject.toml``.
+    `ENTRY` is a `.py` file or a directory containing `pyproject.toml`.
     On re-runs, the latest code is uploaded and the deployment's predictor is
-    rewritten; the running state is left untouched (use ``start`` or invoke
-    ``restart`` via the SDK to roll a running agent onto new code).
+    rewritten; the running state is left untouched (use `start` or invoke
+    `restart` via the SDK to roll a running agent onto new code).
 
+    \f
     Args:
         ctx: Click context.
         entry: Local path to script or package.
-        name: Agent name; defaults to the basename of ``entry``.
-        requirements: Optional ``requirements.txt`` path.
+        name: Agent name; defaults to the basename of `entry`.
+        requirements: Optional `requirements.txt` path.
         environment: Python environment name.
         upload_dir: HopsFS upload directory.
         description: Description string.
@@ -173,74 +181,104 @@ def agent_create(
         public_card: Whether the Agent Card is readable without a credential.
     """
     ms = _get_model_serving(ctx)
+    # The SDK warns with the backend's notice; it is printed once, on the success line.
+    caught: list[warnings.WarningMessage] = []
     try:
-        agent = ms.deploy_agent(
-            entry=entry,
-            name=name,
-            requirements=requirements,
-            environment=environment,
-            upload_dir=upload_dir,
-            description=description,
-            resources=_memory_limit(memory),
-            framework=framework,
-            chat_config=chat_contract,
-            public_card=public_card,
-        )
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            agent = ms.deploy_agent(
+                entry=entry,
+                name=name,
+                requirements=requirements,
+                environment=environment,
+                upload_dir=upload_dir,
+                description=description,
+                resources=_memory_limit(memory),
+                framework=framework,
+                chat_config=chat_contract,
+                public_card=public_card,
+            )
     except Exception as exc:  # noqa: BLE001
-        raise click.ClickException(f"Agent create failed: {exc}") from exc
+        _show_warnings(caught, None)
+        raise click.ClickException(
+            f"Could not create agent '{name or entry}': {exc}"
+        ) from exc
 
-    output.success("✓ Created agent %s", getattr(agent, "name", name or entry))
+    notice = getattr(agent, "_notice", None)
+    notice = notice if isinstance(notice, str) and notice else None
+    _show_warnings(caught, notice)
+    created = getattr(agent, "name", name or entry)
+    if notice:
+        output.success("✓ Created agent %s. %s", created, notice)
+    else:
+        output.success("✓ Created agent %s", created)
 
 
 @agent_group.command("start")
 @click.argument("name")
 @click.option(
-    "--wait",
+    "--wait/--no-wait",
+    default=True,
+    show_default=True,
+    help="Wait until the agent is RUNNING.",
+)
+@click.option(
+    "--timeout",
     type=int,
     default=600,
     show_default=True,
-    help="Seconds to wait for RUNNING.",
+    help="Seconds to wait.",
 )
 @click.pass_context
-def agent_start(ctx: click.Context, name: str, wait: int) -> None:
+def agent_start(ctx: click.Context, name: str, wait: bool, timeout: int) -> None:
     """Start an agent and optionally wait for the RUNNING state.
 
+    \f
     Args:
         ctx: Click context.
         name: Agent name.
-        wait: Seconds to wait for the agent to become RUNNING.
+        wait: Whether to wait for RUNNING.
+        timeout: Seconds to wait.
     """
     agent = _get_agent(ctx, name)
     try:
-        agent.start(await_running=wait)
+        agent.start(await_running=timeout if wait else 0)
     except Exception as exc:  # noqa: BLE001
-        raise click.ClickException(f"Start failed: {exc}") from exc
+        raise click.ClickException(f"Could not start agent '{name}': {exc}") from exc
     output.success("✓ Started agent %s", name)
 
 
 @agent_group.command("stop")
 @click.argument("name")
 @click.option(
-    "--wait",
+    "--wait/--no-wait",
+    default=True,
+    show_default=True,
+    help="Wait until the agent is STOPPED.",
+)
+@click.option(
+    "--timeout",
     type=int,
     default=600,
     show_default=True,
-    help="Seconds to wait for STOPPED.",
+    help="Seconds to wait.",
 )
 @click.pass_context
-def agent_stop(ctx: click.Context, name: str, wait: int) -> None:
+def agent_stop(ctx: click.Context, name: str, wait: bool, timeout: int) -> None:
     """Stop a running agent.
 
+    \f
     Args:
         ctx: Click context.
         name: Agent name.
-        wait: Seconds to wait for the agent to stop.
+        wait: Whether to wait for STOPPED.
+        timeout: Seconds to wait.
     """
     agent = _get_agent(ctx, name)
     try:
-        agent.stop(await_stopped=wait)
+        agent.stop(await_stopped=timeout if wait else 0)
     except Exception as exc:  # noqa: BLE001
-        raise click.ClickException(f"Stop failed: {exc}") from exc
+        raise click.ClickException(f"Could not stop agent '{name}': {exc}") from exc
     output.success("✓ Stopped agent %s", name)
 
 
@@ -262,6 +300,7 @@ def agent_query(
 ) -> None:
     """Send a request to a running agent.
 
+    \f
     Args:
         ctx: Click context.
         name: Agent name.
@@ -282,7 +321,7 @@ def agent_query(
     try:
         response = agent.predict(data=payload)
     except Exception as exc:  # noqa: BLE001
-        raise click.ClickException(f"Query failed: {exc}") from exc
+        raise click.ClickException(f"Could not query agent '{name}': {exc}") from exc
 
     if output.JSON_MODE:
         output.print_json(response)
@@ -314,6 +353,11 @@ def agent_query(
 )
 @click.option("--since", help="ISO-8601 lower bound on log timestamp.")
 @click.option("--until", help="ISO-8601 upper bound on log timestamp.")
+@click.option(
+    "--previous",
+    is_flag=True,
+    help="Read the previous, terminated container: the crash of a predictor that restarted.",
+)
 @click.option(
     "-f",
     "--follow",
@@ -353,6 +397,7 @@ def agent_logs(
     source: str,
     since: str | None,
     until: str | None,
+    previous: bool,
     follow: bool,
     interval: float,
     download: bool,
@@ -360,18 +405,20 @@ def agent_logs(
 ) -> None:
     """Read or follow logs from an agent component.
 
+    \f
     Args:
         ctx: Click context.
         name: Agent name.
-        component: Component to query (e.g. ``predictor``, ``transformer``).
+        component: Component to query (e.g. `predictor`, `transformer`).
         tail: Number of lines.
-        source: ``kubernetes`` or ``opensearch`` (deprecated).
+        source: `kubernetes` or `opensearch` (deprecated).
         since: ISO-8601 lower bound on log timestamp.
         until: ISO-8601 upper bound on log timestamp.
+        previous: Read the previous, terminated container.
         follow: Stream new lines instead of returning a one-shot tail.
         interval: Seconds between polls when following.
         download: Download the HopsFS log archives instead of reading pods.
-        log_dir: With ``--download``, the directory to download into.
+        log_dir: With `--download`, the directory to download into.
     """
     agent = _get_agent(ctx, name)
 
@@ -390,7 +437,9 @@ def agent_logs(
                 os.makedirs(path, exist_ok=True)
             local_paths = agent.download_logs(path=path)
         except Exception as exc:  # noqa: BLE001
-            raise click.ClickException(f"Log download failed: {exc}") from exc
+            raise click.ClickException(
+                f"Could not download the logs of agent '{name}': {exc}"
+            ) from exc
         if output.JSON_MODE:
             output.print_json({"paths": local_paths})
             return
@@ -398,6 +447,8 @@ def agent_logs(
             click.echo(local_path)
         return
 
+    if follow and previous:
+        raise click.UsageError("--previous cannot be combined with --follow.")
     if follow:
         try:
             for chunk in agent.tail_logs(
@@ -410,7 +461,9 @@ def agent_logs(
         except KeyboardInterrupt:
             return
         except Exception as exc:  # noqa: BLE001
-            raise click.ClickException(f"Log follow failed: {exc}") from exc
+            raise click.ClickException(
+                f"Could not follow the logs of agent '{name}': {exc}"
+            ) from exc
         return
 
     try:
@@ -420,11 +473,19 @@ def agent_logs(
             source=source,
             since=since,
             until=until,
+            previous=previous,
         )
     except Exception as exc:  # noqa: BLE001
-        raise click.ClickException(f"Log fetch failed: {exc}") from exc
+        raise click.ClickException(
+            f"Could not read the logs of agent '{name}': {exc}"
+        ) from exc
     if output.JSON_MODE:
         output.print_json({"component": component, "logs": text})
+        return
+    if not text and not previous:
+        click.echo(
+            "<no logs> (a restarted container starts empty: --previous reads the last one)"
+        )
         return
     click.echo(text or "<no logs>")
 
@@ -437,20 +498,666 @@ def agent_logs(
 def agent_delete(ctx: click.Context, name: str, yes: bool, force: bool) -> None:
     """Delete an agent deployment.
 
+    \f
     Args:
         ctx: Click context.
         name: Agent name.
         yes: Skip confirmation when True.
-        force: Pass ``force=True`` to the SDK (stops the agent first if running).
+        force: Pass `force=True` to the SDK (stops the agent first if running).
     """
     agent = _get_agent(ctx, name)
-    if not yes and not output.JSON_MODE:
-        click.confirm(f"Delete agent '{name}'?", abort=True)
+    if not yes:
+        output.confirm(f"Delete agent '{name}'?")
     try:
         agent.delete(force=force)
     except Exception as exc:  # noqa: BLE001
-        raise click.ClickException(f"Delete failed: {exc}") from exc
+        raise click.ClickException(f"Could not delete agent '{name}': {exc}") from exc
     output.success("✓ Deleted agent %s", name)
+
+
+def _show_warnings(caught: list[warnings.WarningMessage], skip: str | None) -> None:
+    """Show the warnings caught around an SDK call, except the one whose text is ``skip``."""
+    for w in caught:
+        if str(w.message) != skip:
+            warnings.showwarning(w.message, w.category, w.filename, w.lineno)
+
+
+# USD per million tokens (input, output), as of _PRICES_AS_OF.
+_PRICES_AS_OF = "2026-11-04"
+_PRICES = {
+    "claude-sonnet-5-5": (2.00, 10.00),
+    "claude-sonnet-4-5": (3.00, 15.00),
+}
+_SUPPORTED_PROVIDERS = ("anthropic",)
+_DEFAULT_MODEL = "anthropic/claude-sonnet-5-5"
+_OWN_KEY = "Pass --key-secret <secret> to call the provider with your own key."
+_AGENT_NAME = re.compile(r"[A-Za-z][A-Za-z0-9]*")
+_PY_CASTS = {
+    "int": "int",
+    "bigint": "int",
+    "smallint": "int",
+    "tinyint": "int",
+    "float": "float",
+    "double": "float",
+    "decimal": "float",
+}
+
+
+@agent_group.command("init")
+@click.argument("name")
+@click.option(
+    "--reads",
+    "reads",
+    multiple=True,
+    required=True,
+    metavar="FG[:VERSION]",
+    help="A feature group the agent answers from; repeat it or comma-separate. "
+    "The latest version when none is given.",
+)
+@click.option(
+    "--search",
+    "search",
+    metavar="FG[:VERSION]",
+    help="An embedding feature group for a search tool (up to 10 neighbours).",
+)
+@click.option(
+    "--model",
+    help="The LLM, anthropic/claude-sonnet-5-5 by default: anthropic/<model>, or through "
+    "the gateway one of its External models or `default`.",
+)
+@click.option(
+    "--key-secret",
+    help="Call the provider with your own key, held in this Hopsworks secret, instead "
+    "of the project's LLM gateway. Check it with `hops secrets list`.",
+)
+@click.option(
+    "--force", is_flag=True, help="Overwrite agents/NAME/agent.py if it exists."
+)
+@click.pass_context
+def agent_init(
+    ctx: click.Context,
+    name: str,
+    reads: tuple[str, ...],
+    search: str | None,
+    model: str | None,
+    key_secret: str | None,
+    force: bool,
+) -> None:
+    """Write agents/NAME/agent.py: a traced agent over feature groups.
+
+    The script is an `AgentApp` that calls the LLM with tools: per feature
+    group a bounded Trino aggregate (50 rows at most) and, when the group has
+    a primary key and an online store, a primary-key lookup. The system prompt
+    names the groups and their columns. Edit the prompt and tools, then deploy
+    with the hint printed at the end. Nothing is deployed here.
+
+    The agent calls the model through the project's LLM gateway, with the
+    project's API key Hopsworks sets in the deployment: no provider key. Init
+    refuses when `hops llm gateway status` does not show `Access: on`, and says
+    why. With --key-secret it calls the provider with the key in that secret.
+
+    \f
+    Args:
+        ctx: Click context.
+        name: Agent name: a letter first, then letters and digits.
+        reads: Feature groups, `name` or `name:version`.
+        search: An embedding feature group, `name` or `name:version`.
+        model: `provider/model`, or a gateway model name.
+        key_secret: Secret name holding the user's own provider key.
+        force: Overwrite an existing script.
+    """
+    if not _AGENT_NAME.fullmatch(name):
+        raise click.BadParameter(
+            "Use a letter first, then letters and digits.", param_hint="NAME"
+        )
+    model = model or _DEFAULT_MODEL
+    target = Path("agents") / name / "agent.py"
+    if target.exists() and not force:
+        raise click.ClickException(
+            f"{target} already exists. Pass --force to overwrite it."
+        )
+    gateway = False
+    if key_secret:
+        provider, _, model_name = model.partition("/")
+        if provider not in _SUPPORTED_PROVIDERS or not model_name:
+            raise click.BadParameter(
+                f"Use anthropic/<model>; got '{model}'.", param_hint="--model"
+            )
+    else:
+        model_name = _gateway_model(ctx, model)
+        gateway = True
+
+    from hopsworks.cli.commands import fg as fg_commands  # noqa: PLC0415
+
+    groups = [
+        _read_group(ctx, fg_commands, ref, search=False) for ref in _split_refs(reads)
+    ]
+    search_group = None
+    if search:
+        if importlib.util.find_spec("hopsworks_agents.embed") is None:
+            raise click.ClickException(
+                "Search needs the embedding endpoint (hopsworks_agents.embed), "
+                "which this install does not have. Run without --search."
+            )
+        search_group = _read_group(ctx, fg_commands, search, search=True)
+
+    code = _render_agent(
+        name, model_name, key_secret, gateway, groups, search_group
+    )
+    ast.parse(code)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(code, encoding="utf-8")
+
+    tools = [t["name"] for t in _tool_specs(groups, search_group)]
+    if output.JSON_MODE:
+        output.print_json(
+            {
+                "path": str(target),
+                "tools": tools,
+                "model": model_name if gateway else model,
+                "llm": "gateway" if gateway else "secret",
+            }
+        )
+        return
+    output.success("✓ Wrote %s", target)
+    click.echo("Tools: " + ", ".join(tools))
+    if gateway:
+        click.echo(f"LLM: {model_name} through the project's LLM gateway")
+    else:
+        click.echo(f"LLM: {model} with the key in secret {key_secret}")
+    click.echo(_deploy_hint(name, target, model_name, search_group))
+
+
+def _gateway_model(ctx: click.Context, model: str) -> str:
+    """The gateway's name for `model`, once the project's LLM gateway is on with an Anthropic base URL.
+
+    The URL is not returned: the agent reads the one Hopsworks sets in its workload.
+    """
+    from hopsworks.cli.commands import llm  # noqa: PLC0415
+
+    try:
+        state = llm._gateway_state(llm._login(ctx))
+    except click.ClickException as exc:
+        # from None: the message already says why, and main would swap it for the cause's.
+        raise click.ClickException(f"{exc.message} {_OWN_KEY}") from None
+    if state["access"] != "on":
+        why = state["message"] or (
+            "Hopsworks could not read it; run `hops llm gateway status` again."
+        )
+        raise click.ClickException(
+            f"The project's LLM gateway access is {state['access']}: {why} {_OWN_KEY}"
+        )
+    if not state["baseUrls"]["anthropic"]:
+        raise click.ClickException(
+            f"The project's LLM gateway shows no Anthropic base URL. {_OWN_KEY}"
+        )
+    names = state["externalModels"]
+    choices = names + (["default"] if state["defaultRoutable"] else [])
+    if model in choices:
+        return model
+    provider, _, bare = model.partition("/")
+    matches = [
+        n
+        for n in names
+        if n.partition("/")[2] == bare and n.partition("/")[0].endswith(provider)
+    ]
+    if len(matches) == 1:
+        return matches[0]
+    raise click.BadParameter(
+        f"The project's LLM gateway has no model '{model}'. Pass one of: "
+        f"{', '.join(choices) or 'none'}. {_OWN_KEY}",
+        param_hint="--model",
+    )
+
+
+def _split_refs(values: tuple[str, ...]) -> list[str]:
+    return [r.strip() for v in values for r in v.split(",") if r.strip()]
+
+
+def _read_group(ctx: click.Context, fg_commands: Any, ref: str, search: bool) -> dict:
+    """What the script needs of one feature group, read with the SDK."""
+    fg_name, _, raw_version = ref.partition(":")
+    try:
+        version = int(raw_version) if raw_version else None
+    except ValueError:
+        raise click.BadParameter(
+            f"Version of '{fg_name}' must be a number.", param_hint="--reads"
+        ) from None
+    fg = fg_commands._get_fg(ctx, fg_name, version)
+    own_id = session.get_feature_store(ctx).id
+    if getattr(fg, "feature_store_id", own_id) != own_id:
+        raise click.ClickException(
+            f"Feature group '{fg.name}' is in the shared feature store "
+            f"'{getattr(fg, 'feature_store_name', None) or fg.feature_store_id}', "
+            "not this project's own. An agent reads its own store only: "
+            "copy the group into this project first."
+        )
+    features = getattr(fg, "features", []) or []
+    group = {
+        "name": fg.name,
+        "version": fg.version,
+        "description": output.first_line(getattr(fg, "description", ""), ""),
+        "columns": [(f.name, f.type) for f in features],
+        "primary_key": list(getattr(fg, "primary_key", []) or []),
+        "online": bool(getattr(fg, "online_enabled", False)),
+        "external": fg_commands._fg_type_label(fg) == "external",
+        "sample": None,
+        "embeddings": [],
+    }
+    if search:
+        index = getattr(fg, "embedding_index", None)
+        if index is None:
+            raise click.ClickException(
+                f"Feature group '{fg.name}' has no embedding index: pass an embedding group to --search."
+            )
+        group["embeddings"] = [e.name for e in index.get_embeddings()]
+        return group
+    if group["external"]:
+        group["ingest"] = fg_commands._ingest_command(fg)
+        try:
+            rows = fg.read(dataframe_type="pandas", limit=_EXTERNAL_ROWS + 1)
+        except Exception as exc:  # noqa: BLE001 - the generated tool reads the same way
+            raise click.ClickException(
+                f"Could not read the external feature group '{fg.name}': {exc}"
+            ) from exc
+        if len(rows) > _EXTERNAL_ROWS:
+            raise click.ClickException(
+                f"{fg.name} v{fg.version} has more than {_EXTERNAL_ROWS:,} rows and is an "
+                "external feature group: an agent cannot load it per question. Copy it "
+                f"into a table first: `{group['ingest']}`, then pass the ingested group "
+                "to --reads."
+            )
+        group["sample"] = rows.head(3).to_dict(orient="records")
+        return group
+    try:
+        rows = fg.select_all().show(3)
+        group["sample"] = rows.head(3).to_dict(orient="records")
+    except Exception as exc:  # noqa: BLE001 - a preview is a convenience, not a gate
+        output.warn(
+            "Could not preview %s: %s. Its suggested prompts are generic.", fg.name, exc
+        )
+    return group
+
+
+def _table(group: dict) -> str:
+    return f"{group['name']}_{group['version']}"
+
+
+def _tool_specs(groups: list[dict], search_group: dict | None) -> list[dict]:
+    """The Anthropic tool definitions, in the order the script lists them."""
+    specs = []
+    for g in groups:
+        if g["external"]:
+            specs.append(_external_spec(g))
+            continue
+        specs.append(
+            {
+                "name": f"aggregate_{g['name']}",
+                "description": f"Run one Trino SELECT on {_table(g)} for counts, sums, "
+                f"averages or top-k. At most {_MAX_ROWS} rows come back.",
+                "input_schema": {
+                    "type": "object",
+                    "properties": {
+                        "sql": {
+                            "type": "string",
+                            "description": f"A SELECT reading {_table(g)}, Trino dialect.",
+                        }
+                    },
+                    "required": ["sql"],
+                },
+            }
+        )
+        if _has_lookup(g):
+            specs.append(
+                {
+                    "name": f"lookup_{g['name']}",
+                    "description": f"Read the rows of {g['name']} for one primary key, "
+                    "from the online store.",
+                    "input_schema": {
+                        "type": "object",
+                        "properties": {
+                            pk: {"type": "string", "description": f"Value of {pk}."}
+                            for pk in g["primary_key"]
+                        },
+                        "required": g["primary_key"],
+                    },
+                }
+            )
+    if search_group:
+        specs.append(
+            {
+                "name": "search",
+                "description": f"Find the rows of {search_group['name']} closest in "
+                "meaning to a text query.",
+                "input_schema": {
+                    "type": "object",
+                    "properties": {
+                        "query": {"type": "string"},
+                        "k": {
+                            "type": "integer",
+                            "description": "Rows to return, 1 to 10.",
+                        },
+                    },
+                    "required": ["query"],
+                },
+            }
+        )
+    return specs
+
+
+def _external_spec(group: dict) -> dict:
+    """The tool over an external feature group: a structured read, since it has no SQL table."""
+    names = [c for c, _ in group["columns"]]
+    column = {"type": "string", "enum": names}
+    return {
+        "name": f"aggregate_{group['name']}",
+        "description": f"Read {_table(group)}, an external feature group, for rows, "
+        "counts, sums, averages or top-k. Filters, grouping and metrics are applied to "
+        "the rows read from the group through the Hopsworks Query Service, all of "
+        f"them, so the numbers are exact: a group past {_EXTERNAL_ROWS:,} rows is "
+        f"refused, never truncated. The rows were read at most 10 minutes ago. At most "
+        f"{_MAX_ROWS} rows come back. Columns: "
+        + ", ".join(f"{c} ({t})" for c, t in group["columns"])
+        + ".",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "columns": {
+                    "type": "array",
+                    "items": column,
+                    "description": "Columns of the rows to return; all when left out. "
+                    "Not used with group_by or metrics.",
+                },
+                "filters": {
+                    "type": "array",
+                    "description": "Conditions a row must meet, all of them (AND).",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "column": column,
+                            "op": {"type": "string", "enum": _EXTERNAL_OPS},
+                            "value": {
+                                "description": "The value to compare with; a list "
+                                "of values for `in`."
+                            },
+                        },
+                        "required": ["column", "op", "value"],
+                    },
+                },
+                "group_by": {
+                    "type": "array",
+                    "items": column,
+                    "description": "Columns to group the rows by.",
+                },
+                "metrics": {
+                    "type": "array",
+                    "description": "One value per group, or over all rows without "
+                    "group_by, returned as <fn>_<column>. `count` with no column "
+                    "counts rows, returned as `count`.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "column": column,
+                            "fn": {"type": "string", "enum": _EXTERNAL_METRICS},
+                        },
+                        "required": ["fn"],
+                    },
+                },
+                "order_by": {
+                    "type": "array",
+                    "description": "Sort keys, first one first: a returned column "
+                    "or metric name.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "column": {"type": "string"},
+                            "descending": {"type": "boolean"},
+                        },
+                        "required": ["column"],
+                    },
+                },
+                "limit": {
+                    "type": "integer",
+                    "description": f"Rows to return, 1 to {_MAX_ROWS}.",
+                },
+            },
+        },
+    }
+
+
+_MAX_ROWS = 50
+
+# The most rows of an external feature group an agent reads to answer from.
+_EXTERNAL_ROWS = 100_000
+
+# What the external group tool accepts: the keys of OPS and METRICS in agent_init_rows.py.tmpl.
+_EXTERNAL_OPS = ["==", "!=", ">", ">=", "<", "<=", "in"]
+_EXTERNAL_METRICS = ["count", "sum", "avg", "min", "max", "count_distinct"]
+
+
+def _has_lookup(group: dict) -> bool:
+    return bool(group["online"] and group["primary_key"])
+
+
+# The generated agent's gateway check. Hopsworks sets both variables in the project's
+# deployments, jobs, apps and Jupyter while its LLM gateway is on; the URL is a cluster
+# address, so the script never carries one of its own.
+GATEWAY_SETTINGS = """\
+# The project's LLM gateway URL and API key, which Hopsworks sets in the workload.
+_missing = [
+    v for v in ("HOPSWORKS_LLM_ANTHROPIC_BASE_URL", "SERVING_API_KEY") if not os.environ.get(v)
+]
+if _missing:
+    raise RuntimeError(
+        f"{' and '.join(_missing)} not set. Hopsworks sets the LLM gateway variables in "
+        "the project's deployments, jobs, apps and Jupyter while its access is on: "
+        "see `hops llm gateway status`."
+    )"""
+
+
+def _render_agent(
+    name: str,
+    model_name: str,
+    key_secret: str | None,
+    gateway: bool,
+    groups: list[dict],
+    search_group: dict | None,
+) -> str:
+    from hopsworks.cli import scaffold  # noqa: PLC0415
+
+    template = scaffold.load_template("agent_init.py.tmpl")
+    tool_code, imports = "", ""
+    if any(g["external"] for g in groups):
+        imports = "import threading\nimport time\n\nimport pandas as pd\n"
+        tool_code = _fill(
+            scaffold.load_template("agent_init_rows.py.tmpl"),
+            BOUND=str(_EXTERNAL_ROWS),
+        )
+    for g in groups:
+        types = dict(g["columns"])
+        casts = {
+            pk: _PY_CASTS.get(str(types.get(pk, "")).split("(")[0].lower(), "str")
+            for pk in g["primary_key"]
+        }
+        lookup = ""
+        if _has_lookup(g):
+            lookup = _fill(
+                scaffold.load_template("agent_init_lookup.py.tmpl"),
+                FN=g["name"],
+                CASTS="{"
+                + ", ".join(f"{json.dumps(k)}: {v}" for k, v in casts.items())
+                + "}",
+            )
+        tool_code += _fill(
+            scaffold.load_template(
+                "agent_init_external.py.tmpl"
+                if g["external"]
+                else "agent_init_group.py.tmpl"
+            ),
+            FN=g["name"],
+            FG=json.dumps(g["name"]),
+            VERSION=str(g["version"]),
+            TABLE=json.dumps(_table(g)),
+            INGEST=json.dumps(g.get("ingest", "")),
+            LOOKUP=lookup,
+        )
+    if search_group:
+        imports += "from hopsworks_agents.embed import embed_query\n"
+        tool_code += _fill(
+            scaffold.load_template("agent_init_search.py.tmpl"),
+            FG=json.dumps(search_group["name"]),
+            VERSION=str(search_group["version"]),
+            SKIP=json.dumps(search_group["embeddings"]),
+        )
+    specs = _tool_specs(groups, search_group)
+    handler_map = (
+        "{\n" + "".join(f'    "{s["name"]}": {s["name"]},\n' for s in specs) + "}"
+    )
+    return _fill(
+        template,
+        NAME=json.dumps(name),
+        NAME_TEXT=name,
+        TABLES=", ".join(_table(g) for g in groups),
+        IMPORTS=imports,
+        PRICE_COMMENT=_price_comment(model_name),
+        MODEL=json.dumps(model_name),
+        LLM_SETTINGS=(
+            GATEWAY_SETTINGS if gateway else f"KEY_SECRET = {json.dumps(key_secret)}"
+        ),
+        LLM_CLIENT=(
+            "client = Anthropic(\n"
+            '    base_url=os.environ["HOPSWORKS_LLM_ANTHROPIC_BASE_URL"],\n'
+            '    api_key=os.environ["SERVING_API_KEY"],\n'
+            ")"
+            if gateway
+            else "client = Anthropic(api_key=hopsworks.get_secrets_api().get(KEY_SECRET))"
+        ),
+        SYSTEM_PROMPT=_system_prompt(name, groups, search_group),
+        DESCRIPTION=json.dumps(
+            f"Answers questions about {', '.join(g['name'] for g in groups)}."
+        ),
+        PROMPTS="[\n"
+        + "".join(f"        {json.dumps(p)},\n" for p in _suggested_prompts(groups))
+        + "    ]",
+        TOOL_CODE=tool_code,
+        TOOL_SCHEMAS=json.dumps(specs, indent=4),
+        TOOL_HANDLERS=handler_map,
+    )
+
+
+def _fill(template: str, **values: str) -> str:
+    for key, value in values.items():
+        template = template.replace(f"@@{key}@@", value)
+    return re.sub(r"\n{4,}", "\n\n\n", template)
+
+
+def _system_prompt(name: str, groups: list[dict], search_group: dict | None) -> str:
+    lines = [
+        f"You are {name}, an assistant that answers questions about the tables below.",
+        "Answer with numbers from tool results only, and say so when the data has none.",
+        f"Every tool returns at most {_MAX_ROWS} rows: aggregate "
+        + ("in the tool call" if any(g["external"] for g in groups) else "in SQL")
+        + " instead of listing.",
+        "",
+    ]
+    for g in groups:
+        lines.append(
+            f"Table {_table(g)} (feature group {g['name']}, version {g['version']})"
+            + (f": {g['description']}" if g["description"] else "")
+        )
+        if g["primary_key"]:
+            lines.append(f"  primary key: {', '.join(g['primary_key'])}")
+        lines.append(f"  columns: {', '.join(f'{c} ({t})' for c, t in g['columns'])}")
+        if g["external"]:
+            lines.append(
+                f"  aggregate_{g['name']} takes columns, filters, group_by, metrics, "
+                "order_by and limit, not SQL"
+            )
+    if search_group:
+        lines.append(
+            f"Search tool: meaning-based lookup in {search_group['name']}; "
+            "cite what it returns. When it answers that search is unavailable, "
+            "say so in your answer and answer without it."
+        )
+    body = "".join(f"        {json.dumps(line)},\n" for line in lines)
+    return '"\\n".join(\n    [\n' + body + "    ]\n)"
+
+
+def _suggested_prompts(groups: list[dict]) -> list[str]:
+    first = groups[0]
+    prompts = [f"How many rows does {first['name']} have?"]
+    sample = (first["sample"] or [None])[0]
+    pk = first["primary_key"][0] if first["primary_key"] else None
+    if sample and pk and _has_lookup(first):
+        prompts.append(f"What do we know about {pk} {sample[pk]}?")
+    other = next(
+        (c for c, _ in first["columns"] if c not in first["primary_key"]), None
+    )
+    if other:
+        prompts.append(f"What are the most common values of {other}?")
+    return prompts
+
+
+def _price(model_name: str) -> tuple[float, float] | None:
+    """The list price of a model, a gateway name such as `hopsable-anthropic/<model>` by its model."""
+    return _PRICES.get(model_name) or _PRICES.get(model_name.partition("/")[2])
+
+
+def _price_comment(model_name: str) -> str:
+    price = _price(model_name)
+    if price:
+        return (
+            f"# Prices, USD per million tokens, as of {_PRICES_AS_OF}: "
+            f"{model_name} input {price[0]:.2f}, output {price[1]:.2f}\n"
+        )
+    return (
+        f"# Prices for {model_name} are not in the CLI's table: take them from "
+        "the provider before deploying.\n"
+    )
+
+
+def _deploy_hint(
+    name: str, target: Path, model_name: str, search_group: dict | None = None
+) -> str:
+    # `hops fg embed delete` refuses while a deployment's description names its group.
+    description = ""
+    if search_group:
+        from hopsworks.cli import embed_run  # noqa: PLC0415
+
+        description = (
+            f'      description="Searches {search_group["name"]}. '
+            f'{embed_run.SEARCH}{search_group["name"]}",\n'
+        )
+        # The search tool embeds each query; its pod reads the embedding settings from its environment.
+        from hopsworks_agents import embed as embed_client  # noqa: PLC0415
+
+        settings = {
+            k: os.environ[k]
+            for k in (embed_client.PROJECT_ENV, embed_client.MODEL_ENV)
+            if os.environ.get(k)
+        }
+        if settings:
+            description += f"      env_vars={json.dumps(settings)},\n"
+    price = _price(model_name)
+    tracing = '{"enabled": True'
+    if price:
+        tracing += (
+            f', "input_token_price_per_million_tokens": {price[0]}'
+            f', "output_token_price_per_million_tokens": {price[1]}'
+        )
+    else:
+        tracing += ', "input_token_price_per_million_tokens": <in>, "output_token_price_per_million_tokens": <out>'
+    tracing += "}"
+    return (
+        f"Edit the system prompt and tools, then deploy with tracing and prices "
+        f"(prices for {model_name} as of {_PRICES_AS_OF}):\n"
+        "  project = hopsworks.login()\n"
+        "  agent = project.get_agent_serving().deploy_agent(\n"
+        f'      entry="{target}", name="{name}", environment="python-agent-pipeline",\n'
+        f"{description}"
+        f"      tracing={tracing})\n"
+        "  agent.start(await_running=900)"
+    )
 
 
 def _get_model_serving(ctx: click.Context) -> Any:
@@ -478,7 +1185,7 @@ def _get_agent(ctx: click.Context, name: str) -> Any:
     try:
         d = ms.get_deployment(name)
     except Exception as exc:  # noqa: BLE001
-        raise click.ClickException(f"Agent '{name}' not found: {exc}") from exc
+        raise click.ClickException(f"Could not find agent '{name}': {exc}") from exc
     if d is None or not _is_agent(d):
         raise click.ClickException(f"Agent '{name}' not found.")
     return d

@@ -23,6 +23,7 @@ from contextlib import contextmanager
 from unittest import TestCase, mock, skip
 
 import hopsworks
+import pytest
 from hopsworks.client import exceptions
 from hopsworks.project import Project
 from hopsworks_common.client.exceptions import RestAPIError
@@ -480,3 +481,27 @@ class TestLoginUnit:
         mock_conn_instance._get_project.assert_called_once()
         mock_prompt_project.assert_not_called()
         assert result is mock_project
+
+
+def test_a_login_to_an_unreachable_host_leaves_no_client_behind(monkeypatch):
+    """A failed login logs out: a global client left behind changes how later SDK calls behave."""
+    import socket
+
+    from hopsworks_common import client
+    from hopsworks_common.client.exceptions import BackendUnavailableError
+
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    # Nothing listens on the port now: every try is refused until the retry window ends.
+    monkeypatch.setenv("HOPSWORKS_REQUEST_RETRY_SECONDS", "1")
+    hopsworks.logout()
+
+    with pytest.raises(BackendUnavailableError):
+        hopsworks.login(
+            host="127.0.0.1", port=port, api_key_value="KEY.VALUE", engine="python"
+        )
+
+    assert client._client is None
+    assert client._get_connection() is None
+    assert not hopsworks._is_connection_active()
