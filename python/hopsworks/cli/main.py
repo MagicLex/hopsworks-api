@@ -19,7 +19,7 @@ import urllib.parse
 from typing import TYPE_CHECKING, Any
 
 import click
-from hopsworks.cli import auth, config, deprecations, output, scaffold
+from hopsworks.cli import auth, causes, config, deprecations, output, scaffold
 
 
 if TYPE_CHECKING:
@@ -373,12 +373,13 @@ class LazyGroup(click.Group):
                     if raw in exc.message
                     else f"{exc.message} {friendly}"
                 )
+            exc.message = causes.with_cause(exc.message)
             raise
         except Exception as exc:  # noqa: BLE001 - narrowed by _explain_rest_error
             friendly = _explain_rest_error(exc, ctx)
             if friendly is None:
                 raise
-            raise click.ClickException(friendly) from exc
+            raise click.ClickException(causes.with_cause(friendly)) from exc
 
     def parse_args(self, ctx: click.Context, args: list[str]) -> list[str]:
         """Rewrite deprecated command names before parsing, at the root only.
