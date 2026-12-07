@@ -606,7 +606,7 @@ def agent_init(
         raise click.ClickException(
             f"{target} already exists. Pass --force to overwrite it."
         )
-    gateway_url = None
+    gateway = False
     if key_secret:
         provider, _, model_name = model.partition("/")
         if provider not in _SUPPORTED_PROVIDERS or not model_name:
@@ -614,7 +614,8 @@ def agent_init(
                 f"Use anthropic/<model>; got '{model}'.", param_hint="--model"
             )
     else:
-        gateway_url, model_name = _gateway_llm(ctx, model)
+        model_name = _gateway_model(ctx, model)
+        gateway = True
 
     from hopsworks.cli.commands import fg as fg_commands  # noqa: PLC0415
 
@@ -631,7 +632,7 @@ def agent_init(
         search_group = _read_group(ctx, fg_commands, search, search=True)
 
     code = _render_agent(
-        name, model_name, key_secret, gateway_url, groups, search_group
+        name, model_name, key_secret, gateway, groups, search_group
     )
     ast.parse(code)
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -643,22 +644,25 @@ def agent_init(
             {
                 "path": str(target),
                 "tools": tools,
-                "model": model_name if gateway_url else model,
-                "llm": "gateway" if gateway_url else "secret",
+                "model": model_name if gateway else model,
+                "llm": "gateway" if gateway else "secret",
             }
         )
         return
     output.success("✓ Wrote %s", target)
     click.echo("Tools: " + ", ".join(tools))
-    if gateway_url:
+    if gateway:
         click.echo(f"LLM: {model_name} through the project's LLM gateway")
     else:
         click.echo(f"LLM: {model} with the key in secret {key_secret}")
     click.echo(_deploy_hint(name, target, model_name, search_group))
 
 
-def _gateway_llm(ctx: click.Context, model: str) -> tuple[str, str]:
-    """The Anthropic base URL of the project's LLM gateway and the gateway's name for `model`."""
+def _gateway_model(ctx: click.Context, model: str) -> str:
+    """The gateway's name for `model`, once the project's LLM gateway is on with an Anthropic base URL.
+
+    The URL is not returned: the agent reads the one Hopsworks sets in its workload.
+    """
     from hopsworks.cli.commands import llm  # noqa: PLC0415
 
     try:
@@ -673,15 +677,14 @@ def _gateway_llm(ctx: click.Context, model: str) -> tuple[str, str]:
         raise click.ClickException(
             f"The project's LLM gateway access is {state['access']}: {why} {_OWN_KEY}"
         )
-    base_url = state["baseUrls"]["anthropic"]
-    if not base_url:
+    if not state["baseUrls"]["anthropic"]:
         raise click.ClickException(
             f"The project's LLM gateway shows no Anthropic base URL. {_OWN_KEY}"
         )
     names = state["externalModels"]
     choices = names + (["default"] if state["defaultRoutable"] else [])
     if model in choices:
-        return base_url, model
+        return model
     provider, _, bare = model.partition("/")
     matches = [
         n
@@ -689,7 +692,7 @@ def _gateway_llm(ctx: click.Context, model: str) -> tuple[str, str]:
         if n.partition("/")[2] == bare and n.partition("/")[0].endswith(provider)
     ]
     if len(matches) == 1:
-        return base_url, matches[0]
+        return matches[0]
     raise click.BadParameter(
         f"The project's LLM gateway has no model '{model}'. Pass one of: "
         f"{', '.join(choices) or 'none'}. {_OWN_KEY}",
@@ -818,11 +821,27 @@ def _has_lookup(group: dict) -> bool:
     return bool(group["online"] and group["primary_key"])
 
 
+# The generated agent's gateway check. Hopsworks sets both variables in the project's
+# deployments, jobs, apps and Jupyter while its LLM gateway is on; the URL is a cluster
+# address, so the script never carries one of its own.
+GATEWAY_SETTINGS = """\
+# The project's LLM gateway URL and API key, which Hopsworks sets in the workload.
+_missing = [
+    v for v in ("HOPSWORKS_LLM_ANTHROPIC_BASE_URL", "SERVING_API_KEY") if not os.environ.get(v)
+]
+if _missing:
+    raise RuntimeError(
+        f"{' and '.join(_missing)} not set. Hopsworks sets the LLM gateway variables in "
+        "the project's deployments, jobs, apps and Jupyter while its access is on: "
+        "see `hops llm gateway status`."
+    )"""
+
+
 def _render_agent(
     name: str,
     model_name: str,
     key_secret: str | None,
-    gateway_url: str | None,
+    gateway: bool,
     groups: list[dict],
     search_group: dict | None,
 ) -> str:
@@ -875,22 +894,14 @@ def _render_agent(
         PRICE_COMMENT=_price_comment(model_name),
         MODEL=json.dumps(model_name),
         LLM_SETTINGS=(
-            "# The project's LLM gateway. Hopsworks sets its URL in a deployment's environment;\n"
-            "# the one `hops agent init` read is the fallback.\n"
-            'GATEWAY_URL = os.environ.get("HOPSWORKS_LLM_ANTHROPIC_BASE_URL") or '
-            + json.dumps(gateway_url)
-            if gateway_url
-            else f"KEY_SECRET = {json.dumps(key_secret)}"
+            GATEWAY_SETTINGS if gateway else f"KEY_SECRET = {json.dumps(key_secret)}"
         ),
         LLM_CLIENT=(
-            "# The project's API key, which Hopsworks sets in a deployment's environment.\n"
-            'if not os.environ.get("SERVING_API_KEY"):\n'
-            "    raise RuntimeError(\n"
-            '        "SERVING_API_KEY is not set: Hopsworks sets it in a deployment. "\n'
-            '        "Elsewhere, export the project\'s API key as SERVING_API_KEY."\n'
-            "    )\n"
-            'client = Anthropic(base_url=GATEWAY_URL, api_key=os.environ["SERVING_API_KEY"])'
-            if gateway_url
+            "client = Anthropic(\n"
+            '    base_url=os.environ["HOPSWORKS_LLM_ANTHROPIC_BASE_URL"],\n'
+            '    api_key=os.environ["SERVING_API_KEY"],\n'
+            ")"
+            if gateway
             else "client = Anthropic(api_key=hopsworks.get_secrets_api().get(KEY_SECRET))"
         ),
         SYSTEM_PROMPT=_system_prompt(name, groups, search_group),

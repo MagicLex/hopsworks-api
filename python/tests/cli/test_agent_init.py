@@ -10,6 +10,7 @@ from unittest import mock
 import pandas as pd
 import pytest
 from click.testing import CliRunner
+from hopsworks.cli.commands import agent as agent_command
 from hopsworks.cli.main import cli
 
 
@@ -221,14 +222,10 @@ def test_init_calls_the_project_gateway_by_default_with_no_provider_key(
         "GET",
         ["project", 119, "serving", "llmGateway"],
     )
-    assert (
-        'GATEWAY_URL = os.environ.get("HOPSWORKS_LLM_ANTHROPIC_BASE_URL") or '
-        f'"{_ANTHROPIC_URL}"' in code
-    )
-    assert (
-        'client = Anthropic(base_url=GATEWAY_URL, api_key=os.environ["SERVING_API_KEY"])'
-        in code
-    )
+    assert _ANTHROPIC_URL not in code and "gw.example" not in code
+    assert agent_command.GATEWAY_SETTINGS in code
+    assert 'base_url=os.environ["HOPSWORKS_LLM_ANTHROPIC_BASE_URL"],' in code
+    assert 'api_key=os.environ["SERVING_API_KEY"],' in code
     assert (
         'MODEL = os.environ.get("AGENT_MODEL", "hopsable-anthropic/claude-sonnet-5-5")'
         in code
@@ -236,6 +233,45 @@ def test_init_calls_the_project_gateway_by_default_with_no_provider_key(
     assert "get_secrets_api" not in code and "KEY_SECRET" not in code
     assert "claude-sonnet-5-5 input 2.00, output 10.00" in code
     assert "through the project's LLM gateway" in result.output
+
+
+@pytest.mark.parametrize(
+    ("env", "missing"),
+    [
+        ({}, "HOPSWORKS_LLM_ANTHROPIC_BASE_URL and SERVING_API_KEY not set."),
+        ({"SERVING_API_KEY": "k"}, "HOPSWORKS_LLM_ANTHROPIC_BASE_URL not set."),
+        ({"HOPSWORKS_LLM_ANTHROPIC_BASE_URL": "http://gw"}, "SERVING_API_KEY not set."),
+    ],
+)
+def test_the_gateway_agent_refuses_to_start_without_the_workload_variables(
+    monkeypatch, env, missing
+):
+    monkeypatch.delenv("HOPSWORKS_LLM_ANTHROPIC_BASE_URL", raising=False)
+    monkeypatch.delenv("SERVING_API_KEY", raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    with pytest.raises(RuntimeError) as refused:
+        exec(agent_command.GATEWAY_SETTINGS, {"os": __import__("os")})
+    assert str(refused.value).startswith(missing)
+    assert "hops llm gateway status" in str(refused.value)
+
+
+def test_the_gateway_agent_starts_with_the_workload_variables(monkeypatch):
+    monkeypatch.setenv("HOPSWORKS_LLM_ANTHROPIC_BASE_URL", "http://gw")
+    monkeypatch.setenv("SERVING_API_KEY", "k")
+    scope = {"os": __import__("os")}
+    exec(agent_command.GATEWAY_SETTINGS, scope)
+    assert scope["_missing"] == []
+
+
+def test_init_refuses_a_gateway_with_no_anthropic_base_url(contacts, tmp_path, rest):
+    state = _gateway()
+    state["baseUrls"]["anthropic"] = ""
+    rest._send_request.return_value = state
+    result, code = _init(tmp_path, "bot1", "--reads", "contacts")
+    assert result.exit_code == 1
+    assert "shows no Anthropic base URL" in result.output
+    assert code is None
 
 
 def test_init_gateway_takes_a_gateway_model_name_and_default_when_it_routes(
@@ -307,7 +343,8 @@ def test_init_with_key_secret_reads_the_own_key_and_never_asks_the_gateway(
         in code
     )
     assert 'MODEL = os.environ.get("AGENT_MODEL", "claude-sonnet-5-5")' in code
-    assert "GATEWAY_URL" not in code and "SERVING_API_KEY" not in code
+    assert "HOPSWORKS_LLM_ANTHROPIC_BASE_URL" not in code
+    assert "SERVING_API_KEY" not in code
 
 
 def test_the_agent_playbooks_take_the_gateway_before_a_provider_key():

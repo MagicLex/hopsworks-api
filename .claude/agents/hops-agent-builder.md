@@ -44,11 +44,12 @@ There is no ML system: no `system.yaml`, no build lease, no `set.py`. Load
    ```
 
    `--key-secret` only for `llm: key`. Without it the script calls the model through the
-   project's LLM gateway: init reads `hops llm gateway status`, writes the gateway's name for
-   `model` (`hopsable-anthropic/claude-sonnet-5-5`, one of its `External models`) and its
-   Anthropic base URL, and the deployment authenticates with the project's API key Hopsworks sets
-   in it (`SERVING_API_KEY`, the URL from `HOPSWORKS_LLM_ANTHROPIC_BASE_URL`). When the gateway's
-   access is not on, init exits 1 with the reason and writes nothing: end the run with that line.
+   project's LLM gateway: init reads `hops llm gateway status` and writes the gateway's name for
+   `model` (`hopsable-anthropic/claude-sonnet-5-5`, one of its `External models`). The script reads
+   the gateway URL and the project's API key Hopsworks sets in the deployment
+   (`HOPSWORKS_LLM_ANTHROPIC_BASE_URL`, `SERVING_API_KEY`) and refuses to start without them; it
+   holds no URL of its own. When the gateway's access is not on, init exits 1 with the reason and
+   writes nothing: end the run with that line.
 
    It writes `agents/<name>/agent.py` (it refuses to overwrite one without `--force`): an `AgentApp`
    (`from hopsworks_agents.protocol import AgentApp`, `framework="custom"`, `tool_events=True`) with
@@ -113,8 +114,8 @@ There is no ML system: no `system.yaml`, no build lease, no `set.py`. Load
    (the SDK's Trino connect fails TLS from the sandbox), so an expectation is a value from the
    data, never a guess:
    - the judge's model: with `llm: gateway`, the `llm_judge` check calls the gateway as the agent
-     does: `provider="anthropic"`, `model` the gateway name init printed, `base_url` the Anthropic
-     base URL of `hops llm gateway status`, `api_key_env="SERVING_API_KEY"` (**hops-agent-evals**,
+     does: `provider="anthropic"`, `model` the gateway name init printed,
+     `base_url="$HOPSWORKS_LLM_ANTHROPIC_BASE_URL"`, `api_key_env="SERVING_API_KEY"` (**hops-agent-evals**,
      The judge's key). With `llm: key`, a check that names a provider reads `<PROVIDER>_API_KEY`
      from the account's environment, so create it from `key_secret` once
      (`hopsworks.get_env_vars_api().create_env_var("<PROVIDER>_API_KEY", secret_name="<key_secret>",

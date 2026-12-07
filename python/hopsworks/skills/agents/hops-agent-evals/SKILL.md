@@ -45,7 +45,7 @@ suite = agents.suites.create(
     checks=[
         check("llm_judge", "quality", provider="anthropic",
               model="<model>",                  # from `hops llm gateway status` (External models, or default), or HOPSWORKS_LLM_MODEL
-              base_url="<anthropic base URL>",  # baseUrls.anthropic, or HOPSWORKS_LLM_ANTHROPIC_BASE_URL
+              base_url="$HOPSWORKS_LLM_ANTHROPIC_BASE_URL",  # read where the judge runs
               api_key_env="SERVING_API_KEY",    # the project's API key, where Hopsworks injects it
               criteria=["Answers the question", "Uses the customer key the user gave"]),
         check("tool_call"),                 # each task names the tool it expects
