@@ -850,7 +850,8 @@ def _run_deletion(job: Any, group: str, timeout_s: int, kind: str = "embed") -> 
     deletions = [
         e for e in executions_api._get_all(job) or [] if IN_JOB in (e.args or "")
     ]
-    latest = max(deletions, key=lambda e: e.id) if deletions else None
+    # _get_all is newest submitted first; ids are not in time order.
+    latest = deletions[0] if deletions else None
     if latest is None or (_final(latest) and latest.final_status != "SUCCEEDED"):
         try:
             latest = _send(

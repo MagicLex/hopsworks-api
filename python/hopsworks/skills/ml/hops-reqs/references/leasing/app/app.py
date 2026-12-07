@@ -166,7 +166,8 @@ def status() -> dict:
         job = _project().get_job_api().get_job(TRAIN_JOB)
         if job is not None:
             executions = job.get_executions() or []
-            latest = max(executions, key=lambda e: e.id, default=None)
+            # Newest submitted first; execution ids are not in time order.
+            latest = executions[0] if executions else None
             out["train_job"] = {
                 "name": TRAIN_JOB,
                 "state": (latest.state if latest else "never run").lower(),

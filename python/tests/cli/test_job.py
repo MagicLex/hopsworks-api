@@ -919,3 +919,40 @@ def test_a_resend_says_the_platform_s_own_cause(monkeypatch):
         job, "pptx_pages_parse", False, "run", sleep=lambda s: None, jitter=lambda: 0
     )
     assert said == ["Platform class parse could not take its start slot; waiting 1 s"]
+
+
+def _runs_out_of_id_order(mock_project):
+    # Prod 2026-12-07: RonDB gave the new run of sheets-load-cashin a lower id than the failed one before it.
+    job = mock_project.get_job_api.return_value.get_job.return_value
+    job.job_schedule = None
+    failed = SimpleNamespace(
+        id=7792, state="FAILED", final_status="FAILED", submission_time="2026-12-07T08:58:51.000Z"
+    )
+    started = SimpleNamespace(
+        id=6666, state="INITIALIZING", final_status="UNDEFINED", submission_time="2026-12-07T09:47:59.000Z"
+    )
+    older = SimpleNamespace(
+        id=7487, state="FINISHED", final_status="SUCCEEDED", submission_time="2026-12-03T10:55:33.000Z"
+    )
+    job.get_executions.return_value = [failed, older, started]
+    return job, started
+
+
+def test_a_wait_follows_the_last_submitted_run_not_the_highest_id(mock_project):
+    _, started = _runs_out_of_id_order(mock_project)
+    with mock.patch.object(job_cmd, "_await", return_value=started) as awaited, mock.patch.object(
+        job_cmd, "_report_run"
+    ):
+        result = CliRunner().invoke(cli, ["job", "wait", "sheets-load-cashin"])
+    assert result.exit_code == 0, result.output
+    assert awaited.call_args.args[2] is started
+    assert "#7792" not in result.output
+
+
+def test_history_lists_runs_by_submission_time(mock_project):
+    _runs_out_of_id_order(mock_project)
+    result = CliRunner().invoke(cli, ["job", "history", "sheets-load-cashin"])
+    assert result.exit_code == 0, result.output
+    rows = [line.split()[0] for line in result.output.splitlines() if line[:1].isdigit()]
+    assert rows == ["6666", "7792", "7487"]
+
