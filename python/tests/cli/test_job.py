@@ -956,3 +956,31 @@ def test_history_lists_runs_by_submission_time(mock_project):
     rows = [line.split()[0] for line in result.output.splitlines() if line[:1].isdigit()]
     assert rows == ["6666", "7792", "7487"]
 
+
+def test_logs_stderr_prints_the_stderr_log_alone(monkeypatch, tmp_path):
+    def download_logs(path=None):
+        (tmp_path / "stdout.log").write_text("rows: 12\n")
+        (tmp_path / "stderr.log").write_text("Traceback\nKeyError: 'MRR'\n")
+        return str(tmp_path / "stdout.log"), str(tmp_path / "stderr.log")
+
+    execution = SimpleNamespace(id=7792, download_logs=download_logs)
+    job = SimpleNamespace(get_executions=lambda: [execution])
+    monkeypatch.setattr(
+        session,
+        "get_project",
+        lambda ctx: SimpleNamespace(
+            get_job_api=lambda: SimpleNamespace(get_job=lambda name: job)
+        ),
+    )
+    result = CliRunner().invoke(
+        cli, ["job", "logs", "sheets-load-cashin", "--execution", "7792", "--stderr"]
+    )
+    assert result.exit_code == 0, result.output
+    assert "KeyError: 'MRR'" in result.output
+    assert "rows: 12" not in result.output and "=== stdout ===" not in result.output
+
+    both = CliRunner().invoke(
+        cli, ["job", "logs", "sheets-load-cashin", "--stdout", "--stderr", "--tail", "1"]
+    )
+    assert both.exit_code == 0, both.output
+    assert "rows: 12" in both.output and "KeyError: 'MRR'" in both.output
