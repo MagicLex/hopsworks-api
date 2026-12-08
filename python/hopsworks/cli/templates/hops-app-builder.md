@@ -80,7 +80,7 @@ so they are in the first HTML; only the data loads after.
   `Listening on <port>`, serves `/health`, `api/` and the UI; a UI with a build runs
   `npm run build` before each deploy. Deploy with the same
   `hops app deploy`.
-- **edit:** first copy the skeleton's current `static/chart-theme.js` and `static/vendor/` over the
+- **edit:** first copy the skeleton's current `static/hops.js`, `static/chart-theme.js` and `static/vendor/` over the
   app's (they are the skeleton's files, never edited by hand), then change the source as `change` says, update the docstring so the next edit starts from
   what the app now is, and with `deploy: yes` only, `hops app deploy <name> apps/<name>` (push, for
   git) and rerun the smoke tests.
@@ -100,7 +100,7 @@ does. With `agent: <a>` in the prompt, its server sends each question to that ag
 shows the reply, the same call in a local run and in Hopsworks:
 
 ```python
-agent = hopsworks.login().get_agent_serving().get_agent("<a>")  # once, at the first question
+agent = project().get_agent_serving().get_agent("<a>")  # once, at the first question
 reply = agent.chat(question, conversation_id=conversation_id, timeout=120)
 ```
 
@@ -110,6 +110,25 @@ the answer with the skeleton's `renderMarkdown(element, text)` (`static/app.js`:
 Markdown, tables and code included), never as text or through `innerHTML`. With
 `agent: none` the app has no question box, and a description that asks for one comes back as a
 blocker naming the agent piece.
+
+## Starting up
+
+An app answers before Hopsworks does: its login, a model deployment and a fresh feature group
+come up after the page first loads, and the page shows that as a quiet start, never an error.
+Keep the skeleton's pattern:
+
+- Every route reaches Hopsworks through `project()`, the one locked login. Never call
+  `hopsworks.login()` anywhere else and never reset it: a second login replaces the client
+  that every other request of the process is using.
+- A model deployment comes from `deployment("<d>")`, which answers 503 while it starts.
+- A failed read raises `unavailable("<what> is not ready yet.", exc)`: a 503 with those words for
+  the page, the exception in the app's log. The skeleton's `_query` does this, and its
+  `missing_ok=True` reads a table the app has not created yet as no rows. Never put exception
+  text in a response.
+- The page loads data with `load(target, render)` and `getJSON` from `static/hops.js`: skeleton
+  lines on the first load, retries with growing waits on 502, 503 and 504 while the band says
+  `Starting…`, and a short error with Retry only after the retries. A write goes through
+  `postJSON`, sent once.
 
 ## Look
 

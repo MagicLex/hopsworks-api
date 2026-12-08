@@ -2,16 +2,9 @@
 // the Hopsworks proxy mount works without the app knowing its prefix. Charts are
 // Chart.js (static/vendor/), styled once by static/chart-theme.js.
 
-const { hopsChart } = window;
+import { getJSON, load } from "./hops.js"; // the skeleton's: retries while the app starts
 
-async function getJSON(path) {
-  const response = await fetch(path, { headers: { Accept: "application/json" } });
-  if (!response.ok) {
-    const body = await response.json().catch(() => ({}));
-    throw new Error(body.detail || `${response.status} ${response.statusText}`);
-  }
-  return response.json();
-}
+const { hopsChart } = window;
 
 const percent = (value) => `${(value * 100).toFixed(1)}%`;
 
@@ -50,12 +43,11 @@ function message(className, text, columns = 2) {
   return tr;
 }
 
-// A reload keeps the rows on screen, dimmed by aria-busy, and replaces them
-// only when the new ones arrive, so nothing on the page moves.
-async function loadTop() {
+// load() shows skeleton lines on the first load; a reload keeps the rows on screen, dimmed,
+// until the new ones arrive, so nothing on the page moves. A failure shows words and Retry.
+function loadTop() {
   const body = document.querySelector("#top tbody");
-  body.setAttribute("aria-busy", "true");
-  try {
+  return load(body, async () => {
     const top = await getJSON("api/top");
     if (!top.length) {
       body.replaceChildren(message("empty", "No predictions yet."));
@@ -74,11 +66,7 @@ async function loadTop() {
 
     setStat("avg", percent(mean));
     setStat("max", percent(top[0].score));
-  } catch (error) {
-    body.replaceChildren(message("error", `Could not load: ${error.message}`));
-  } finally {
-    body.removeAttribute("aria-busy");
-  }
+  });
 }
 
 document.querySelector("#lookup").addEventListener("submit", async (event) => {
@@ -169,7 +157,7 @@ async function loadCharts() {
     setStat("scored", count.format(scored));
   } catch (error) {
     for (const id of ["trend", "bands"]) {
-      chartMessage(document.getElementById(id), "error", `Could not load: ${error.message}`);
+      chartMessage(document.getElementById(id), "error", error.message);
     }
   }
 }

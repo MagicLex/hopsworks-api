@@ -2200,10 +2200,12 @@ def test_the_app_skeleton_shows_nothing_of_another_app():
     routes = {r.path for r in app.app.routes}
     assert not [r for r in routes if r.startswith("/api")], routes
     script = (APP / "static" / "app.js").read_text(encoding="utf-8")
+    loader = (APP / "static" / "hops.js").read_text(encoding="utf-8")
     page = TestClient(app.app).get("/").text
-    # getJSON's own fetch only: nothing calls it.
-    assert script.count("fetch(") == 1
-    assert not re.findall(r"getJSON\(\s*[`\"']", script)
+    # hops.js's own fetch only: nothing calls it.
+    assert script.count("fetch(") == 0 and loader.count("fetch(") == 1
+    for code in (script, loader):
+        assert not re.findall(r"(?:getJSON|postJSON)\(\s*[`\"']", code)
     assert "<h1>App</h1>" in page and 'class="sub"' not in page
     assert "aria-busy" not in page and 'class="loading"' not in page
 
@@ -2226,6 +2228,7 @@ def test_an_edit_replaces_the_skeleton_owned_files_first():
 
     for text in (" ".join(built.split()), " ".join(edit.split())):
         assert "`static/chart-theme.js` and `static/vendor/`" in text
+        assert "`static/hops.js`" in text
     assert "replaced with the skeleton's current copy" in " ".join(built.split())
     assert edit.index("copy the skeleton's current") < edit.index("change the source")
 
