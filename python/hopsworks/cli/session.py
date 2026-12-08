@@ -133,9 +133,9 @@ def get_model_serving(ctx: click.Context) -> Any:
         if cfg.internal:
             ms = get_project(ctx).get_model_serving()
         else:
-            if not cfg.project:
+            if not cfg.project and not cfg.project_id:
                 raise click.ClickException(
-                    "No project set. Pass --project or set HOPSWORKS_PROJECT."
+                    "No project set. Pass --project, or set HOPSWORKS_PROJECT or HOPSWORKS_PROJECT_ID."
                 )
             try:
                 ms = auth.login_serving(
