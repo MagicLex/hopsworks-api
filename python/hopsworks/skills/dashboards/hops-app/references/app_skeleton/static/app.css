@@ -189,10 +189,10 @@ td.id { font-variant-numeric: tabular-nums; }
 .muted { color: var(--muted); }
 .empty, .error { color: var(--muted); padding: var(--s4) 0; text-align: center; }
 .error { color: var(--danger); }
-.error .retry {
+.empty .retry, .error .retry {
   background: none; color: var(--accent); padding: 0 0 0 var(--s2); border-radius: 0;
 }
-.error .retry:hover { filter: none; text-decoration: underline; }
+.empty .retry:hover, .error .retry:hover { filter: none; text-decoration: underline; }
 /* Set by getJSON while a request waits for the app's login or a model to start. */
 body[data-starting] .band::after {
   content: "Starting…"; display: block; color: var(--muted); font-size: 0.85rem;

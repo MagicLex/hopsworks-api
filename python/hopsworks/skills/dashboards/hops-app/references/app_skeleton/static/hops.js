@@ -12,7 +12,10 @@ async function failure(response) {
   const body = response ? await response.json().catch(() => ({})) : {};
   // A 4xx or a 503 carries the app's own words; anything else is a fault for the log.
   const words = typeof body.detail === "string" && (response.status < 500 || response.status === 503);
-  return new Error(words ? body.detail : response ? "Could not load this. Try again." : "No connection to the app.");
+  const error = new Error(words ? body.detail : response ? "Could not load this. Try again." : "No connection to the app.");
+  // Still starting after the retries is a wait, not a fault: shown muted, never in red.
+  error.waiting = !response || NOT_READY.has(response.status);
+  return error;
 }
 
 async function send(path, init, retries) {
@@ -72,7 +75,7 @@ export async function load(target, render, lines = 3) {
     const retry = make("button", "retry", "Retry");
     retry.type = "button";
     retry.addEventListener("click", () => load(target, render, lines));
-    const message = make("p", "error", error.message);
+    const message = make("p", error.waiting ? "empty" : "error", error.message);
     message.append(retry);
     target.replaceChildren(...wrap(message));
   } finally {
