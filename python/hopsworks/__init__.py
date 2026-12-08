@@ -15,12 +15,13 @@
 #
 from __future__ import annotations
 
-import getpass
+import hashlib
 import importlib
 import logging
 import os
 import sys
 import tempfile
+import threading
 import warnings
 from pathlib import Path
 from typing import Literal
@@ -192,6 +193,24 @@ def _make_connection(*args, **kwargs):  # type: ignore[no-untyped-def]
 # create a fresh connection regardless of prior auth state.
 _hw_connection = _make_connection
 
+# login() and logout() replace process-wide state (the client, the connection), so they run
+# one at a time; a login with the same arguments as the live one returns it, since a new
+# login closes the client every other thread of the process is still using.
+_login_lock = threading.RLock()
+_login_key = None
+_LOGIN_ENV = (
+    "REST_ENDPOINT",
+    "HOPSWORKS_ENGINE",
+    "HOPSWORKS_API_KEY",
+    "HOPSWORKS_PROJECT",
+    "HOPSWORKS_PROJECT_ID",
+    "HOPSWORKS_HOST",
+    "HOPSWORKS_PORT",
+    "HOPSWORKS_HOSTNAME_VERIFICATION",
+    "HOPSWORKS_TRUST_STORE_PATH",
+    "HOPSWORKS_CERT_FOLDER",
+)
+
 # Logs go to stderr so stdout carries only a command's payload.
 # A library writing INFO to stdout breaks any caller that parses stdout (the
 # `hops` CLI `--json` output, shell pipelines): the banner lands in the data.
@@ -214,6 +233,7 @@ def login(
     cert_folder: str | None = None,
     engine: Literal["spark", "python", "training", "spark-no-metastore", "spark-delta"]
     | None = None,
+    project_id: int | None = None,
 ) -> project.Project:
     """Connect to [Hopsworks SaaS](https://run.hopsworks.ai/) by calling the `hopsworks.login()` function with no arguments.
 
@@ -238,7 +258,7 @@ def login(
         ```
 
     In addition to setting function arguments directly, `hopsworks.login()` also reads the environment variables:
-    `HOPSWORKS_HOST`, `HOPSWORKS_PORT`, `HOPSWORKS_PROJECT`, `HOPSWORKS_API_KEY`, `HOPSWORKS_HOSTNAME_VERIFICATION`, `HOPSWORKS_TRUST_STORE_PATH`, `HOPSWORKS_CERT_FOLDER` and `HOPSWORKS_ENGINE`.
+    `HOPSWORKS_HOST`, `HOPSWORKS_PORT`, `HOPSWORKS_PROJECT`, `HOPSWORKS_PROJECT_ID`, `HOPSWORKS_API_KEY`, `HOPSWORKS_HOSTNAME_VERIFICATION`, `HOPSWORKS_TRUST_STORE_PATH`, `HOPSWORKS_CERT_FOLDER` and `HOPSWORKS_ENGINE`.
 
     The function arguments do however take precedence over the environment variables in case both are set.
 
@@ -249,6 +269,7 @@ def login(
             Name of the project to access.
             If used inside a Hopsworks environment it always gets the current project.
             If not provided you will be prompted to enter it.
+            Several projects may share a name; the login then fails and lists the ids, to pass as `project_id`.
         api_key_value: Value of the API Key.
         api_key_file: Path to file wih API Key.
         hostname_verification: Whether to verify Hopsworks' certificate.
@@ -266,13 +287,82 @@ def login(
             * `spark-no-metastore`: Functions like `spark` but does not rely on the Hive metastore.
             * `spark-delta`: Minimizes dependencies further by avoiding both Hive metastore and HopsFS.
 
+        project_id:
+            Id of the project to access. Takes precedence over `project`.
+            If neither is given, `HOPSWORKS_PROJECT_ID` is used when set.
+            Inside a Hopsworks environment the current project is found by its id.
+
     Returns:
         The Project object to perform operations on.
 
     Raises:
         hopsworks.client.exceptions.RestAPIError: If the backend encounters an error when handling the request.
         hopsworks.client.exceptions.HopsworksSSLClientError: If SSLError is raised from underlying requests library.
+        hopsworks.client.exceptions.ProjectException: If no project or several projects match.
     """
+    global _login_key
+
+    with _login_lock:
+        key = _login_arguments(
+            host,
+            port,
+            project,
+            api_key_value,
+            api_key_file,
+            hostname_verification,
+            trust_store_path,
+            cert_folder,
+            engine,
+            project_id,
+            api_key_file=api_key_file,
+        )
+        if (
+            key == _login_key
+            and _connected_project is not None
+            and _is_connection_active()
+        ):
+            return _connected_project
+        connected = _login(
+            host=host,
+            port=port,
+            project=project,
+            api_key_value=api_key_value,
+            api_key_file=api_key_file,
+            hostname_verification=hostname_verification,
+            trust_store_path=trust_store_path,
+            cert_folder=cert_folder,
+            engine=engine,
+            project_id=project_id,
+        )
+        _login_key = key if connected is not None else None
+        return connected
+
+
+def _login_arguments(*args, api_key_file=None):  # type: ignore[no-untyped-def]
+    """What a login depends on: its arguments, the environment it reads and the key file's content, secrets only as hashes."""
+    environment = tuple(os.environ.get(name) for name in _LOGIN_ENV)
+    key_file = None
+    if api_key_file is not None and os.path.exists(api_key_file):
+        key_file = Path(api_key_file).read_text()
+    return tuple(
+        hashlib.sha256(value.encode()).hexdigest() if isinstance(value, str) else value
+        for value in (*args, *environment, key_file)
+    )
+
+
+def _login(
+    host: str | None = None,
+    port: int = 443,
+    project: str | None = None,
+    api_key_value: str | None = None,
+    api_key_file: str | None = None,
+    hostname_verification: bool = False,
+    trust_store_path: str | None = None,
+    cert_folder: str | None = None,
+    engine: Literal["spark", "python", "training", "spark-no-metastore", "spark-delta"]
+    | None = None,
+    project_id: int | None = None,
+) -> project.Project:
     global _connected_project
 
     # If already logged in, should reset connection and follow login procedure as Connection may no longer be valid
@@ -286,10 +376,14 @@ def login(
 
     # If inside hopsworks, just return the current project for now
     if "REST_ENDPOINT" in os.environ:
-        _hw_connection = _hw_connection(
-            hostname_verification=hostname_verification, engine=engine
-        )
-        _connected_project = _hw_connection._get_project()
+        try:
+            _hw_connection = _hw_connection(
+                hostname_verification=hostname_verification, engine=engine
+            )
+            _connected_project = _hw_connection._get_project()
+        except BaseException:
+            logout()
+            raise
         _initialize_module_apis()
         print("\nLogged in to project, explore it here " + _connected_project.get_url())
         return _connected_project
@@ -308,9 +402,22 @@ def login(
     ):
         api_key = os.environ["HOPSWORKS_API_KEY"]
 
+    # Without a project argument, HOPSWORKS_PROJECT_ID names the project; the name may be shared by several.
+    if (
+        project is None
+        and project_id is None
+        and os.environ.get("HOPSWORKS_PROJECT_ID", "").isdigit()
+    ):
+        project_id = int(os.environ["HOPSWORKS_PROJECT_ID"])
+
     # If project argument not defined, get HOPSWORKS_PROJECT environment variable
-    if project is None and "HOPSWORKS_PROJECT" in os.environ:
+    if project is None and project_id is None and "HOPSWORKS_PROJECT" in os.environ:
         project = os.environ["HOPSWORKS_PROJECT"]
+
+    # A project name starts with a letter, so an all-digit name is a project id.
+    if project_id is None and project is not None and str(project).isdigit():
+        project_id = int(project)
+        project = None
 
     # If host argument not defined, get HOPSWORKS_HOST environment variable
     if host is None and "HOPSWORKS_HOST" in os.environ:
@@ -360,7 +467,9 @@ def login(
                 trust_store_path=trust_store_path,
                 cert_folder=cert_folder,
             )
-            _connected_project = _prompt_project(_hw_connection, project, is_saas)
+            _connected_project = _prompt_project(
+                _hw_connection, project, is_saas, project_id
+            )
             if _connected_project:
                 _set_active_project(_connected_project)
             print(
@@ -376,9 +485,14 @@ def login(
         except SSLError as ssl_e:
             logout()
             _handle_ssl_errors(ssl_e)
+        except BaseException:
+            logout()
+            raise
 
     if api_key is None and is_saas:
         print("Copy your API Key (first register/login at https://run.hopsworks.ai)")
+        import getpass
+
         api_key = getpass.getpass(prompt="\nPaste it here: ")
 
         # If api key was provided as input, save the API key locally on disk to avoid users having to enter it again in the same environment
@@ -399,15 +513,18 @@ def login(
             trust_store_path=trust_store_path,
             cert_folder=cert_folder,
         )
-        _connected_project = _prompt_project(_hw_connection, project, is_saas)
+        _connected_project = _prompt_project(
+            _hw_connection, project, is_saas, project_id
+        )
         if _connected_project:
             _set_active_project(_connected_project)
-    except RestAPIError as hw_e:
-        logout()
-        raise hw_e
     except SSLError as ssl_e:
         logout()
         _handle_ssl_errors(ssl_e)
+    except BaseException:
+        # A login that fails part way, a timeout or an unreachable backend included, leaves no client behind.
+        logout()
+        raise
 
     if _connected_project is None:
         print(
@@ -435,6 +552,8 @@ def _get_cached_api_key_path():
     If not sufficient permissions are set in HOME to create the API key (writable and executable), it uses the temp directory to store it.
     """
     api_key_name = ".hw_api_key"
+    import getpass
+
     api_key_folder = f".{getpass.getuser()}_hopsworks_app"
 
     # Path for current working directory api key
@@ -462,7 +581,21 @@ def _get_cached_api_key_path():
     return api_key_path
 
 
-def _prompt_project(valid_connection, project, is_saas):
+def _prompt_project(valid_connection, project, is_saas, project_id=None):
+    if project_id is not None:
+        # The session is per project: bind it before the project is read from it.
+        try:
+            _client = client._get_instance()
+        except Exception:  # noqa: BLE001 - no client yet: nothing to bind
+            _client = None
+        if _client is not None and _client._is_external():
+            _client._bind_session(str(project_id))
+        try:
+            return valid_connection._project_api._get_project_by_id(project_id)
+        except RestAPIError as x:
+            raise ProjectException(
+                f"Could not find project with id {project_id}"
+            ) from x
     if project is None:
         saas_projects = valid_connection._project_api._get_projects()
         if len(saas_projects) == 0:
@@ -474,7 +607,9 @@ def _prompt_project(valid_connection, project, is_saas):
         while True:
             print("\nMultiple projects found. \n")
             for index in range(len(saas_projects)):
-                print("\t (" + str(index + 1) + ") " + saas_projects[index].name)
+                print(
+                    f"\t ({index + 1}) {saas_projects[index].name} ({saas_projects[index].id})"
+                )
             while True:
                 project_index = input(
                     "\nEnter number corresponding to the project to use: "
@@ -501,6 +636,15 @@ def _prompt_project(valid_connection, project, is_saas):
         try:
             return valid_connection._project_api._get_project(project)
         except RestAPIError as x:
+            # A refused key is not a missing project: raise the backend's error as it is.
+            if x.response.status_code in (
+                RestAPIError.STATUS_CODE_UNAUTHORIZED,
+                RestAPIError.STATUS_CODE_FORBIDDEN,
+            ):
+                raise
+            if x.response.status_code == x.STATUS_CODE_CONFLICT:
+                # Several projects carry this name; the message names each by id.
+                raise ProjectException(x.user_message) from x
             raise ProjectException(f"Could not find project {project}") from x
 
 
@@ -513,17 +657,20 @@ def logout():
     global _env_vars_api
     global _users_api
     global _costs_api
+    global _login_key
 
-    if _is_connection_active():
-        _hw_connection._close()
+    with _login_lock:
+        if _is_connection_active():
+            _hw_connection._close()
 
-    client._stop()
-    _project_api = None
-    _secrets_api = None
-    _env_vars_api = None
-    _users_api = None
-    _costs_api = None
-    _hw_connection = _make_connection
+        client._stop()
+        _project_api = None
+        _secrets_api = None
+        _env_vars_api = None
+        _users_api = None
+        _costs_api = None
+        _hw_connection = _make_connection
+        _login_key = None
 
 
 def _is_connection_active():
@@ -703,7 +850,9 @@ def _set_active_project(project):
     if _client._is_external():
         # login already fetched this project; hand the id over instead of
         # letting the client look it up a second time.
-        _client._provide_project(project.name, project_id=project.id)
+        _client._provide_project(
+            project.name, project_id=project.id, backing_name=project.backing_name
+        )
 
 
 @public
