@@ -2233,6 +2233,59 @@ def test_an_edit_replaces_the_skeleton_owned_files_first():
     assert edit.index("copy the skeleton's current") < edit.index("change the source")
 
 
+def test_the_app_skeleton_has_two_modes_a_first_screen_and_click_motion():
+    # An app built on a skeleton without them came out clean and flat: a small title, a row of
+    # figures and a table, light only, with nothing that answers a click.
+    static = APP / "static"
+    css = (static / "app.css").read_text(encoding="utf-8")
+    page = (static / "index.html").read_text(encoding="utf-8")
+    script = (static / "app.js").read_text(encoding="utf-8")
+    design = (SKILLS / "dashboards" / "hops-design" / "SKILL.md").read_text(encoding="utf-8")
+
+    # Both modes set the same variables, and the dark values are the hops-design dark column.
+    dark = re.findall(r'(?:data-theme="light"\]\)|data-theme="dark"\]) \{(.*?)\n\s*\}', css, re.S)
+    assert len(dark) == 2 and dark[0].split() == dark[1].split()
+    assert "color-scheme: dark" in dark[0]
+    for name, variable in [("background", "--bg"), ("muted", "--tint"), ("border", "--line"), ("text", "--text"), ("muted text", "--muted")]:
+        value = re.search(rf"\| {name} \| `#[0-9a-f]{{6}}` \| `(#[0-9a-f]{{6}})`", design).group(1)
+        assert f"{variable}: {value};" in dark[0], name
+    # The pick is applied before the stylesheet loads, and the band holds the button.
+    assert page.index('localStorage.getItem("hops-theme")') < page.index('href="static/app.css"')
+    assert '<button class="mode" id="mode" type="button">' in page
+    assert 'localStorage.setItem("hops-theme"' in script and "hopsChart?.theme(" in script
+
+    # The first screen's parts.
+    for selector in [".hero", ".display .figure", ".split", ".stage", ".sheet", ".thumb", ".badge", ".share"]:
+        assert _css_rule(css, selector), selector
+    sheet = _css_rule(css, ".sheet")
+    assert "min-height" in sheet and "box-shadow" in sheet and "color-scheme: light" in sheet
+
+    # A click answers; a load moves nothing; reduced motion stops all of it.
+    assert "transform: scale(0.96)" in _css_rule(css, "button:active")
+    assert ".acted .sheet.swap { animation:" in css
+    assert "animation" not in sheet
+    assert 'root.classList.add("acted")' in script
+    assert "prefers-reduced-motion: reduce" in css
+
+    # No accent line on one edge of a rounded box.
+    for rule in re.findall(r"\{([^}]*border-radius[^}]*)\}", css):
+        if "border-radius: 0" in rule:
+            continue
+        assert not re.search(r"border-(top|left|bottom|right)(-color)?:[^;]*var\(--(accent|chart)", rule), rule
+
+    for words in [
+        "**Appeal.**",
+        "Two modes, always",
+        "Every click answers",
+        "never a load",
+        "No accent line on one edge",
+        "always on\n  a hairline",
+        "No text for its own sake",
+        "never a sentence",
+    ]:
+        assert words in design, words
+
+
 def test_the_app_skeleton_has_underline_tabs_and_a_question_box():
     # An app without them invented its own: filled accent buttons as tabs and a
     # browser-default textarea.

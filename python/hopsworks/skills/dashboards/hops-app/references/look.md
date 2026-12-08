@@ -28,6 +28,15 @@ Every colour, radius and spacing in the app is one of these variables. A new rul
 | `--radius` | radius | boxes; controls are 8px |
 | `--s1` to `--s6` | spacing | 4, 8, 12, 16, 24, 32px |
 
+## Modes
+
+`app.css` defines every colour variable twice: the light values on `:root`, the dark values
+under `prefers-color-scheme: dark` and under `:root[data-theme="dark"]`. The band's mode button
+(`<button class="mode" id="mode">`, kept in every app) sets `data-theme` on `<html>`; `app.js`
+stores the pick and `index.html` applies it before the first paint. A rule that uses the
+variables works in both modes; a literal colour breaks one of them. `.sheet` and `.thumb` keep
+paper colours in both modes. `hopsChart.theme(dark)` recolours the charts.
+
 The font is the body's stack (`Inter, system-ui, ...`); code, ids and SQL use the hops-design
 mono stack.
 
@@ -58,7 +67,17 @@ a pie turns into bars on their own (`hopsNarrow`).
 
 | Class | What |
 |---|---|
-| `header.band` with `h1` and `.sub` | the title and one muted line of source |
+| `header.band` with `h1`, `button.mode` and `.sub` | the title, the mode button, the app's controls, one muted line |
+| `.hero` of two children | the first screen: the headline on one side, the stage on the other; stacks when narrow |
+| `.display` (`.label`, `.figure` with `.unit` parts) | the headline figure at display size; a `.unit` wears the accent |
+| `.split` of two or more children, then `.parts` | the headline's parts as one bar by share (`style="flex: <value>"`), its legend under it |
+| `.chips` of `.chip` (`.av` initials, a value) | who or what the numbers belong to |
+| `.stage > .sheet`, `.sheet > .end`, `.mark-1` to `.mark-3` | the output as an object on a tinted, dotted stage; reserved height; `.end` sits at its bottom; a mark tints a value on it: `.mark-1` the headline value (chart focus), `.mark-2` and `.mark-3` its two parts, in the colours of `.split`; a control that acts on the sheet (a find box, a legend) sits in the stage above it |
+| `.thumbs` of `button.thumb` | the other objects, small; `aria-selected` on the open one |
+| `.drop` | a file drop: the primary button, then a drawing or two words |
+| `.badge`, `.badge.accent` | an attribute of a row as a pill |
+| `.share > *` | a row's share of the total (`style="width: <n>%"`) |
+| `tr.clickable`, `aria-selected` | a row that opens something: it gives on a click, the chosen one is a tinted band |
 | `.stats` of `.stat` (`.label`, `.value`) | key figures in one divided row; `.value.accent`, `.value.danger` |
 | `.charts` of `figure` (`figcaption` with `.finding` and `.unit`, `.chart > canvas`, `.numbers`, `.source`) | charts side by side, stacked when narrow, height reserved |
 | `.table-wrap > table`, `td.num`, `td.id` | records; numbers right-aligned, tabular |
@@ -98,13 +117,31 @@ app listens for `click` on a tab to load its panel.
 A part the skeleton lacks is composed from these tokens and the spacing scale, in `app.css`
 after the skeleton's rules.
 
+The first screen of an app with a result to show:
+
+```html
+<section class="hero">
+  <div>
+    <div class="display"><div class="label">Total spent</div>
+      <div class="figure"><span class="unit">€</span>810<span class="unit">.77</span></div></div>
+    <div class="split" role="img" aria-label="Excl. VAT €692.36, VAT €118.41"><i style="flex: 692.36"></i><i style="flex: 118.41"></i></div>
+    <div class="parts"><div><span>Excl. VAT</span><b>€692.36</b></div><div><span>VAT</span><b>€118.41</b></div></div>
+  </div>
+  <div class="stage"><article class="sheet swap" id="sheet"></article><div class="thumbs"></div></div>
+</section>
+```
+
+Motion is in `app.css`: buttons and `.clickable` give on a click, and `.sheet.swap` rises when
+its content is replaced (remove and re-add `swap`). It runs only after the user's first press
+(`.acted` on `<html>`, set by `app.js`), so a load or a reload moves nothing.
+
 Text follows hops-design: it says what is, and every paragraph takes its container's width.
-`main` holds the only max width.
+`main` and `.sheet` hold the only max widths.
 
 ## The look check
 
 In Hopsable, the `look` tool renders the live app in headless Chromium at 600 and 900px wide
-and reports, as text: layout problems (text past its box, overlapping boxes, clipped labels,
+in the light mode and reports, as text: layout problems (text past its box, overlapping boxes, clipped labels,
 large gaps, sideways scrolling), script errors and failed requests, and every colour or font
 the page uses that is not in hops-design. Call it once the first full page is written and before
 each deploy, and fix all it reports; never script a browser to check the layout.
