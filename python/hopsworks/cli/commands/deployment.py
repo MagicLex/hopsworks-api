@@ -1462,7 +1462,21 @@ def _config(d: Any) -> dict[str, Any]:
         "gpus": getattr(limits, "gpus", None),
         "min_instances": getattr(scaling, "min_instances", None),
         "max_instances": getattr(scaling, "max_instances", None),
+        "schema_id": (getattr(d, "env_vars", None) or {}).get("SERVING_SCHEMA_ID"),
     }
+
+
+def _schema_env_vars() -> tuple[str, ...]:
+    """The variables a published request schema sets; dropping the schema drops them."""
+    from hopsworks_common.constants import MODEL_SERVING  # noqa: PLC0415
+
+    return (
+        MODEL_SERVING.DEPLOYMENT_SCHEMA_ID_ENV_VAR,
+        MODEL_SERVING.SCHEMA_ENFORCER_ENV_VAR,
+        MODEL_SERVING.FEATURE_VIEW_NAME_ENV_VAR,
+        MODEL_SERVING.FEATURE_VIEW_VERSION_ENV_VAR,
+        MODEL_SERVING.TRAINING_DATASET_VERSION_ENV_VAR,
+    )
 
 
 @deployment_group.command("update")
@@ -1471,7 +1485,14 @@ def _config(d: Any) -> dict[str, Any]:
     "--script",
     "script_file",
     help="New predictor script: a local file (uploaded to HopsFS) or an existing "
-    "HopsFS path. A deployment on the default predictor moves to this script.",
+    "HopsFS path. A deployment on the default predictor moves to this script and "
+    "drops that predictor's request schema, as `create --script` makes none.",
+)
+@click.option(
+    "--no-schema",
+    "no_schema",
+    is_flag=True,
+    help="Drop the request schema, so requests reach the predictor unchecked.",
 )
 @click.option(
     "--model-version",
@@ -1512,6 +1533,7 @@ def deployment_update(
     ctx: click.Context,
     name: str,
     script_file: str | None,
+    no_schema: bool,
     model_version: int | None,
     environment: str | None,
     cores: float | None,
@@ -1545,6 +1567,7 @@ def deployment_update(
         ctx: Click context.
         name: Deployment name.
         script_file: New predictor script, local or HopsFS.
+        no_schema: Drop the request schema.
         model_version: Model version to serve.
         environment: Inference environment name.
         cores: CPU cores per instance.
@@ -1564,10 +1587,10 @@ def deployment_update(
         min_instances,
         max_instances,
     )
-    if all(v is None for v in given):
+    if all(v is None for v in given) and not no_schema:
         raise click.UsageError(
-            "Give at least one of --script, --model-version, --env, --cores, "
-            "--memory, --gpus, --min-instances, --max-instances."
+            "Give at least one of --script, --no-schema, --model-version, --env, "
+            "--cores, --memory, --gpus, --min-instances, --max-instances."
         )
     if (
         min_instances is not None
@@ -1601,6 +1624,9 @@ def deployment_update(
     if script_file:
         target["script"] = script_file.rsplit("/", 1)[-1]
         target["default_predictor"] = False
+    drop_schema = no_schema or bool(script_file and current["default_predictor"])
+    if drop_schema:
+        target["schema_id"] = None
     if environment is not None:
         target["environment"] = environment
     for key, value in (
@@ -1689,6 +1715,13 @@ def deployment_update(
     def write() -> None:
         if script_file:
             deployment.script_file = script_file
+        if drop_schema:
+            deployment.predictor.schema = None
+            deployment.env_vars = {
+                k: v
+                for k, v in (deployment.env_vars or {}).items()
+                if k not in _schema_env_vars()
+            }
         if model is not None:
             deployment.model_version = model.version
             deployment.model_path = model.model_path

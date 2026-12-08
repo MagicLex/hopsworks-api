@@ -192,7 +192,7 @@ hops deployment predict <name> --data '{"instances": [[1,2,3]]}'
 hops deployment predict <name> --data '{...}' --via-api --timing --json   # through the Hopsworks API: {status, ms, response}
 hops deployment env <name>                       # Predictor env vars, KEY=VALUE
 hops deployment set-env <name> K=V... [--unset K]...   # Merge, save as a new version, wait for Running (--timeout 300)
-hops deployment update <name> [--script p.py] [--model-version N] [--env E] [--cores C] [--memory MB] [--gpus G] [--min-instances N] [--max-instances N]   # Change it as a new version (--cores requests C/2); never delete and recreate
+hops deployment update <name> [--script p.py] [--no-schema] [--model-version N] [--env E] [--cores C] [--memory MB] [--gpus G] [--min-instances N] [--max-instances N]   # Change it as a new version (--cores requests C/2); never delete and recreate
 hops deployment versions <name>                  # Versions, active one, env key names and digest
 hops deployment rollback <name> <version>        # Activate an earlier version
 hops deployment logs <name> [--component predictor] [--tail 50]

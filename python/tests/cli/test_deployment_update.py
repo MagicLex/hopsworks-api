@@ -178,3 +178,24 @@ def test_update_needs_a_change_and_a_valid_instance_range(backend):
     assert result.exit_code == 2
     assert "--max-instances" in result.output
     assert backend.writes() == []
+
+
+SCHEMA_ENV = {
+    "SERVING_SCHEMA_ID": "20bf9a62f5d5f771",
+    "SERVING_SCHEMA_ENFORCER": "predictor",
+    "SERVING_FEATURE_VIEW_NAME": "deal_win_fv",
+    "SERVING_FEATURE_VIEW_VERSION": "1",
+    "SERVING_TRAINING_DATASET_VERSION": "2",
+}
+
+
+def test_update_no_schema_drops_a_schema_kept_by_a_custom_script(backend):
+    d = backend.deployment(119, "echo")
+    d.versions[0]["env"] = {"A": "1", **SCHEMA_ENV}
+    result, out = run_json("update", "echo", "--no-schema")
+    assert result.exit_code == 0, result.output
+    assert out["changes"] == {"schema_id": ["20bf9a62f5d5f771", None]}
+    assert d.env() == {"A": "1"}
+    result, out = run_json("update", "echo", "--no-schema")
+    assert out["result"] == "unchanged"
+    assert len(backend.saves) == 1
