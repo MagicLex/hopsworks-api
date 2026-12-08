@@ -14,7 +14,12 @@ def _scheduled_job(mock_project, mocker, enabled=True):
     from hopsworks_common.job_schedule import JobSchedule
 
     job = Job(
-        id=1, name="nightly", creation_time=None, config={}, job_type="PYTHON", creator=None
+        id=1,
+        name="nightly",
+        creation_time=None,
+        config={},
+        job_type="PYTHON",
+        creator=None,
     )
     job._job_schedule = JobSchedule(
         start_date_time=1796385600000,
@@ -34,8 +39,12 @@ def _scheduled_job(mock_project, mocker, enabled=True):
     return job, stored
 
 
-@pytest.mark.parametrize(("verb", "before", "after"), [("pause", True, False), ("resume", False, True)])
-def test_schedule_pause_and_resume_change_only_enabled(mock_project, mocker, verb, before, after):
+@pytest.mark.parametrize(
+    ("verb", "before", "after"), [("pause", True, False), ("resume", False, True)]
+)
+def test_schedule_pause_and_resume_change_only_enabled(
+    mock_project, mocker, verb, before, after
+):
     job, stored = _scheduled_job(mock_project, mocker, enabled=before)
     kept = job.job_schedule.to_dict()
     result = CliRunner().invoke(cli, ["job", "schedule", verb, "nightly"])
@@ -48,14 +57,16 @@ def test_schedule_pause_prints_the_stored_schedule_as_json(mock_project, mocker)
     _scheduled_job(mock_project, mocker)
     result = CliRunner().invoke(cli, ["--json", "job", "schedule", "pause", "nightly"])
     assert result.exit_code == 0, result.output
-    printed = json.loads(result.output[result.output.index("{"):])
+    printed = json.loads(result.output[result.output.index("{") :])
     assert printed["enabled"] is False
     assert printed["cronExpression"] == "0 0 4 * * ? *"
     assert printed["catchup"] is True and printed["maxActiveRuns"] == 2
 
 
 @pytest.mark.parametrize("verb", ["pause", "resume"])
-def test_schedule_pause_and_resume_refuse_a_job_without_a_schedule(mock_project, mocker, verb):
+def test_schedule_pause_and_resume_refuse_a_job_without_a_schedule(
+    mock_project, mocker, verb
+):
     job, stored = _scheduled_job(mock_project, mocker)
     job._job_schedule = None
     result = CliRunner().invoke(cli, ["job", "schedule", verb, "nightly"])
