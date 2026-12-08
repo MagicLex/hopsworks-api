@@ -14,10 +14,17 @@
 #   limitations under the License.
 #
 import itertools
+import json
+import threading
 import warnings
 from datetime import datetime, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
+import requests
+from hopsworks_common.client import auth
+from hopsworks_common.client.base import Client
+from hopsworks_common.client.exceptions import OnlineIngestionException
 from hopsworks_common.core.opensearch import ProjectOpenSearchClient
 from hsfs.core import online_ingestion
 from hsfs.core.online_ingestion_failure import OnlineIngestionFailure
@@ -32,6 +39,80 @@ from opensearchpy.exceptions import (
 
 class _StillWaiting(Exception):
     pass
+
+
+# The ronDb section of GET /project/{id}/quotas, recorded on minihops 2026-11-30 (HABLE-321 probes): a 1 MB quota
+# with the project over it (probe-2.txt:23), a 100 MB quota with nothing written (probe-1.txt:36) and no quota
+# (probe-1.txt:26).
+RONDB_OVER_QUOTA = {
+    "inMemorySizeMB": 1,
+    "diskSpaceSizeGB": 0,
+    "ratePerSecValue": 0,
+    "maxTransactionSizeValue": 0,
+    "maxParallelTransactionsValue": 0,
+    "maxParallelComplexQueriesValue": 0,
+    "quotaSet": True,
+    "inMemoryUsageMB": 1.0435791,
+    "diskSpaceUsageGB": 0.0,
+}
+RONDB_UNDER_QUOTA = dict(RONDB_OVER_QUOTA, inMemorySizeMB=100, inMemoryUsageMB=0.0)
+RONDB_NO_QUOTA = {"quotaSet": False, "inMemoryUsageMB": 0.0, "diskSpaceUsageGB": 0.0}
+
+
+def _quotas(ron_db):
+    # the rest of the recorded answer (probe-1.txt:26), which the read ignores
+    return {
+        "hdfsUsage": 9.153038e-06,
+        "hdfsQuota": 10.0,
+        "featurestoreUsage": 0.0,
+        "featurestoreQuota": 10.0,
+        "kafkaNumTopics": 0,
+        "kafkaMaxNumTopics": 10,
+        "onlineNumTables": 0,
+        "onlineMaxNumTables": 50,
+        "ronDb": ron_db,
+        "computeCpu": 4.0,
+        "computeMemoryMb": 16384.0,
+        "computeGpus": 0,
+    }
+
+
+class _HopsworksHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.server.paths.append(self.path)
+        status, body = self.server.queued.pop(0) if self.server.queued else self.server.answer
+        payload = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def log_message(self, format, *args):
+        pass
+
+
+@pytest.fixture
+def hopsworks(mocker):
+    """A local HTTP server in Hopsworks' place, reached through the SDK's own client; it answers `answer`."""
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _HopsworksHandler)
+    server.paths, server.answer, server.queued = [], (200, _quotas(RONDB_NO_QUOTA)), []
+    threading.Thread(
+        target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+    ).start()
+    hopsworks_client = Client()
+    hopsworks_client._connected = True
+    hopsworks_client._base_url = f"http://127.0.0.1:{server.server_port}"
+    hopsworks_client._auth = auth.ApiKeyAuth("key.secret")
+    hopsworks_client._verify = False
+    hopsworks_client._session = requests.Session()
+    hopsworks_client._session.trust_env = False
+    hopsworks_client._project_id = 119
+    mocker.patch("hopsworks_common.client._get_instance", return_value=hopsworks_client)
+    yield server
+    hopsworks_client._session.close()
+    server.shutdown()
+    server.server_close()
 
 
 def _log_arguments(**overrides):
@@ -390,7 +471,11 @@ class TestOnlineIngestion:
             "refresh",
             autospec=True,
             side_effect=lambda self: setattr(
-                self, "_results", results_after_refresh or []
+                self,
+                "_results",
+                results_after_refresh()
+                if callable(results_after_refresh)
+                else results_after_refresh or [],
             ),
         )
         sleeps = itertools.count(1)
@@ -418,7 +503,7 @@ class TestOnlineIngestion:
         return [str(warning.message) for warning in record], ended
 
     def test_wait_for_completion_without_entry_count_warns_it_does_not_end(
-        self, mocker
+        self, mocker, hopsworks
     ):
         # Arrange
         self._patch_wait(mocker)
@@ -432,7 +517,7 @@ class TestOnlineIngestion:
         assert not ended
 
     def test_wait_for_completion_without_entry_count_keeps_explicit_timeout(
-        self, mocker
+        self, mocker, hopsworks
     ):
         # Arrange
         sleep = self._patch_wait(mocker)
@@ -447,7 +532,7 @@ class TestOnlineIngestion:
         assert ended
         sleep.assert_not_called()
 
-    def test_wait_for_completion_zero_entries(self, mocker):
+    def test_wait_for_completion_zero_entries(self, mocker, hopsworks):
         # Arrange
         sleep = self._patch_wait(mocker)
         ingestion = online_ingestion.OnlineIngestion(id=5, num_entries=0)
@@ -460,7 +545,159 @@ class TestOnlineIngestion:
         assert ended
         sleep.assert_not_called()
 
-    def test_wait_for_completion_with_entry_count_waits_until_ingested(self, mocker):
+    def test_a_stall_at_the_quota_raises_with_the_usage(self, mocker, hopsworks):
+        # Arrange
+        hopsworks.answer = (200, _quotas(RONDB_OVER_QUOTA))
+        self._patch_wait(mocker)
+        ingestion = online_ingestion.OnlineIngestion(id=5, num_entries=10)
+
+        # Act
+        with pytest.raises(OnlineIngestionException) as raised:
+            self._wait(ingestion, {"timeout": 0})
+
+        # Assert
+        assert str(raised.value) == (
+            "Online writes paused: the project's online storage quota is reached (1.0 of 1 MB)."
+        )
+        assert hopsworks.paths == ["/hopsworks-api/api/project/119/quotas"]
+
+    def test_a_stall_at_the_disk_quota_names_it_in_gb(self, mocker, hopsworks):
+        # Arrange
+        hopsworks.answer = (
+            200,
+            _quotas(dict(RONDB_UNDER_QUOTA, diskSpaceSizeGB=1, diskSpaceUsageGB=1.0)),
+        )
+        self._patch_wait(mocker)
+        ingestion = online_ingestion.OnlineIngestion(id=5, num_entries=10)
+
+        # Act
+        with pytest.raises(OnlineIngestionException) as raised:
+            self._wait(ingestion, {"timeout": 0})
+
+        # Assert
+        assert str(raised.value).endswith("(1.0 of 1 GB).")
+
+    @pytest.mark.parametrize(
+        "answer",
+        [
+            (200, _quotas(RONDB_UNDER_QUOTA)),
+            (200, _quotas(RONDB_NO_QUOTA)),
+            # a failed RonDB read leaves the section out
+            (200, _quotas(None)),
+            (403, {"errorCode": 200013, "errorMsg": "Client not authorized"}),
+        ],
+        ids=["under_quota", "no_quota", "rondb_unknown", "read_refused"],
+    )
+    def test_a_stall_for_another_cause_keeps_the_timeout_text(
+        self, mocker, hopsworks, answer
+    ):
+        # Arrange
+        hopsworks.answer = answer
+        self._patch_wait(mocker)
+        ingestion = online_ingestion.OnlineIngestion(id=5, num_entries=10)
+
+        # Act
+        messages, ended = self._wait(ingestion, {"timeout": 120})
+
+        # Assert
+        assert messages == [
+            "Timeout of 0:02:00 was exceeded while waiting for online ingestion completion. "
+            "Records the online feature store refused, for example over the project's storage quota, "
+            "are listed by get_failures()."
+        ]
+        assert ended
+        # read twice, 60 s apart, however long the stall
+        assert hopsworks.paths == ["/hopsworks-api/api/project/119/quotas"] * 2
+
+    def test_a_stall_under_the_quota_at_first_read_raises_at_the_second(
+        self, mocker, hopsworks
+    ):
+        # Arrange
+        # the first answer is a stale usage, the second is past the limit
+        hopsworks.queued = [
+            (200, _quotas(RONDB_UNDER_QUOTA)),
+            (200, _quotas(RONDB_OVER_QUOTA)),
+        ]
+        self._patch_wait(mocker)
+        ingestion = online_ingestion.OnlineIngestion(id=5, num_entries=10)
+
+        # Act
+        with pytest.raises(OnlineIngestionException) as raised:
+            self._wait(ingestion, {"timeout": 0})
+
+        # Assert
+        assert str(raised.value).startswith("Online writes paused")
+        assert hopsworks.paths == ["/hopsworks-api/api/project/119/quotas"] * 2
+
+    def test_the_default_timeout_reads_the_quotas_a_second_time_before_giving_up(
+        self, mocker, hopsworks
+    ):
+        # Arrange
+        # first read at 30 s is a stale usage; the 60 s timeout comes before the 60 s re-read is due
+        hopsworks.queued = [
+            (200, _quotas(RONDB_UNDER_QUOTA)),
+            (200, _quotas(RONDB_OVER_QUOTA)),
+        ]
+        self._patch_wait(mocker)
+        ingestion = online_ingestion.OnlineIngestion(id=5, num_entries=10)
+
+        # Act
+        with pytest.raises(OnlineIngestionException) as raised:
+            self._wait(ingestion, {})
+
+        # Assert
+        assert str(raised.value).startswith("Online writes paused")
+        assert hopsworks.paths == ["/hopsworks-api/api/project/119/quotas"] * 2
+
+    def test_the_default_timeout_with_both_reads_under_the_quota_keeps_the_timeout_text(
+        self, mocker, hopsworks
+    ):
+        # Arrange
+        hopsworks.answer = (200, _quotas(RONDB_UNDER_QUOTA))
+        self._patch_wait(mocker)
+        ingestion = online_ingestion.OnlineIngestion(id=5, num_entries=10)
+
+        # Act
+        messages, ended = self._wait(ingestion, {})
+
+        # Assert
+        assert messages == [
+            "Timeout of 0:01:00 was exceeded while waiting for online ingestion completion. "
+            "Records the online feature store refused, for example over the project's storage quota, "
+            "are listed by get_failures()."
+        ]
+        assert ended
+        assert hopsworks.paths == ["/hopsworks-api/api/project/119/quotas"] * 2
+
+    def test_growing_rows_do_not_read_the_quotas(self, mocker, hopsworks):
+        # Arrange
+        hopsworks.answer = (200, _quotas(RONDB_OVER_QUOTA))
+        rows = itertools.count(2)
+        self._patch_wait(
+            mocker,
+            results_after_refresh=lambda: [
+                OnlineIngestionResult(
+                    online_ingestion_id=5, status="UPSERTED", rows=next(rows)
+                )
+            ],
+        )
+        ingestion = online_ingestion.OnlineIngestion(
+            id=5,
+            num_entries=1000,
+            results=[{"onlineIngestionId": 5, "status": "UPSERTED", "rows": 1}],
+        )
+
+        # Act
+        messages, ended = self._wait(ingestion, {"timeout": 0})
+
+        # Assert
+        # every round is 30 s on the clock and one row more, until the user stops the wait
+        assert not ended
+        assert hopsworks.paths == []
+
+    def test_wait_for_completion_with_entry_count_waits_until_ingested(
+        self, mocker, hopsworks
+    ):
         # Arrange
         sleep = self._patch_wait(
             mocker,
