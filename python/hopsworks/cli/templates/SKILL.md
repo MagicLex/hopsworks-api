@@ -236,6 +236,8 @@ hops job history <name>
 hops job wait <name> [--execution ID] [--timeout 840]   # returns when the run ends; exits 1 with the log tail if it failed
 hops job schedule set <name> "0 0 * * * ?"              # Quartz 6-field cron
 hops job schedule info <name>
+hops job schedule pause <name>                           # stops firing; cron and settings kept
+hops job schedule resume <name>
 hops job schedule delete <name> --yes
 hops job delete <name> --yes
 ```
