@@ -225,6 +225,18 @@ def test_update_script_off_the_default_predictor_drops_its_schema(backend):
     assert out["result"] == "applied"
     assert out["changes"]["schema_id"] == ["20bf9a62f5d5f771", None]
     assert d.env() == {"A": "1"}
+    assert out["removed_env_vars"] == list(SCHEMA_ENV)
+
+
+def test_update_names_the_variables_a_dropped_schema_removes(backend):
+    d = backend.deployment(119, "echo")
+    d.versions[0]["env"] = {"A": "1", **SCHEMA_ENV}
+    result = run("update", "echo", "--no-schema")
+    assert result.exit_code == 0, result.output
+    assert f"Removed {', '.join(SCHEMA_ENV)}." in result.output
+    help_text = " ".join(run("update", "--help").output.split())
+    for name in SCHEMA_ENV:
+        assert name in help_text
 
 
 def test_update_no_schema_drops_a_schema_kept_by_a_custom_script(backend):
