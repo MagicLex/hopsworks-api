@@ -109,6 +109,27 @@ large gaps, sideways scrolling), script errors and failed requests, and every co
 the page uses that is not in hops-design. Call it once the first full page is written and before
 each deploy, and fix all it reports; never script a browser to check the layout.
 
+With `steps`, look first uses the page as the user would, at 900px only, and reports the page's
+text after them. Steps are a JSON list of up to 10, run in order; the first that fails ends them
+and is named by its number. Each step is `{"do": ..., "target": ..., "text": ...}`:
+
+| `do` | `target` | `text` |
+|---|---|---|
+| `fill` | a CSS selector of the field | what to type |
+| `select` | a CSS selector of the `<select>` | the option's label or value |
+| `click` | a CSS selector | |
+| `press` | a key, e.g. `Enter` | |
+| `wait` | a text the page shows, never a selector; up to 60 s, it stops 2 s after a script error or a failed call | |
+
+```json
+[{"do": "fill", "target": "#q", "text": "acme"},
+ {"do": "click", "target": "#go"},
+ {"do": "wait", "target": "Results"}]
+```
+
+Wait for a fixed text of the answer (a heading, a column name), never for text a model writes.
+`deploy_app` takes the same `steps` and runs them on the deployed page.
+
 After `deploy_app`, Hopsable loads the deployed page through the Hopsworks proxy and flags any
 `api/` call the page makes that is answered with an HTML page or a non-2xx status: the sign of an
 absolute `/api/...` fetch, which reaches Hopsworks instead of the app.

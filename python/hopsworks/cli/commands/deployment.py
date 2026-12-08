@@ -21,6 +21,7 @@ from typing import Any
 import click
 from hopsworks.cli import lineage, output, session, versions, waits
 from hopsworks.cli.commands.files import makedirs
+from hopsworks.cli.commands.job import _ts_label, _ts_or_none
 
 
 @click.group("deployment")
@@ -37,11 +38,14 @@ def deployment_list(ctx: click.Context) -> None:
     Args:
         ctx: Click context.
     """
-    ms = session.get_model_serving(ctx)
     try:
-        deployments = ms.get_deployments()
+        deployments = session.get_model_serving(ctx).get_deployments()
+    except click.ClickException:
+        raise
     except Exception as exc:  # noqa: BLE001
-        raise click.ClickException(f"Could not list deployments: {exc}") from exc
+        if not session.no_models_dataset(exc):
+            raise click.ClickException(f"Could not list deployments: {exc}") from exc
+        deployments = []
 
     rows = []
     for d in deployments or []:
@@ -53,9 +57,12 @@ def deployment_list(ctx: click.Context) -> None:
                 getattr(d, "model_version", "?"),
                 getattr(d, "serving_tool", "-"),
                 _deployment_status_live(d),
+                _ts_label(getattr(d, "created_at", None)),
             ]
         )
-    output.print_table(["ID", "NAME", "MODEL", "VERSION", "TOOL", "STATUS"], rows)
+    output.print_table(
+        ["ID", "NAME", "MODEL", "VERSION", "TOOL", "STATUS", "CREATED"], rows
+    )
 
 
 @deployment_group.command("info")
@@ -114,6 +121,7 @@ def deployment_info(ctx: click.Context, name: str, stable: int | None) -> None:
         ["Model server", getattr(deployment, "model_server", "-")],
         ["Schema", _schema_label(deployment)],
         ["Schema id", getattr(deployment, "schema_id", None) or "-"],
+        ["Created", _ts_label(getattr(deployment, "created_at", None))],
         ["Status", status],
         ["Restarts", "-" if restarts is None else restarts],
     ]
@@ -306,6 +314,7 @@ def _deployment_to_dict(d: Any) -> dict[str, Any]:
         "serving_tool": getattr(d, "serving_tool", None),
         "model_server": getattr(d, "model_server", None),
         "schema_id": getattr(d, "schema_id", None),
+        "created": _ts_or_none(getattr(d, "created_at", None)),
         "status": _deployment_status_live(d),
     }
 

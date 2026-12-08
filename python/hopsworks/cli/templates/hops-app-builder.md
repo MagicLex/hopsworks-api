@@ -131,7 +131,9 @@ new value: the look pass flags a colour or a font outside the design system. Tex
 no intro, no filler, no "appears here" placeholder, and every paragraph takes its container's width.
 Look at the page at about 600px and 900px wide once it first shows all its sections, and again
 before each deploy (a screenshot tool when one is available); fix what spills, clips or leaves
-a gap. That pass also checks the JavaScript: it loads the page and reports script errors, so
+a gap. Run the app's main flow with look's steps, a JSON list such as
+`[{"do": "fill", "target": "#q", "text": "acme"}, {"do": "click", "target": "#go"}, {"do": "wait", "target": "Results"}]`
+(`wait` takes a text the page shows, not a selector; every action in `references/look.md`, The look check). That pass also checks the JavaScript: it loads the page and reports script errors, so
 there is no separate syntax check.
 
 ## Fix loop

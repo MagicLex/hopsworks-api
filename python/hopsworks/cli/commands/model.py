@@ -14,7 +14,7 @@ from typing import Any
 
 import click
 from hopsworks.cli import lineage, output, session, versions
-from hopsworks.cli.commands.job import _ts_label
+from hopsworks.cli.commands.job import _ts_label, _ts_or_none
 
 
 @click.group("model")
@@ -42,9 +42,10 @@ def model_list(ctx: click.Context) -> None:
                 m.get("version", "?"),
                 m.get("framework", "-"),
                 _short_metrics(metrics),
+                _ts_label(m.get("created")),
             ]
         )
-    output.print_table(["NAME", "VERSION", "FRAMEWORK", "METRICS"], rows)
+    output.print_table(["NAME", "VERSION", "FRAMEWORK", "METRICS", "CREATED"], rows)
 
 
 @model_group.command("info")
@@ -198,7 +199,7 @@ def _runs(project: Any, models: list[Any]) -> list[dict[str, Any]]:
             "description": getattr(model, "description", None),
             "training_dataset_version": getattr(model, "training_dataset_version", None)
             or run.get("training_dataset_version"),
-            "created": getattr(model, "created", None),
+            "created": _ts_or_none(getattr(model, "created", None)),
             "best": False,
         }
 
@@ -225,7 +226,12 @@ def _feature_view_label(model: Any) -> str:
 def _list_models(project: Any) -> list[dict[str, Any]]:
     from hopsworks_common.core import rest
 
-    mr = project.get_model_registry()
+    try:
+        mr = project.get_model_registry()
+    except Exception as exc:  # noqa: BLE001
+        if session.no_models_dataset(exc):
+            return []
+        raise
     mr_id = getattr(mr, "model_registry_id", None) or getattr(mr, "id", None)
     if mr_id is None:
         return []
@@ -268,7 +274,7 @@ def _model_to_dict(model: Any) -> dict[str, Any]:
         "name": getattr(model, "name", None),
         "version": getattr(model, "version", None),
         "framework": getattr(model, "framework", None),
-        "created": getattr(model, "created", None),
+        "created": _ts_or_none(getattr(model, "created", None)),
         "feature_view": _feature_view_label(model),
         "training_dataset_version": getattr(model, "training_dataset_version", None),
         "metrics": dict(getattr(model, "training_metrics", {}) or {}),

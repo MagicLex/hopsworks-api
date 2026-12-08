@@ -12,6 +12,7 @@ from typing import Any
 
 import click
 from hopsworks.cli import lineage, output, session, versions
+from hopsworks.cli.commands.job import _ts_label
 
 
 @click.group("td")
@@ -57,9 +58,10 @@ def td_list(ctx: click.Context, feature_view: str, fv_version: int | None) -> No
                 getattr(td, "data_format", "-"),
                 getattr(td, "coalesce", "-"),
                 _format_splits(td),
+                _ts_label(getattr(td, "created", None)),
             ]
         )
-    output.print_table(["VERSION", "FORMAT", "COALESCE", "SPLITS"], rows)
+    output.print_table(["VERSION", "FORMAT", "COALESCE", "SPLITS", "CREATED"], rows)
 
 
 @td_group.command("compute")

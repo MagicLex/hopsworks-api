@@ -22,6 +22,7 @@ import click
 from hopsworks.cli import joinspec, lineage, output, rest_endpoint, session, versions
 from hopsworks.cli.commands.alert import fg_alert_group
 from hopsworks.cli.commands.embed import fg_embed_group
+from hopsworks.cli.commands.job import _ts_label, _ts_or_none
 from hopsworks.cli.commands.parse import fg_parse_group
 
 
@@ -70,7 +71,8 @@ def fg_list(ctx: click.Context, fg_types: tuple[str, ...]) -> None:
     Includes feature groups in shared feature stores (as the UI does). The
     STORE column shows which feature store each one lives in. ACCESS is your
     own access state on an external feature group whose data source takes
-    provided credentials, and `-` for every other feature group.
+    provided credentials, and `-` for every other feature group. CREATED is
+    when the group was created, in UTC.
     Every type is listed unless `--type` narrows it.
 
     \f
@@ -93,10 +95,12 @@ def fg_list(ctx: click.Context, fg_types: tuple[str, ...]) -> None:
                     "yes" if getattr(fg, "online_enabled", False) else "no",
                     _access_label(fg),
                     getattr(fs, "name", "?"),
+                    _ts_label(getattr(fg, "created", None)),
                 ]
             )
     output.print_table(
-        ["ID", "NAME", "VERSION", "TYPE", "ONLINE", "ACCESS", "STORE"], rows
+        ["ID", "NAME", "VERSION", "TYPE", "ONLINE", "ACCESS", "STORE", "CREATED"],
+        rows,
     )
 
 
@@ -164,6 +168,7 @@ def fg_info(
         ["Version", getattr(fg, "version", "?")],
         ["Type", _fg_type_label(fg)],
         ["Online", "yes" if getattr(fg, "online_enabled", False) else "no"],
+        ["Created", _ts_label(getattr(fg, "created", None))],
         ["Table format", getattr(fg, "time_travel_format", None) or "-"],
         ["SQL table", sql_table or "-"],
         [
@@ -628,6 +633,7 @@ def _fg_to_dict(fg: Any) -> dict[str, Any]:
         "version": getattr(fg, "version", None),
         "type": _fg_type_label(fg),
         "online_enabled": getattr(fg, "online_enabled", False),
+        "created": _ts_or_none(getattr(fg, "created", None)),
         "table_format": getattr(fg, "time_travel_format", None),
         "data_source_access": access if isinstance(access, dict) else None,
         "source": _source_to_dict(fg),
