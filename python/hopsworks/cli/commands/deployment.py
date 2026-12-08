@@ -1674,6 +1674,18 @@ def deployment_update(
         )
         return
 
+    if (
+        min_instances is not None or max_instances is not None
+    ) and deployment.scaling_configuration is None:
+        result.update(result="refused", error="no scaling configuration")
+        _finish(
+            ctx,
+            result,
+            f"Refused, nothing saved: {name} has no scaling configuration to set "
+            "instances on.",
+        )
+        return
+
     def write() -> None:
         if script_file:
             deployment.script_file = script_file
@@ -1683,9 +1695,11 @@ def deployment_update(
         if environment is not None:
             deployment.environment = environment
         if any(v is not None for v in (cores, memory, gpus)):
-            from hsml.resources import Resources  # noqa: PLC0415
+            from hsml.resources import PredictorResources, Resources  # noqa: PLC0415
 
             res = deployment.resources
+            if res is None:
+                res = deployment.resources = PredictorResources()
             limits = res.limits or Resources(cores=None, memory=None, gpus=None)
             requests = res.requests or Resources(cores=None, memory=None, gpus=None)
             if cores is not None:
