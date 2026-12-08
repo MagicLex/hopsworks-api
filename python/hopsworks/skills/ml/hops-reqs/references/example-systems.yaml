@@ -81,7 +81,7 @@ recs-example:
       article's colour, group and type). Half the slots follow the session, half the customer's
       taste, and a fifth explore lower-ranked articles; the articles a customer bought or the
       session already showed them are left out. Jobs and the deployment run on CPU
-    reference_code: /opt/hopsworks-api/python/hopsworks/skills/ml/hops-reqs/references/recommender
+    reference_code: <hops-reqs>/references/recommender
     system_type: realtime
     problem:
       task: ranking
@@ -165,7 +165,7 @@ fraud-example:
       book Building Machine Learning Systems with a Feature Store's synthetic transactions, with
       chain attacks and impossible travel as fraud, backfilled for 30 days and then streamed at
       100 transactions a minute. Jobs and the deployment run on CPU
-    reference_code: /opt/hopsworks-api/python/hopsworks/skills/ml/hops-reqs/references/ccfraud
+    reference_code: <hops-reqs>/references/ccfraud
     system_type: realtime
     problem:
       task: classification
@@ -242,7 +242,7 @@ debitcard-example:
       The data is a year of synthetic European debit card authorisations, 1,000,000 by default
       with eight fraud schemes on 5% of the cards, then a live stream of 5 a second on the same
       cards. Jobs and the deployment run on CPU
-    reference_code: /opt/hopsworks-api/python/hopsworks/skills/ml/hops-reqs/references/debitcard
+    reference_code: <hops-reqs>/references/debitcard
     system_type: realtime
     problem:
       task: anomaly
@@ -319,7 +319,7 @@ helpdesk-example:
     description: >-
       answer a customer's support question from the help desk documents the user uploads and the
       customer's recent purchases and returns, citing the document, page and paragraph
-    reference_code: /opt/hopsworks-api/python/hopsworks/skills/ml/hops-reqs/references/rag_agent
+    reference_code: <hops-reqs>/references/rag_agent
     system_type: agent
     problem:
       task: rag
@@ -453,7 +453,7 @@ run-example:
       each request carries the game state and a context of situations labelled by the game's rules.
       Nothing is trained and no data is ingested, so there are no feature or training pipelines.
       Players and the model share a leaderboard
-    reference_code: /opt/hopsworks-api/python/hopsworks/skills/ml/hops-reqs/references/kumo_run
+    reference_code: <hops-reqs>/references/kumo_run
     system_type: realtime
     problem:
       task: classification
@@ -506,7 +506,7 @@ leasing-example:
       as its context. The feature pipeline writes the source tables as they are, with no feature
       engineering. Both models run in the app, which logs every decision through the feature view,
       simulates how the leases end and retrains. Jobs and the app run on CPU
-    reference_code: /opt/hopsworks-api/python/hopsworks/skills/ml/hops-reqs/references/leasing
+    reference_code: <hops-reqs>/references/leasing
     system_type: realtime
     problem:
       task: classification
