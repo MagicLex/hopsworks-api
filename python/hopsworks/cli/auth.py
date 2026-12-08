@@ -274,6 +274,11 @@ def login_serving(
             raise
         by_name = False
     if not project:
+        if by_name:
+            raise click.ClickException(
+                f"Hopsworks answered project {project_id} without its name. "
+                "Name the project too: HOPSWORKS_PROJECT=<name> or --project."
+            )
         # Without the PROJECT scope neither the name nor the backing name of the HopsFS paths is readable.
         raise click.ClickException(
             f"This API key cannot read project {project_id} (it has no PROJECT scope). "

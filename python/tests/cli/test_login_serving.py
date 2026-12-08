@@ -63,9 +63,14 @@ def test_the_serving_login_by_id_names_the_fix_when_the_key_cannot_read_the_proj
 
     with (
         mock.patch.object(auth, "is_scope_refusal", return_value=True),
-        pytest.raises(click.ClickException, match="HOPSWORKS_PROJECT=<name>"),
+        pytest.raises(click.ClickException, match="no PROJECT scope"),
     ):
         _login_by_id(refuse)
+
+
+def test_the_serving_login_by_id_says_when_the_answer_has_no_name():
+    with pytest.raises(click.ClickException, match="without its name"):
+        _login_by_id(lambda method, path: {"projectId": 7})
 
 
 def test_deployment_and_agent_commands_take_the_project_from_its_id_alone():
