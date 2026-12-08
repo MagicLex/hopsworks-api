@@ -67,12 +67,14 @@ def unavailable(what: str, cause: Exception | None = None) -> HTTPException:
 
 
 def deployment(name: str):
-    """A model deployment that is running, else a 503 while it starts."""
+    """A model deployment that is running, else a 503 in words while it is made or starts."""
     try:
         found = project().get_model_serving().get_deployment(name)
         running = found is not None and found.is_running()
     except Exception as exc:  # noqa: BLE001
         raise unavailable(f"The model {name} is starting.", exc) from exc
+    if found is None:
+        raise unavailable(f"The model {name} is not deployed yet.")
     if not running:
         raise unavailable(f"The model {name} is starting.")
     return found

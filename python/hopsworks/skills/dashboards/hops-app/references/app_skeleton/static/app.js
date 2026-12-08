@@ -1,10 +1,13 @@
+import { getJSON, load, postJSON } from "./hops.js";
+
+// The line above stays first: every view loads through load() and getJSON() (a write through
+// postJSON), never a fetch of its own, so the page shows skeletons and "Starting…" while the
+// app logs in or a model starts, and words with Retry after, never an exception.
 // No build step and no CDN: the app runs air-gapped. Every URL is relative so
 // the Hopsworks proxy mount works without the app knowing its prefix. Charts are
 // Chart.js (static/vendor/), styled once by static/chart-theme.js. An agent's reply is
 // Markdown, shown with renderMarkdown (marked and DOMPurify, also in static/vendor/).
-// Data arrives through hops.js (load, getJSON, postJSON): skeletons while the app starts,
-// never raw errors. hops.js is the skeleton's file, never edited.
-export { getJSON, load, postJSON } from "./hops.js";
+export { getJSON, load, postJSON };
 
 export function el(tag, className, text) {
   const node = document.createElement(tag);

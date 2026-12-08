@@ -45,7 +45,9 @@ so they are in the first HTML; only the data loads after.
   JSON API under `/api`, a static ES-module UI with relative URLs and no CDN, and the description as the module
   docstring of `app.py`, in `./apps/<name>/` (`~/apps/<name>/` in a terminal), or the git
   repository when `source: git`. `python-agent-pipeline` has FastAPI and uvicorn; a library it
-  lacks goes into `app-requirements.txt`. Then, only with `deploy: yes`, deploy, the only deploy step
+  lacks goes into `app-requirements.txt`. Every skeleton file stays, unused or not. The page's
+  code goes in `static/app.js` under its first line, the import from `./hops.js`, and loads every
+  view with `load()` and `getJSON()` (Starting up, below), never `fetch` of its own. Then, only with `deploy: yes`, deploy, the only deploy step
   (with `deploy: no`, run and check it locally and report it ready instead):
 
   ```bash
