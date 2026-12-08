@@ -314,6 +314,7 @@ def login(
             cert_folder,
             engine,
             project_id,
+            api_key_file=api_key_file,
         )
         if (
             key == _login_key
@@ -337,12 +338,15 @@ def login(
         return connected
 
 
-def _login_arguments(*args):  # type: ignore[no-untyped-def]
-    """What a login depends on: its arguments and the environment it reads, an API key only as its hash."""
+def _login_arguments(*args, api_key_file=None):  # type: ignore[no-untyped-def]
+    """What a login depends on: its arguments, the environment it reads and the key file's content, secrets only as hashes."""
     environment = tuple(os.environ.get(name) for name in _LOGIN_ENV)
+    key_file = None
+    if api_key_file is not None and os.path.exists(api_key_file):
+        key_file = Path(api_key_file).read_text()
     return tuple(
         hashlib.sha256(value.encode()).hexdigest() if isinstance(value, str) else value
-        for value in args + environment
+        for value in (*args, *environment, key_file)
     )
 
 

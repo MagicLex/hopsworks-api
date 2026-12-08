@@ -549,6 +549,28 @@ class TestLoginUnit:
         assert factory.call_count == 2
         assert stop.call_count == 2
 
+    def test_a_changed_api_key_in_the_environment_logs_in_again(
+        self, mocker, monkeypatch
+    ):
+        factory, _, _ = self._live_connection(mocker, monkeypatch)
+        monkeypatch.setenv("HOPSWORKS_API_KEY", "first.key")
+        hopsworks.login()
+        monkeypatch.setenv("HOPSWORKS_API_KEY", "second.key")
+        hopsworks.login()
+
+        assert factory.call_count == 2
+
+    def test_a_rotated_key_file_logs_in_again(self, mocker, monkeypatch, tmp_path):
+        factory, _, _ = self._live_connection(mocker, monkeypatch)
+        key_file = tmp_path / "api.key"
+        key_file.write_text("first.key")
+        hopsworks.login(api_key_file=str(key_file))
+        hopsworks.login(api_key_file=str(key_file))
+        key_file.write_text("second.key")
+        hopsworks.login(api_key_file=str(key_file))
+
+        assert factory.call_count == 2
+
     def test_logout_forgets_the_live_login(self, mocker, monkeypatch):
         factory, _, _ = self._live_connection(mocker, monkeypatch)
 
