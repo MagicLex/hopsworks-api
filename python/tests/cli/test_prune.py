@@ -111,7 +111,7 @@ class Project:
     def app(self, name, creator=ME, **f):
         f = {"agent_deployment_id": None, **f}
         self.apps[name] = Item(
-            self.apps, name, name=name, _creator=creator.username, **f
+            self.apps, name, name=name, _creator=creator.email, **f
         )
         return self.apps[name]
 
@@ -347,6 +347,16 @@ def test_every_kind_keeps_what_another_member_created(project, kind):
     result = run(f"--{kind}", value, "--yes")
     assert "Kept:" in result.output
     assert item.calls == []
+
+
+def test_the_callers_app_is_matched_by_email(project):
+    # Hopsworks names an app's creator by email; a username compare kept every app.
+    app = project.app("dash")
+    result = run("--app", "dash", "--yes")
+    assert result.exit_code == 0, result.output
+    assert "kept app dash" not in result.output
+    assert app.calls == ["stop", ("delete", None)]
+    assert not project.apps
 
 
 def test_an_asset_without_a_creator_is_kept(project):
