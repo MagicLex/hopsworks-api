@@ -78,14 +78,17 @@ for await (const result of query) {
 }
 ```
 
-The whole app (server with `/health`, `/api/rows` and the static UI) is
-[references/trino_js/](trino_js/): its server runs `trino_env.py` at start, and
-`hops app deploy` installs `trino-client` into the app's environment. Copy
-`app.css` from the skeleton (`<hops-app>` is the directory of the path `hops skills info hops-app` prints):
+The app's start is [references/trino_js/](trino_js/): `server.js` with
+`/health`, an empty `routes` table and `query(sql, params)`, which runs
+`trino_env.py` once, binds each `?` and answers a 503 in words while Trino is not
+ready; `hops app deploy` installs `trino-client` into the app's environment. The
+UI is the skeleton's whole `static/` (`<hops-app>` is the directory of the path
+`hops skills info hops-app` prints):
 
 ```bash
 cp -r <hops-app>/references/trino_js apps/customers
-cp <hops-app>/references/app_skeleton/static/app.css apps/customers/static/
+cp -r <hops-app>/references/app_skeleton/static apps/customers/
 (cd apps/customers && npm install --no-audit --no-fund)
-hops app deploy customers apps/customers --check api/rows
+# a route in server.js: "/api/top": (p) => query("SELECT ... FROM customers_1 ORDER BY ... LIMIT ?", [10])
+hops app deploy customers apps/customers --check api/top
 ```

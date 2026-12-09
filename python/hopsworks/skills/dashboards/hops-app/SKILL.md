@@ -107,9 +107,10 @@ Read the one a step needs, with `hops skills info hops-app references/<file>` (o
 skill's `references/` directory):
 
 - [references/hops-app-built.md](references/hops-app-built.md): the app `/hops app` and
-  **hops-app-builder** make from [references/app_skeleton/](references/app_skeleton/) (a worked
-  app in [references/app_example/](references/app_example/)), and
-  `hops app deploy`.
+  **hops-app-builder** make, a Node.js server ([references/trino_js/](references/trino_js/))
+  with the UI of [references/app_skeleton/](references/app_skeleton/), or its Python `app.py`
+  when Python is asked or needed (a worked app in [references/app_example/](references/app_example/)),
+  and `hops app deploy`.
 - [references/data.md](references/data.md): reading feature groups (Trino by default), a model or
   a deployment from the app, and Trino from a JavaScript app.
 - [references/look.md](references/look.md): the hops-design tokens and components in the

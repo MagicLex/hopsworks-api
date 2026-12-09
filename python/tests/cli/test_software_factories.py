@@ -2326,7 +2326,7 @@ def test_the_app_skeleton_has_underline_tabs_and_a_question_box():
 
 
 @pytest.mark.parametrize(
-    "script", [APP / "static" / "app.js", TRINO_JS / "static" / "app.js"]
+    "script", [APP / "static" / "app.js"]
 )
 def test_the_app_skeleton_scripts_select_a_tab_by_click_and_keys(script):
     text = script.read_text(encoding="utf-8")
@@ -2493,18 +2493,23 @@ def test_the_app_example_ranks_in_the_query_engine_with_bound_values(monkeypatch
 
 def test_the_trino_js_app_queries_on_the_server_and_uses_relative_urls():
     server = (TRINO_JS / "server.js").read_text(encoding="utf-8")
-    script = (TRINO_JS / "static" / "app.js").read_text(encoding="utf-8")
-    page = (TRINO_JS / "static" / "index.html").read_text(encoding="utf-8")
+    script = (APP / "static" / "app.js").read_text(encoding="utf-8")
+    page = (APP / "static" / "index.html").read_text(encoding="utf-8")
     assert '"/health"' in server and "ssl: { ca:" in server
     assert "trino-client" not in script and "service.consul" not in script
     for url in re.findall(r"fetch\(\s*[`\"']([^`\"']+)", script):
         assert not url.startswith(("/", "http")), url
     for url in re.findall(r'(?:src|href)="([^"]+)"', page):
         assert not url.startswith(("/", "http")), url
-    # Copied as the start of a Node app and served in the Preview before its own page.
-    assert not re.findall(r"(?:fetch|getJSON)\(\s*[`\"']", script)
-    assert "<h1>App</h1>" in page and 'class="sub"' not in page
-    assert "aria-busy" not in page and 'class="loading"' not in page
+    # The Node start brings no page of its own: it serves the skeleton's static/, with
+    # vendor/ below it, and no API route until the app writes one.
+    assert not (TRINO_JS / "static").exists()
+    assert "const routes = {};" in server
+    assert "path.startsWith(STATIC + sep)" in server
+    # A failed read answers words and a retry, never the exception text.
+    assert '"Retry-After": "3"' in server and '"Something went wrong."' in server
+    assert server.count("{ detail: error.message }") == 1 and "error instanceof Unavailable" in server
+    assert json.loads((TRINO_JS / "package.json").read_text())["main"] == "server.js"
 
 
 # endregion

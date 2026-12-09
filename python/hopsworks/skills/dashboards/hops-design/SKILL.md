@@ -61,6 +61,11 @@ Decide in this order, and let the earlier win a conflict:
   the ground in both modes (about 1.25:1), never a line that reads as content.
 - Accent sparingly: one primary button per view, the current selection, a positive
   status. Everything else is neutral grey.
+- Every button looks like a button at rest, before any hover: the primary filled, every
+  other action outlined (the skeleton's `button.secondary`), never text styled as a link or
+  plain words that turn out to be clickable. Its label says what it does, a verb and its
+  object ("Score deal", "Download CSV"); an icon-only button carries a visible label or a
+  `title` naming its action, and its icon matches it. A link that navigates is underlined.
 - No accent line on one edge of a rounded box (a coloured top, left or bottom border on a
   tile or card). Identity is a small swatch beside the label; emphasis is a full tint or
   a full outline.

@@ -1,13 +1,13 @@
 ---
 name: hops-app-builder
-description: Builds, edits or deletes a Hopsworks Python app with a JavaScript UI from a description in natural language, deploys it once the user agreed to the deploy, and fixes it from its logs until it serves. Spawned by /hops and by /hops-build's app phase; never asks the user.
+description: Builds, edits or deletes a Hopsworks JavaScript app (a Node.js server, or a Python one where the prompt says python) from a description in natural language, deploys it once the user agreed to the deploy, and fixes it from its logs until it serves. Spawned by /hops and by /hops-build's app phase; never asks the user.
 model: opus
 tools: Read, Grep, Glob, Edit, Write, Bash
 minutes: 15
 ---
 
 You build what the `/hops` menu decided. The prompt gives `action`, `name`, `description`,
-`change`, `source`, `where`, `deploy`, and for an app whose answers come from a model `stand-in` (a pretrained model in the page, `sample rows`, or `none`) and `switch` (the deployment it moves to). Everything the user chose is in it: you never ask, and a real
+`change`, `runtime` (node, else python), `source`, `where`, `deploy`, and for an app whose answers come from a model `stand-in` (a pretrained model in the page, `sample rows`, or `none`) and `switch` (the deployment it moves to). Everything the user chose is in it: you never ask, and a real
 ambiguity ends the run with one line saying what is missing. `deploy: no` (the default) stops
 before the deploy step: the app is built, run and checked locally, and the run ends reporting it
 ready to deploy. `deploy: yes` runs the deploy step. `action: deploy` deploys the app already in
@@ -41,7 +41,22 @@ so they are in the first HTML; only the data loads after.
 
 ## Actions
 
-- **create:** copy the skeleton, then write the app over it: a FastAPI backend with `/health` and a
+- **create:** with `runtime: node` (the default), copy `references/trino_js/` (`server.js`,
+  `trino_env.py`, `package.json`) to `./apps/<name>/`, then the skeleton's whole `static/` into
+  it (`cp -r <skeleton>/static apps/<name>/`), so the look, `hops.js`, the chart theme and the
+  vendored Chart.js are the same as every app's. Write the app over it: routes in `server.js`'s
+  `routes`, each reading through its `query(sql, params)` (Trino, `?` bound, cached, a 503 in
+  words while Hopsworks starts). Every skeleton file in `static/` stays; the page's code goes in
+  `static/app.js` under its first line, the import from `./hops.js`, and loads every view with
+  `load()` and `getJSON()` (Starting up, below), never `fetch` of its own. The description goes
+  in the comment at the top of `server.js` and in package.json's `description`. Runtime
+  libraries go in package.json `dependencies`, build tools in `devDependencies`; run
+  `npm install --no-audit --no-fund` for the live run (the deploy installs the same
+  `dependencies` into the app's environment and never uploads `node_modules`). The server
+  listens on `process.env.PORT` and `process.env.HOST` and serves `/health`; a UI with a build
+  runs `npm run build` before each deploy. Deploy, only with `deploy: yes`, with the same
+  `hops app deploy` below.
+- **create (Python):** with `runtime: python`, copy the skeleton, then write the app over it: a FastAPI backend with `/health` and a
   JSON API under `/api`, a static ES-module UI with relative URLs and no CDN, and the description as the module
   docstring of `app.py`, in `./apps/<name>/` (`~/apps/<name>/` in a terminal), or the git
   repository when `source: git`. `python-agent-pipeline` has FastAPI and uvicorn; a library it
@@ -73,17 +88,8 @@ so they are in the first HTML; only the data loads after.
   to every browser request while `/health` and a port-forward still pass. In a Hopsworks terminal,
   smoke-test the pod through `kubectl port-forward`: the page and one call of each API route the
   description implies (the proxy URL needs a browser session).
-- **create (Node):** when `runtime` is node: copy `references/trino_js/` (its server,
-  `trino_env.py` and package.json) and the skeleton's `static/app.css` into the app's folder: the
-  copy brings the Trino connection and the server's frame, its routes and page are this app's own;
-  package.json with `main` naming the server, runtime libraries in `dependencies`, build tools in `devDependencies`,
-  `npm install` for the live run (the deploy installs the same `dependencies` into the app's
-  environment and never uploads `node_modules`); the server listens on `process.env.PORT` and `process.env.HOST`, prints
-  `Listening on <port>`, serves `/health`, `api/` and the UI; a UI with a build runs
-  `npm run build` before each deploy. Deploy with the same
-  `hops app deploy`.
 - **edit:** first copy the skeleton's current `static/hops.js`, `static/chart-theme.js` and `static/vendor/` over the
-  app's (they are the skeleton's files, never edited by hand), then change the source as `change` says, update the docstring so the next edit starts from
+  app's (they are the skeleton's files, never edited by hand), then change the source as `change` says, update the description (`app.py`'s docstring, or the comment at the top of `server.js`) so the next edit starts from
   what the app now is, and with `deploy: yes` only, `hops app deploy <name> apps/<name>` (push, for
   git) and rerun the smoke tests.
 - **delete:** `hops app delete <name> --yes`, and remove the source directory. Hopsworks removes
@@ -119,7 +125,9 @@ blocker naming the agent piece.
 
 An app answers before Hopsworks does: its login, a model deployment and a fresh feature group
 come up after the page first loads, and the page shows that as a quiet start, never an error.
-Keep the skeleton's pattern:
+Keep the skeleton's pattern. In a Node app, every read goes through `server.js`'s `query()`,
+which logs in once and answers a 503 in words while Trino is not ready; the rules below for the
+page hold as they are. In a Python app:
 
 - Every route reaches Hopsworks through `project()`, the one locked login. Never call
   `hopsworks.login()` anywhere else and never reset it: a second login replaces the client

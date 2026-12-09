@@ -10,11 +10,17 @@ and `static/vendor/` are the skeleton's own files: an app never edits them, and 
 app is changed they are replaced with the skeleton's current copy. A worked app to read is
 [references/app_example/](app_example/):
 
-- **Shape.** A `custom` app: `app.py` (FastAPI) serves a JSON API under `/api`
-  and a static UI from `static/` (`index.html`, `app.js` as plain ES modules,
-  `app.css`) in one process on `0.0.0.0:$APP_PORT`, with `/health` for the
-  readiness probe. Or a `NODEJS` app: package.json `main` names the server,
-  which serves the same routes on `process.env.PORT`. No build step and no CDN, because the app runs air-gapped;
+- **Shape.** A `NODEJS` app by default: [references/trino_js/](trino_js/)'s
+  `server.js` (package.json `main`) serves a JSON API under `/api` and the
+  skeleton's static UI from `static/` (`index.html`, `app.js` as plain ES
+  modules, `app.css`, `hops.js`, the chart theme, `vendor/`) in one process on
+  `process.env.PORT`, with `/health` for the readiness probe; its `query()`
+  reads Trino. A `custom` Python app instead when the user asks for Python, or
+  when the server needs the Hopsworks Python SDK or a Python-only library in its
+  process (a model deployment's predictions, an agent's chat, an online feature
+  vector, an external feature group, a model scored in the app): `app.py`
+  (FastAPI) serves the same routes and the same `static/` on `0.0.0.0:$APP_PORT`.
+  No build step and no CDN, because the app runs air-gapped;
   every URL in the UI is relative (`fetch("api/top")`, `src="static/app.js"`),
   and `index.html` adds the trailing slash relative URLs need under the proxy
   mount. A framework that needs a build (React, Vue, Svelte) is built where the
@@ -50,7 +56,8 @@ app is changed they are replaced with the skeleton's current copy. A worked app 
   implicit column grows to its widest content and pushes the page past the right
   edge of the Hopsworks app panel. Check the app at about 600px and 900px wide
   ([look.md](look.md)).
-- **The description is the module docstring** of `app.py`, updated on every
+- **The description is the comment at the top of `server.js`** (with
+  package.json's `description`), or the module docstring of `app.py`, updated on every
   edit, so the next edit starts from what the app is now.
 - **Each request reads only what it returns.** The example's routes query the
   feature group through Trino: the latest row per entity with

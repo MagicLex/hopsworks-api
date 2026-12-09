@@ -141,6 +141,8 @@ button {
   border: none; background: var(--accent); color: #fff; font-weight: 600; cursor: pointer;
 }
 button:hover { filter: brightness(1.05); }
+/* Every other action: neutral and outlined, still a button at rest; the accent is the one primary. */
+button.secondary { background: var(--bg); color: var(--text); border: 1px solid var(--line); font-weight: 500; }
 /* Every click answers: the control gives under the pointer, then springs back. */
 button, .clickable, .thumb { transition: transform 0.15s, filter 0.15s; }
 button:active { transform: scale(0.96); transition-duration: 0.05s; }

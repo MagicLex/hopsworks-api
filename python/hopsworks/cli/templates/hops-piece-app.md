@@ -25,11 +25,17 @@ You are running `/hops-piece-app` with arguments: `$ARGUMENTS`, reached from `/h
    question box). Build a chat agent: the agent piece (`/hops-piece-agent`) runs first and its
    agent goes in `agent:` below. App without a model: `agent: none`. Never an app that calls a
    model, the LLM gateway or a provider API itself, whatever a reference app does.
+   The runtime is Node.js: a Node server and the skeleton's JavaScript UI. It is Python only
+   when the user asks for Python, Streamlit or a Python framework (Flask, FastAPI, Gradio), or
+   when the app's server needs the Hopsworks Python SDK or a Python-only library in its process:
+   a model deployment's predictions, an agent's chat, an online feature vector, an external
+   feature group, a model scored in the app. Then say why in one line.
    Name it with a slug from the description and say the name in one line; ask it only when the
    request gives no description. When the working directory is a GitHub
    repository, ask whether the app is git-backed (a push redeploys it) or kept in HopsFS
    (recommended; no repository needed).
-3. **Edit.** Ask what should change, in words, unless the instruction says it. A move between
+3. **Edit.** Ask what should change, in words, unless the instruction says it. An edit keeps the
+   app's runtime (`hops app info <name>`: `Type` `NODEJS` is node). A move between
    Python and Node.js is a new app under the same name: ask the user before
    `hops app delete <name> --yes --force`, then create it.
 4. **Delete.** Ask the user to confirm the exact name.
@@ -40,7 +46,7 @@ You are running `/hops-piece-app` with arguments: `$ARGUMENTS`, reached from `/h
    name: <name>
    description: <the user's words>
    change: <for an edit, the user's words>
-   runtime: <node when the request says Node or an npm framework, else python>
+   runtime: <node, or python by the runtime rule in step 2>
    source: <hopsfs | git>
    agent: <the agent deployment the app sends questions to, or none>
    where: <Hopsworks terminal | external client>
