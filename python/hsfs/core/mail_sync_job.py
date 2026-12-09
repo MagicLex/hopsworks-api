@@ -1445,7 +1445,7 @@ def _main(
             source,
             writer,
             fs_root,
-            f"/Projects/{project.name}",
+            f"/Projects/{project.backing_name}",
             execution_id,
             _execution_liveness(project, config.job_name),
         )._run()

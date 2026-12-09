@@ -57,6 +57,7 @@ from hsfs.transformation_function import TransformationFunction
 
 if TYPE_CHECKING:
     from hopsworks_common.core.constants import HAS_NUMPY, HAS_POLARS
+    from hopsworks_common.project import Project
 
     if HAS_NUMPY:
         import numpy as np
@@ -581,7 +582,7 @@ class FeatureStore:
 
     @public
     @usage._method_logger
-    def share(self, target_project: str | int) -> None:
+    def share(self, target_project: str | int | Project) -> None:
         """Share this entire feature store with another project.
 
         After the share, members of ``target_project`` can read every
@@ -598,7 +599,7 @@ class FeatureStore:
             ```
 
         Parameters:
-            target_project: Project name (preferred) or numeric id.
+            target_project: Project name, numeric id or Project object. Use the id or the object when several projects share a name.
 
         Raises:
             PermissionError: If the caller lacks Data Owner in the source
@@ -640,13 +641,13 @@ class FeatureStore:
 
     @public
     @usage._method_logger
-    def unshare(self, target_project: str | int) -> None:
+    def unshare(self, target_project: str | int | Project) -> None:
         """Revoke a previously-granted feature-store-level share.
 
         Requires the **Data Owner** role in the source project.
 
         Parameters:
-            target_project: Project name or numeric id.
+            target_project: Project name, numeric id or Project object.
 
         Raises:
             PermissionError: If the caller lacks Data Owner in the source
@@ -940,10 +941,11 @@ class FeatureStore:
                 This ttl value is added to the event time of the feature group and when the system time exceeds the event time + ttl, the entries will be automatically removed.
                 The system time zone is in UTC.
 
-                By default, no TTL is set.
+                By default, no TTL is set unless the cluster sets a default (see `ttl_enabled`).
             ttl_enabled:
                 Optionally, enable TTL for this feature group.
                 Defaults to True if ttl is set.
+                If neither is set, the cluster default applies to an online feature group with an event time and an offline copy.
             online_disk:
                 Optionally, specify online data storage for this feature group.
                 When set to True data will be stored on disk, instead of in memory.
@@ -1224,10 +1226,11 @@ class FeatureStore:
                 This ttl value is added to the event time of the feature group and when the system time exceeds the event time + ttl, the entries will be automatically removed.
                 The system time zone is in UTC.
 
-                By default, no TTL is set.
+                By default, no TTL is set unless the cluster sets a default (see `ttl_enabled`).
             ttl_enabled:
                 Optionally, enable TTL for this feature group.
                 Defaults to True if ttl is set.
+                If neither is set, the cluster default applies to an online feature group with an event time and an offline copy.
             online_disk:
                 Optionally, specify online data storage for this feature group.
                 When set to True data will be stored on disk, instead of in memory.
@@ -1946,7 +1949,7 @@ class FeatureStore:
             location:
                 Path to complement the sink storage connector with, e.g., if the storage connector points to an S3 bucket, this path can be used to define a sub-directory inside the bucket to place the training dataset.
                 Defaults to `""`, saving the training dataset at the root defined by the storage connector. **[DEPRECATED: Use `data_source` instead.]**
-            seed: Optionally, define a seed to create the random splits with, in order to guarantee reproducability.
+            seed: Optionally, define a seed to create the random splits with, in order to guarantee reproducibility.
             statistics_config:
                 A configuration object, or a dictionary with keys:
                 - `"enabled"` to generally enable descriptive statistics computation for this feature group,
