@@ -75,7 +75,7 @@ def parse(kind: str, value: str) -> Named:
         The named asset.
 
     Raises:
-        ValueError: when a versioned kind has no version, or the version is not a number.
+        ValueError: when a versioned kind has no version, or the version is not a number of 1 or more.
     """
     if kind not in VERSIONED:
         return Named(kind, value)
@@ -84,6 +84,9 @@ def parse(kind: str, value: str) -> Named:
         raise ValueError(
             f"{kind} {value}: name its version as NAME:VERSION; every version to delete is named"
         )
+    # Hopsworks reads version 0 as no version and answers the first version it lists.
+    if int(version) < 1:
+        raise ValueError(f"{kind} {value}: a version is 1 or more")
     return Named(kind, name, int(version))
 
 
