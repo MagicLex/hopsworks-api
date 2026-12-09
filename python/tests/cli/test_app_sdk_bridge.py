@@ -194,7 +194,12 @@ def test_the_sdk_child_answers_503_in_words_while_down_and_is_started_again_afte
             if not _children(node.pid):
                 break
             time.sleep(0.1)
-        assert _get(f"http://127.0.0.1:{port}/api/rows")[0] == 503
+        # A call that reaches the server before it has handled the exit fails with the dead child
+        # (a reaped zombie no longer shows as sdk.py); the call after it starts the new child.
+        for _ in range(2):
+            assert _get(f"http://127.0.0.1:{port}/api/rows")[0] == 503
+            if _children(node.pid):
+                break
         (second,) = _children(node.pid)
         assert second != first
         assert node.poll() is None
