@@ -243,6 +243,7 @@ CLI_BUNDLE = {
     ".claude/commands/hops-piece-notebook.md": "hops-piece-notebook.md",
     ".claude/commands/hops-piece-app.md": "hops-piece-app.md",
     ".claude/commands/hops-piece-agent.md": "hops-piece-agent.md",
+    ".claude/commands/hops-piece-first-result.md": "hops-piece-first-result.md",
     ".claude/agents/hops-train-agent.md": "hops-train-agent.md",
     ".claude/agents/hops-infer-agent.md": "hops-infer-agent.md",
     ".claude/agents/hops-dashboard-builder.md": "hops-dashboard-builder.md",
