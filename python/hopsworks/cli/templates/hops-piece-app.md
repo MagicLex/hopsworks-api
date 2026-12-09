@@ -26,10 +26,11 @@ You are running `/hops-piece-app` with arguments: `$ARGUMENTS`, reached from `/h
    agent goes in `agent:` below. App without a model: `agent: none`. Never an app that calls a
    model, the LLM gateway or a provider API itself, whatever a reference app does.
    The runtime is Node.js: a Node server and the skeleton's JavaScript UI. It is Python only
-   when the user asks for Python, Streamlit or a Python framework (Flask, FastAPI, Gradio), or
-   when the app's server needs the Hopsworks Python SDK or a Python-only library in its process:
-   a model deployment's predictions, an agent's chat, an online feature vector, an external
-   feature group, a model scored in the app. Then say why in one line.
+   when the user asks for Python, Streamlit or a Python framework (Flask, FastAPI, Gradio).
+   A Node app reads every table (an external feature group too), an online feature vector, a
+   deployment's predictions and an agent's chat through its start (hops-app `data.md`), and
+   runs Python-only code (a model scored in the app, a Python library) as an operation of its
+   own `sdk.py`: none of these makes it a Python app.
    Name it with a slug from the description and say the name in one line; ask it only when the
    request gives no description. When the working directory is a GitHub
    repository, ask whether the app is git-backed (a push redeploys it) or kept in HopsFS

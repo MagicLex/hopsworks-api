@@ -19,10 +19,11 @@ never SQL. The connection comes from trino_env.py, which writes it to a file
 only this user can read: with the API key in the sandbox, with the pod's login
 when deployed.
 */
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { extname, join, normalize, sep } from "node:path";
+import { createInterface } from "node:readline";
 import { promisify } from "node:util";
 import pkg from "trino-client";
 
@@ -33,6 +34,8 @@ const STATIC = join(import.meta.dirname, "static");
 const CACHE_SECONDS = 30;
 const CACHE_ENTRIES = 1000; // distinct queries kept, oldest dropped first
 const LOGIN_TRIES = 3; // 1 s, then 2 s between tries; the page retries on top
+const SDK_TIMEOUT_MS = 150_000; // an agent's chat may take its 120 s; the rest answer in seconds
+const SDK_LOGIN_WAIT_MS = 20_000; // a call waits this long for the login, which retries on its own
 
 // A 503 the page retries, then shows: `what` in words for the user, the cause in the log only.
 class Unavailable extends Error {}
@@ -137,6 +140,104 @@ export async function query(sql, params = [], { catalog = "delta", missingOk = f
   for (const [k, v] of cache) if (v.until <= now) cache.delete(k);
   while (cache.size > CACHE_ENTRIES) cache.delete(cache.keys().next().value);
   return rows;
+}
+
+/*
+The Hopsworks SDK, for what Trino cannot read: sdk.py, one child process started on first use and
+kept. rows() reads an external feature group (a source read in place, which has no Trino table),
+vector() an online feature vector, predict() a deployment's predictions, chat() an agent's reply.
+A child that exits fails its pending calls and is started again by the next one; it exits with
+this server, since its stdin closes.
+*/
+let sdk = null;
+
+function sdkProcess() {
+  if (sdk) return sdk;
+  const child = spawn("python", [join(import.meta.dirname, "sdk.py")], { stdio: ["pipe", "pipe", "inherit"] });
+  const pending = new Map();
+  let next = 0;
+  let ready;
+  const started = new Promise((resolve, reject) => (ready = { resolve, reject }));
+  started.catch(() => {});
+  const self = { child, pending, started, id: () => (next += 1) };
+  createInterface({ input: child.stdout }).on("line", (line) => {
+    let message;
+    try {
+      message = JSON.parse(line);
+    } catch {
+      return console.warn(`sdk.py wrote a line that is not an answer: ${line.slice(0, 200)}`);
+    }
+    if (message.id === null) return ready.resolve();
+    const call = pending.get(message.id);
+    if (!call) return;
+    pending.delete(message.id);
+    clearTimeout(call.timer);
+    if ("error" in message) call.reject(new Error(message.error));
+    else call.resolve(message.ok);
+  });
+  const fail = (error) => {
+    if (sdk === self) sdk = null;
+    ready.reject(error);
+    for (const call of pending.values()) {
+      clearTimeout(call.timer);
+      call.reject(error);
+    }
+    pending.clear();
+  };
+  child.on("error", fail);
+  child.stdin.on("error", () => {}); // a write after the child died: its exit fails the call
+  child.on("exit", (code, signal) => fail(new Error(`sdk.py exited (${signal ?? code})`)));
+  sdk = self;
+  return sdk;
+}
+
+async function sdkCall(op, args, what) {
+  const bridge = sdkProcess();
+  try {
+    let wait;
+    await Promise.race([
+      bridge.started,
+      new Promise((_, reject) => (wait = setTimeout(() => reject(new Error("sdk.py is still logging in")), SDK_LOGIN_WAIT_MS))),
+    ]).finally(() => clearTimeout(wait));
+    return await new Promise((resolve, reject) => {
+      const id = bridge.id();
+      const timer = setTimeout(() => {
+        bridge.pending.delete(id);
+        reject(new Error(`${op} took more than ${SDK_TIMEOUT_MS / 1000} s`));
+      }, SDK_TIMEOUT_MS);
+      bridge.pending.set(id, { resolve, reject, timer });
+      bridge.child.stdin.write(`${JSON.stringify({ id, op, args })}\n`);
+    });
+  } catch (error) {
+    throw unavailable(error.message.includes("rows and is read in place") ? error.message : what, error);
+  }
+}
+
+/*
+Rows of an external feature group, read through the Query Service and kept 10 min per group:
+  rows("ga_traffic", 1, { filters: [{ column: "date", op: ">=", value: "2026-11-01" }],
+    group_by: ["source"], metrics: [{ fn: "sum", column: "sessions", as: "sessions" }],
+    order_by: [{ column: "sessions", descending: true }], limit: 20 })
+filters take ==, !=, >, >=, <, <=, in; metrics count, sum, avg, min, max, count_distinct; at most
+1000 records back. A group past 100,000 rows is refused with the reason in words.
+*/
+export function rows(group, version = 1, { columns, filters, group_by, metrics, order_by, limit } = {}) {
+  return sdkCall("rows", { group, version, columns, filters, group_by, metrics, order_by, limit }, "The data is not ready yet.");
+}
+
+// One row of a feature view's online features, as an object: vector("customers", { customer_id: 7 }).
+export function vector(view, entry, version = 1) {
+  return sdkCall("vector", { view, entry, version }, "The features are not ready yet.");
+}
+
+// A deployment's predictions: predict("fraud", [[0.4, 12, 3]]) answers what the predictor returns.
+export function predict(deployment, inputs) {
+  return sdkCall("predict", { deployment, inputs }, "The model is not ready yet.");
+}
+
+// An agent deployment's reply: chat("shop", question, conversationId) answers { text, conversation_id }.
+export function chat(agent, text, conversationId) {
+  return sdkCall("chat", { agent, text, conversation_id: conversationId ?? null }, "The assistant is not ready yet.");
 }
 
 // The app's JSON API: path -> async (params) => body. Each route reads only what it returns,

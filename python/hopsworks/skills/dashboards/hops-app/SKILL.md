@@ -135,7 +135,7 @@ agent = project.get_agent_serving().get_agent("shop")
 reply = agent.chat(question, conversation_id=conversation_id, timeout=120)
 ```
 
-The same call runs in a local run and in the deployed app. A reply the agent returns as JSON (a query, rows) is parsed and checked like any input before the app runs or shows it. The page shows a reply with `renderMarkdown(element, reply.text)` from the skeleton's `static/app.js` (sanitized Markdown, tables and code included), never as text or through `innerHTML`; an app made before it copies the helper and the skeleton's two vendor `<script>` tags in `index.html`.
+In a Node app the server calls `chat("shop", question, conversationId)` from its start ([references/data.md](references/data.md), Reading through the SDK from a JavaScript app). The same call runs in a local run and in the deployed app. A reply the agent returns as JSON (a query, rows) is parsed and checked like any input before the app runs or shows it. The page shows a reply with `renderMarkdown(element, reply.text)` from the skeleton's `static/app.js` (sanitized Markdown, tables and code included), never as text or through `innerHTML`; an app made before it copies the helper and the skeleton's two vendor `<script>` tags in `index.html`.
 
 ## A chat app for an agent (5.3+)
 

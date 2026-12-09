@@ -15,11 +15,10 @@ app is changed they are replaced with the skeleton's current copy. A worked app 
   skeleton's static UI from `static/` (`index.html`, `app.js` as plain ES
   modules, `app.css`, `hops.js`, the chart theme, `vendor/`) in one process on
   `process.env.PORT`, with `/health` for the readiness probe; its `query()`
-  reads Trino. A `custom` Python app instead when the user asks for Python, or
-  when the server needs the Hopsworks Python SDK or a Python-only library in its
-  process (a model deployment's predictions, an agent's chat, an online feature
-  vector, an external feature group, a model scored in the app): `app.py`
-  (FastAPI) serves the same routes and the same `static/` on `0.0.0.0:$APP_PORT`.
+  reads Trino, and its `rows()`, `vector()`, `predict()` and `chat()` read the
+  rest through the SDK in `sdk.py` ([data.md](data.md)). A `custom` Python app
+  instead only when the user asks for Python: `app.py` (FastAPI) serves the same
+  routes and the same `static/` on `0.0.0.0:$APP_PORT`.
   No build step and no CDN, because the app runs air-gapped;
   every URL in the UI is relative (`fetch("api/top")`, `src="static/app.js"`),
   and `index.html` adds the trailing slash relative URLs need under the proxy

@@ -53,7 +53,9 @@ is then `static/view.js`. The theme is the `<link>` in `static/index.html`; an e
   it (`cp -r <skeleton>/static apps/<name>/`), so the look, `hops.js`, the chart theme and the
   vendored Chart.js are the same as every app's. Write the app over it: routes in `server.js`'s
   `routes`, each reading through its `query(sql, params)` (Trino, `?` bound, cached, a 503 in
-  words while Hopsworks starts). Every skeleton file in `static/` stays; the page's code goes in
+  words while Hopsworks starts), or for what Trino cannot read through `rows()` (an external
+  feature group), `vector()`, `predict()` and `chat()` (the start's `sdk.py`; hops-app
+  `data.md`, Reading through the SDK from a JavaScript app). Every skeleton file in `static/` stays; the page's code goes in
   `static/view.js` with a template, else `static/app.js` under its first line, the import from `./hops.js`, and loads every view with
   `load()` and `getJSON()` (Starting up, below), never `fetch` of its own. The description goes
   in the comment at the top of `server.js` and in package.json's `description`. Runtime

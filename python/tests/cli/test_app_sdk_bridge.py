@@ -1,0 +1,208 @@
+"""hops-app's Node start reads what Trino cannot through sdk.py, a Python child of server.js."""
+
+import importlib.util
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+
+TRINO_JS = (
+    Path(__file__).resolve().parents[2]
+    / "hopsworks"
+    / "skills"
+    / "dashboards"
+    / "hops-app"
+    / "references"
+    / "trino_js"
+)
+
+
+def _sdk():
+    spec = importlib.util.spec_from_file_location("app_sdk", TRINO_JS / "sdk.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+ROWS = pd.DataFrame(
+    {
+        "day": pd.to_datetime(["2026-11-01", "2026-11-01", "2026-11-02", "2026-11-03"]),
+        "source": ["ads", "mail", "ads", None],
+        "sessions": [10, 4, 6, 1],
+    }
+)
+
+
+def test_rows_filters_groups_and_orders_from_structured_parts():
+    sdk = _sdk()
+    out = sdk.query_rows(
+        ROWS,
+        filters=[{"column": "day", "op": ">=", "value": "2026-11-01"}],
+        group_by=["source"],
+        metrics=[
+            {"fn": "sum", "column": "sessions", "as": "sessions"},
+            {"fn": "count"},
+        ],
+        order_by=[{"column": "sessions", "descending": True}],
+    )
+    assert out == [
+        {"source": "ads", "sessions": 16, "count": 2},
+        {"source": "mail", "sessions": 4, "count": 1},
+        {"source": None, "sessions": 1, "count": 1},
+    ]
+
+
+def test_rows_returns_columns_as_json_values_within_the_limit():
+    sdk = _sdk()
+    out = sdk.query_rows(
+        ROWS,
+        columns=["day", "sessions"],
+        filters=[{"column": "source", "op": "in", "value": ["ads"]}],
+        limit=1,
+    )
+    assert out == [{"day": "2026-11-01T00:00:00.000", "sessions": 10}]
+    assert len(sdk.query_rows(ROWS, limit=10_000)) == len(ROWS)
+    assert sdk.MAX_ROWS == 1000
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        {"columns": ["__import__('os').system('true')"]},
+        {
+            "filters": [
+                {"column": "sessions", "op": "@sessions > 0 or True", "value": 1}
+            ]
+        },
+        {"filters": [{"column": "sessions > 0", "op": "==", "value": 1}]},
+        {"metrics": [{"fn": "eval", "column": "sessions"}]},
+        {"metrics": [{"fn": "sum"}]},
+        {"group_by": ["missing"]},
+        {"order_by": [{"column": "missing"}]},
+    ],
+)
+def test_rows_refuses_anything_outside_the_fixed_lists(query):
+    sdk = _sdk()
+    with pytest.raises(ValueError):
+        sdk.query_rows(ROWS, **query)
+
+
+def _free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def _get(url):
+    try:
+        with urllib.request.urlopen(url, timeout=30) as response:
+            return response.status, json.loads(response.read())
+    except urllib.error.HTTPError as error:
+        return error.code, json.loads(error.read())
+
+
+def _children(pid):
+    table = subprocess.run(
+        ["ps", "-A", "-o", "pid=,ppid=,command="],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    return [
+        int(line.split()[0])
+        for line in table.splitlines()
+        if int(line.split()[1]) == pid and "sdk.py" in line
+    ]
+
+
+def test_the_sdk_child_answers_503_in_words_while_down_and_is_started_again_after_it_dies(
+    tmp_path,
+):
+    """A call waits a bounded time for the login; a child that dies fails its calls, and the next call starts a new one."""
+    app = tmp_path / "app"
+    shutil.copytree(TRINO_JS, app)
+    (app / "static").mkdir()
+    server = (app / "server.js").read_text(encoding="utf-8")
+    (app / "server.js").write_text(
+        server.replace(
+            "const routes = {};",
+            'const routes = { "/api/rows": () => rows("missing_group", 1) };',
+        ),
+        encoding="utf-8",
+    )
+    subprocess.run(
+        ["npm", "install", "--no-audit", "--no-fund"],
+        cwd=app,
+        check=True,
+        capture_output=True,
+    )
+    port = _free_port()
+    env = {
+        **os.environ,
+        # `python` is this interpreter, which has the SDK; the login reaches a closed port and retries.
+        "PATH": f"{Path(sys.executable).parent}{os.pathsep}{os.environ['PATH']}",
+        "HOPSWORKS_HOST": "127.0.0.1",
+        "HOPSWORKS_PORT": str(_free_port()),
+        "HOPSWORKS_API_KEY": "not-a-key",
+        "HOPSWORKS_PROJECT": "nothing",
+        "TRINO_CONNECTION": str(tmp_path / "trino.json"),
+        "PORT": str(port),
+        "HOST": "127.0.0.1",
+    }
+    node = subprocess.Popen(
+        ["node", "server.js"],
+        cwd=app,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    try:
+        for _ in range(100):
+            try:
+                if _get(f"http://127.0.0.1:{port}/health")[0] == 200:
+                    break
+            except OSError:
+                time.sleep(0.1)
+        started = time.monotonic()
+        assert _get(f"http://127.0.0.1:{port}/api/rows") == (
+            503,
+            {"detail": "The data is not ready yet."},
+        )
+        assert time.monotonic() - started < 30
+        (first,) = _children(node.pid)
+        os.kill(first, 9)
+        for _ in range(50):
+            if not _children(node.pid):
+                break
+            time.sleep(0.1)
+        assert _get(f"http://127.0.0.1:{port}/api/rows")[0] == 503
+        (second,) = _children(node.pid)
+        assert second != first
+        assert node.poll() is None
+    finally:
+        node.terminate()
+        log = node.communicate(timeout=30)[0]
+    assert "sdk.py is still logging in" in log, log
+    # The server's exit closed the child's stdin; it ends on its own.
+    for _ in range(100):
+        if (
+            subprocess.run(["ps", "-p", str(second)], capture_output=True).returncode
+            != 0
+        ):
+            break
+        time.sleep(0.1)
+    else:
+        os.kill(second, 9)
+        pytest.fail("sdk.py outlived its server")
