@@ -10,6 +10,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pandas as pd
@@ -125,10 +126,8 @@ def _children(pid):
     ]
 
 
-def test_the_sdk_child_answers_503_in_words_while_down_and_is_started_again_after_it_dies(
-    tmp_path,
-):
-    """A call waits a bounded time for the login; a child that dies fails its calls, and the next call starts a new one."""
+def _start(tmp_path):
+    """server.js with one rows route, its SDK login pointed at a closed port, so the child keeps logging in."""
     app = tmp_path / "app"
     shutil.copytree(TRINO_JS, app)
     (app / "static").mkdir()
@@ -168,13 +167,21 @@ def test_the_sdk_child_answers_503_in_words_while_down_and_is_started_again_afte
         stderr=subprocess.STDOUT,
         text=True,
     )
+    for _ in range(100):
+        try:
+            if _get(f"http://127.0.0.1:{port}/health")[0] == 200:
+                break
+        except OSError:
+            time.sleep(0.1)
+    return node, port
+
+
+def test_the_sdk_child_answers_503_in_words_while_down_and_is_started_again_after_it_dies(
+    tmp_path,
+):
+    """A call waits a bounded time for the login; a child that dies fails its calls, and the next call starts a new one."""
+    node, port = _start(tmp_path)
     try:
-        for _ in range(100):
-            try:
-                if _get(f"http://127.0.0.1:{port}/health")[0] == 200:
-                    break
-            except OSError:
-                time.sleep(0.1)
         started = time.monotonic()
         assert _get(f"http://127.0.0.1:{port}/api/rows") == (
             503,
@@ -206,3 +213,30 @@ def test_the_sdk_child_answers_503_in_words_while_down_and_is_started_again_afte
     else:
         os.kill(second, 9)
         pytest.fail("sdk.py outlived its server")
+
+
+def test_a_fifth_sdk_call_in_flight_answers_503_at_once(tmp_path):
+    """sdk.py has 4 threads: calls past 4 in flight never queue behind them."""
+    node, port = _start(tmp_path)
+    try:
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            waiting = [
+                pool.submit(_get, f"http://127.0.0.1:{port}/api/rows") for _ in range(4)
+            ]
+            time.sleep(1)
+            started = time.monotonic()
+            assert _get(f"http://127.0.0.1:{port}/api/rows") == (
+                503,
+                {"detail": "The data is not ready yet."},
+            )
+            assert time.monotonic() - started < 2
+            assert all(not w.done() for w in waiting)
+            assert [w.result()[0] for w in waiting] == [503] * 4
+        # The four ended: the next call is let through to wait for the login again.
+        started = time.monotonic()
+        assert _get(f"http://127.0.0.1:{port}/api/rows")[0] == 503
+        assert time.monotonic() - started > 15
+    finally:
+        node.terminate()
+        log = node.communicate(timeout=30)[0]
+    assert log.count("4 calls to sdk.py already in flight") == 1, log

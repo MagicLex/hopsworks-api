@@ -34,7 +34,8 @@ const STATIC = join(import.meta.dirname, "static");
 const CACHE_SECONDS = 30;
 const CACHE_ENTRIES = 1000; // distinct queries kept, oldest dropped first
 const LOGIN_TRIES = 3; // 1 s, then 2 s between tries; the page retries on top
-const SDK_TIMEOUT_MS = 150_000; // an agent's chat may take its 120 s; the rest answer in seconds
+const SDK_TIMEOUT_MS = Number(process.env.SDK_TIMEOUT_MS) || 150_000; // an agent's chat may take its 120 s
+const SDK_IN_FLIGHT = 4; // sdk.py's threads: a fifth call would queue behind them
 const SDK_LOGIN_WAIT_MS = 20_000; // a call waits this long for the login, which retries on its own
 
 // A 503 the page retries, then shows: `what` in words for the user, the cause in the log only.
@@ -147,9 +148,11 @@ The Hopsworks SDK, for what Trino cannot read: sdk.py, one child process started
 kept. rows() reads an external feature group (a source read in place, which has no Trino table),
 vector() an online feature vector, predict() a deployment's predictions, chat() an agent's reply.
 A child that exits fails its pending calls and is started again by the next one; it exits with
-this server, since its stdin closes.
+this server, since its stdin closes. A call that passes SDK_TIMEOUT_MS kills the child, since the
+request still holds one of its threads (a predictor that never answers would hold them all).
 */
 let sdk = null;
+let inFlight = 0;
 
 function sdkProcess() {
   if (sdk) return sdk;
@@ -192,6 +195,8 @@ function sdkProcess() {
 }
 
 async function sdkCall(op, args, what) {
+  if (inFlight >= SDK_IN_FLIGHT) throw unavailable(what, new Error(`${op}: ${SDK_IN_FLIGHT} calls to sdk.py already in flight`));
+  inFlight += 1;
   const bridge = sdkProcess();
   try {
     let wait;
@@ -203,13 +208,17 @@ async function sdkCall(op, args, what) {
       const id = bridge.id();
       const timer = setTimeout(() => {
         bridge.pending.delete(id);
-        reject(new Error(`${op} took more than ${SDK_TIMEOUT_MS / 1000} s`));
+        reject(new Error(`${op} took more than ${SDK_TIMEOUT_MS / 1000} s; sdk.py is started again`));
+        if (sdk === bridge) sdk = null; // the next call starts a new child, not this dying one
+        bridge.child.kill("SIGKILL");
       }, SDK_TIMEOUT_MS);
       bridge.pending.set(id, { resolve, reject, timer });
       bridge.child.stdin.write(`${JSON.stringify({ id, op, args })}\n`);
     });
   } catch (error) {
     throw unavailable(error.message.includes("rows and is read in place") ? error.message : what, error);
+  } finally {
+    inFlight -= 1;
   }
 }
 
