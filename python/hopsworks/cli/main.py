@@ -67,6 +67,7 @@ _LAZY_SUBCOMMANDS: dict[str, str] = {
     "ontology": "hopsworks.cli.commands.ontology:ontology_group",
     "update": "hopsworks.cli.commands.update:update_cmd",
     "llm": "hopsworks.cli.commands.llm:llm_group",
+    "prune": "hopsworks.cli.commands.prune:prune_cmd",
 }
 
 
