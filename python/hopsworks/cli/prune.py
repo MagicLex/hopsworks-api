@@ -75,7 +75,7 @@ def parse(kind: str, value: str) -> Named:
         The named asset.
 
     Raises:
-        ValueError: when a versioned kind has no version, or the version is not a number.
+        ValueError: when a versioned kind has no version, or the version is not a number of 1 or more.
     """
     if kind not in VERSIONED:
         return Named(kind, value)
@@ -84,13 +84,16 @@ def parse(kind: str, value: str) -> Named:
         raise ValueError(
             f"{kind} {value}: name its version as NAME:VERSION; every version to delete is named"
         )
+    # Hopsworks reads version 0 as no version and answers the first version it lists.
+    if int(version) < 1:
+        raise ValueError(f"{kind} {value}: a version is 1 or more")
     return Named(kind, name, int(version))
 
 
 # The one field Hopsworks names a creator by, per kind, compared with the same field of the caller: a full name only
 # where Hopsworks gives nothing else.
 _FIELD = {
-    "app": "username",
+    "app": "email",
     "job": "username",
     "environment": "username",
     "feature group": "email",
@@ -118,7 +121,7 @@ def _creator(kind: str, obj: Any) -> str | None:
     """Who created `obj`, in the field of its kind (`_FIELD`); None when Hopsworks does not say."""
     field = _FIELD[kind]
     if kind == "app":
-        # An app carries its creator's username without a public property.
+        # An app carries its creator's email without a public property (AppsBuilder in hopsworks-ee).
         raw = getattr(obj, "_creator", None)
     elif kind == "model":
         # A model's creator is a link only; its full name is in `user`.
@@ -167,7 +170,16 @@ class Reader:
             self._fs = self.project.get_feature_store()
         return self._fs
 
-    def get(self, named: Named) -> Any:
+    def get(self, named: Named, known: Any = None) -> Any:
+        """Read one named asset.
+
+        Args:
+            named: The asset as the caller named it.
+            known: The object read before a delete, for a feature group's id.
+
+        Returns:
+            The asset, or None when the project does not list it.
+        """
         try:
             if named.kind == "app":
                 return self.project.get_app_api().get_app(named.name)
@@ -183,7 +195,14 @@ class Reader:
                 return self.fs.get_feature_view(named.name, named.version)
             if named.kind == "environment":
                 return self.project.get_environment_api().get_environment(named.name)
-            return self.fs.get_feature_group(named.name, named.version)
+            # The project's own store only: a read by name falls back to shared stores and raises there.
+            api = self.fs._feature_group_api
+            if getattr(known, "id", None) is not None:
+                return api._get_by_id(self.fs.id, known.id)
+            found = api._get(self.fs.id, named.name, named.version) or None
+            if found is not None:
+                found.feature_store = self.fs
+            return found
         except Exception as exc:
             if teardown._missing(exc):
                 return None
@@ -452,11 +471,17 @@ def plan(project: Any, caller: Any, asked: list[Named]) -> Plan:
     return out
 
 
-def gone(reader: Reader, named: Named, sleep=time.sleep, clock=time.monotonic) -> bool:
+def gone(
+    reader: Reader,
+    named: Named,
+    known: Any = None,
+    sleep=time.sleep,
+    clock=time.monotonic,
+) -> bool:
     """Whether Hopsworks stops listing `named` within its bound, asked every `POLL_SECONDS`."""
     deadline = clock() + GONE_SECONDS.get(named.kind, GONE_SECONDS_DEFAULT)
     while True:
-        if reader.get(named) is None:
+        if reader.get(named, known) is None:
             return True
         if clock() >= deadline:
             return False
@@ -487,7 +512,7 @@ def run(project: Any, planned: Plan, report) -> list[str]:
                 planned.configs[named].delete()
             else:
                 deleter.delete_one(named.kind, obj)
-            if gone(reader, named):
+            if gone(reader, named, obj):
                 report(named, "deleted: Hopsworks no longer lists it")
                 continue
             bound = GONE_SECONDS.get(named.kind, GONE_SECONDS_DEFAULT)
@@ -497,9 +522,9 @@ def run(project: Any, planned: Plan, report) -> list[str]:
         report(named, why[named])
         failed = True
     left = []
-    for named, _, _ in planned.delete:
+    for named, obj, _ in planned.delete:
         try:
-            listed = reader.get(named) is not None
+            listed = reader.get(named, obj) is not None
         except Exception as exc:  # noqa: BLE001
             left.append(f"{named}: could not be read again: {exc}")
             continue

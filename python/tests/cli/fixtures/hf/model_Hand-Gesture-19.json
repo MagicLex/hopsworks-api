@@ -1,0 +1,185 @@
+{
+ "_id": "67ed2a67419273423d5a16f8",
+ "id": "prithivMLmods/Hand-Gesture-19",
+ "private": false,
+ "pipeline_tag": "image-classification",
+ "library_name": "transformers",
+ "tags": [
+  "transformers",
+  "safetensors",
+  "siglip",
+  "image-classification",
+  "Gesture",
+  "Classification",
+  "SigLIP2",
+  "19:Styles",
+  "Vision-Encoder",
+  "en",
+  "dataset:cj-mills/hagrid-classification-512p-no-gesture-150k",
+  "base_model:google/siglip2-so400m-patch14-384",
+  "base_model:finetune:google/siglip2-so400m-patch14-384",
+  "doi:10.57967/hf/5285",
+  "license:apache-2.0",
+  "endpoints_compatible",
+  "region:us"
+ ],
+ "downloads": 2717,
+ "likes": 3,
+ "modelId": "prithivMLmods/Hand-Gesture-19",
+ "author": "prithivMLmods",
+ "sha": "329aaef814210915933998b7c2ffcd02f08e1b0d",
+ "lastModified": "2025-04-02T18:50:03.000Z",
+ "gated": false,
+ "disabled": false,
+ "model-index": null,
+ "config": {
+  "architectures": [
+   "SiglipForImageClassification"
+  ],
+  "model_type": "siglip"
+ },
+ "cardData": {
+  "license": "apache-2.0",
+  "datasets": [
+   "cj-mills/hagrid-classification-512p-no-gesture-150k"
+  ],
+  "language": [
+   "en"
+  ],
+  "base_model": [
+   "google/siglip2-so400m-patch14-384"
+  ],
+  "pipeline_tag": "image-classification",
+  "library_name": "transformers",
+  "tags": [
+   "Gesture",
+   "Classification",
+   "SigLIP2",
+   "19:Styles",
+   "Vision-Encoder"
+  ]
+ },
+ "transformersInfo": {
+  "auto_model": "AutoModelForImageClassification",
+  "pipeline_tag": "image-classification",
+  "processor": "AutoProcessor"
+ },
+ "siblings": [
+  {
+   "rfilename": ".gitattributes",
+   "blobId": "a6344aac8c09253b3b630fb776ae94478aa0275b",
+   "size": 1519
+  },
+  {
+   "rfilename": "README.md",
+   "blobId": "b37ed183c7ecca6344c206ab417d78465ebbd037",
+   "size": 5185
+  },
+  {
+   "rfilename": "checkpoint-4805/config.json",
+   "blobId": "4a886f41ecb0fa1ef3af8d344e80683a55ce7ed9",
+   "size": 1753
+  },
+  {
+   "rfilename": "checkpoint-4805/model.safetensors",
+   "blobId": "ddf9feba2cbb460143d92b0d0182e88c31b8786b",
+   "size": 371620292,
+   "lfs": {
+    "sha256": "61fc8474b3a285fb4785021a72d008931359f6ee7fad02b22fa66865d8d436fb",
+    "size": 371620292,
+    "pointerSize": 134
+   }
+  },
+  {
+   "rfilename": "checkpoint-4805/optimizer.pt",
+   "blobId": "d7d98d223b6209305417475a69f672d73ec2431d",
+   "size": 686660346,
+   "lfs": {
+    "sha256": "e7529e204c78d9830c24e0ef1e4594ba7b1ce5b51af6ea9a898ecf327aaa2866",
+    "size": 686660346,
+    "pointerSize": 134
+   }
+  },
+  {
+   "rfilename": "checkpoint-4805/preprocessor_config.json",
+   "blobId": "2e52d8e8492b5c496ae04c37bfa09760469fb18b",
+   "size": 394
+  },
+  {
+   "rfilename": "checkpoint-4805/rng_state.pth",
+   "blobId": "f1433c20283eec20b2e6856610fe1e70c7a8b6bc",
+   "size": 14244,
+   "lfs": {
+    "sha256": "e13324d285e34158f16334e5bb4925f926c6c55d469c9669497dbfa239cf2abc",
+    "size": 14244,
+    "pointerSize": 130
+   }
+  },
+  {
+   "rfilename": "checkpoint-4805/scheduler.pt",
+   "blobId": "82067719ddd5d8a9d81d025b632c18e365ca1be8",
+   "size": 1064,
+   "lfs": {
+    "sha256": "7f155484f38b2e9eb064f5ae8ba48c07e67082b1ddbb1bbce9396d85c82fca94",
+    "size": 1064,
+    "pointerSize": 129
+   }
+  },
+  {
+   "rfilename": "checkpoint-4805/trainer_state.json",
+   "blobId": "8bd9632501e0b468f853cbb780b29b380554ace7",
+   "size": 2676
+  },
+  {
+   "rfilename": "checkpoint-4805/training_args.bin",
+   "blobId": "21dd9847ef81b02cd8f91d3647950a95cb2369cc",
+   "size": 5304,
+   "lfs": {
+    "sha256": "ece2f315761755eaa1563a5a7e3c0364fb0faa58002113aa00850f59d1176766",
+    "size": 5304,
+    "pointerSize": 129
+   }
+  },
+  {
+   "rfilename": "config.json",
+   "blobId": "4a886f41ecb0fa1ef3af8d344e80683a55ce7ed9",
+   "size": 1753
+  },
+  {
+   "rfilename": "model.safetensors",
+   "blobId": "ddf9feba2cbb460143d92b0d0182e88c31b8786b",
+   "size": 371620292,
+   "lfs": {
+    "sha256": "61fc8474b3a285fb4785021a72d008931359f6ee7fad02b22fa66865d8d436fb",
+    "size": 371620292,
+    "pointerSize": 134
+   }
+  },
+  {
+   "rfilename": "preprocessor_config.json",
+   "blobId": "2e52d8e8492b5c496ae04c37bfa09760469fb18b",
+   "size": 394
+  },
+  {
+   "rfilename": "training_args.bin",
+   "blobId": "21dd9847ef81b02cd8f91d3647950a95cb2369cc",
+   "size": 5304,
+   "lfs": {
+    "sha256": "ece2f315761755eaa1563a5a7e3c0364fb0faa58002113aa00850f59d1176766",
+    "size": 5304,
+    "pointerSize": 129
+   }
+  }
+ ],
+ "spaces": [
+  "Jashan-hf-ai/sign-stream"
+ ],
+ "createdAt": "2025-04-02T12:15:35.000Z",
+ "safetensors": {
+  "parameters": {
+   "F32": 92898835
+  },
+  "total": 92898835
+ },
+ "usedStorage": 1058301250
+}

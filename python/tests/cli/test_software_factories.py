@@ -94,6 +94,7 @@ COMMANDS = [
     "hops-piece-notebook.md",
     "hops-piece-app.md",
     "hops-piece-agent.md",
+    "hops-piece-first-result.md",
 ]
 AGENTS = {
     # The ML agents inherit the model of /hops-build, the session's own.

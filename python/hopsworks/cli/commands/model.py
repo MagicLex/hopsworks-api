@@ -4,11 +4,19 @@ The SDK's ``ModelRegistry`` only exposes ``get_model(name, version)`` and
 ``get_models(name)`` — there is no list-all-models method. For ``hops model
 list`` we hit the REST endpoint directly. ``register``/``download``/``delete``
 drive the framework-specific ``create_model`` + ``save`` SDK flow in-process.
+``search``/``import`` read the Hugging Face Hub's public API with urllib; no token.
 """
 
 from __future__ import annotations
 
+import fnmatch
 import json
+import os
+import re
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
 from pathlib import Path
 from typing import Any
 
@@ -527,3 +535,260 @@ def _parse_metrics(spec: str | None) -> dict[str, float]:
                 param_hint="--metrics",
             ) from exc
     return out
+
+
+# region Hugging Face
+
+
+_HF_ENDPOINT = "https://huggingface.co"
+_HF_TIMEOUT = 10.0
+_HF_CONFIG_FILES = (
+    "config.json",
+    "preprocessor_config.json",
+    "tokenizer*.json",
+    "tokenizer.model",
+    "special_tokens_map.json",
+    "vocab*",
+    "merges.txt",
+    "generation_config.json",
+    "README.md",
+)
+# One format wins: the first present, in this order.
+_HF_WEIGHT_FORMATS = (
+    ("*.safetensors",),
+    ("pytorch_model*.bin",),
+    ("tf_model.h5",),
+    ("flax_model*.msgpack",),
+    ("*.onnx",),
+    ("*.gguf",),
+    ("*.tflite",),
+)
+_SHA = re.compile(r"\b[0-9a-f]{40}\b")
+
+
+class _HubUnavailable(Exception):
+    """The Hub did not answer: a 429, another HTTP error, a timeout or a network error."""
+
+
+def _hf_get(path: str) -> Any | None:
+    """GET a Hub path with no token; the parsed JSON, or None for a 404."""
+    base = os.environ.get("HOPS_HF_ENDPOINT") or _HF_ENDPOINT
+    timeout = float(os.environ.get("HOPS_HF_TIMEOUT") or _HF_TIMEOUT)
+    request = urllib.request.Request(
+        base.rstrip("/") + path, headers={"Accept": "application/json"}
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310
+            return json.load(response)
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            return None
+        raise _HubUnavailable(f"HTTP {exc.code}") from exc
+    except (urllib.error.URLError, TimeoutError, ValueError) as exc:
+        reason = getattr(exc, "reason", None) or exc
+        raise _HubUnavailable(str(reason) or type(exc).__name__) from exc
+
+
+def _hf_model(model_id: str) -> dict[str, Any]:
+    """The Hub's record of a repo with its file sizes (``blobs=true``)."""
+    quoted = urllib.parse.quote(model_id, safe="/")
+    info = _hf_get(f"/api/models/{quoted}?blobs=true")
+    if info is None:
+        raise click.ClickException(f"Hugging Face model '{model_id}' not found.")
+    return info
+
+
+def _hf_sizes(info: dict[str, Any]) -> dict[str, int]:
+    return {
+        s["rfilename"]: int(s.get("size") or 0)
+        for s in info.get("siblings") or []
+        if "rfilename" in s
+    }
+
+
+def _hf_pick(filenames: list[str]) -> tuple[list[str], bool]:
+    """The root-level files an import takes, and whether one of them is a weight file."""
+    root = [f for f in filenames if "/" not in f]
+    picked = [
+        f for f in root if any(fnmatch.fnmatchcase(f, g) for g in _HF_CONFIG_FILES)
+    ]
+    for patterns in _HF_WEIGHT_FORMATS:
+        weights = [f for f in root if any(fnmatch.fnmatchcase(f, g) for g in patterns)]
+        if weights:
+            return sorted(set(picked + weights)), True
+    return sorted(picked), False
+
+
+def _hf_license(info: dict[str, Any]) -> str:
+    card = info.get("cardData") or {}
+    value = card.get("license")
+    if isinstance(value, list):
+        value = ", ".join(map(str, value))
+    if value:
+        return str(value)
+    for tag in info.get("tags") or []:
+        if tag.startswith("license:"):
+            return tag.split(":", 1)[1]
+    return "-"
+
+
+def _hf_labels(model_id: str) -> str:
+    config = _hf_get(
+        f"/{urllib.parse.quote(model_id, safe='/')}/resolve/main/config.json"
+    )
+    labels = (config or {}).get("id2label") if isinstance(config, dict) else None
+    if not isinstance(labels, dict) or not labels:
+        return "-"
+    return ", ".join(str(v) for v in list(labels.values())[:8])
+
+
+def _mb(size: int) -> float:
+    return round(size / 1_000_000, 1)
+
+
+@model_group.command("search")
+@click.argument("words", nargs=-1, required=True)
+@click.option("--task", help="Hub pipeline tag, for example image-classification.")
+@click.option(
+    "--limit",
+    type=click.IntRange(1, 20),
+    default=5,
+    show_default=True,
+    help="How many models to show.",
+)
+def model_search(words: tuple[str, ...], task: str | None, limit: int) -> None:
+    """Search the Hugging Face Hub for models, most downloaded first.
+
+    Public models only. No token is stored or sent. Sandboxes on one host
+    share the Hub's anonymous rate limit; when the Hub does not answer, the
+    command prints "No result" and exits 0 so the caller can fall back.
+
+    \f
+    Args:
+        words: Search words.
+        task: Hub pipeline tag to filter on.
+        limit: Maximum number of models.
+    """
+    query = {"search": " ".join(words)}
+    if task:
+        query["pipeline_tag"] = task
+    query.update(sort="downloads", limit=limit)
+    rows = []
+    try:
+        hits = _hf_get("/api/models?" + urllib.parse.urlencode(query)) or []
+        for hit in hits[:limit]:
+            model_id = hit["id"]
+            info = _hf_model(model_id)
+            files, _ = _hf_pick(list(_hf_sizes(info)))
+            sizes = _hf_sizes(info)
+            rows.append(
+                [
+                    model_id,
+                    hit.get("downloads", info.get("downloads", 0)),
+                    _hf_license(info),
+                    _mb(sum(sizes[f] for f in files)),
+                    hit.get("pipeline_tag") or info.get("pipeline_tag") or "-",
+                    _hf_labels(model_id),
+                ]
+            )
+    except _HubUnavailable as exc:
+        click.echo(f"No result: the Hugging Face Hub did not answer ({exc}).", err=True)
+        rows = []
+    output.print_table(
+        ["ID", "DOWNLOADS", "LICENSE", "SIZE_MB", "TASK", "LABELS"], rows
+    )
+
+
+@model_group.command("import")
+@click.argument("hf_id")
+@click.option(
+    "--file",
+    "files",
+    multiple=True,
+    help="Repo file to import; repeatable. Replaces the automatic pick and the size cap.",
+)
+@click.option(
+    "--revision", help="Hub branch, tag or commit sha; the default branch if omitted."
+)
+@click.option(
+    "--max-mb",
+    type=int,
+    default=500,
+    show_default=True,
+    help="Refuse an automatic pick larger than this many MB.",
+)
+@click.pass_context
+def model_import(
+    ctx: click.Context,
+    hf_id: str,
+    files: tuple[str, ...],
+    revision: str | None,
+    max_mb: int,
+) -> None:
+    """Import a public Hugging Face model into the model registry.
+
+    Without --file, takes the root-level config and tokenizer files plus the
+    root weight files of the first format present (safetensors, pytorch bin,
+    tensorflow h5, flax, onnx, gguf, tflite). Checkpoint subfolders are never
+    taken. Public models only: no token is stored or sent.
+
+    \f
+    Args:
+        ctx: Click context.
+        hf_id: Hub repo id, owner/name.
+        files: Explicit repo files to import.
+        revision: Hub branch, tag or commit sha.
+        max_mb: Size cap for the automatic pick.
+    """
+    try:
+        info = _hf_model(hf_id)
+    except _HubUnavailable as exc:
+        raise click.ClickException(
+            f"The Hugging Face Hub did not answer ({exc})."
+        ) from exc
+    sizes = _hf_sizes(info)
+    if files:
+        selected = list(files)
+    else:
+        selected, has_weights = _hf_pick(list(sizes))
+        if not has_weights:
+            raise click.ClickException(
+                f"No weight file at the root of '{hf_id}'; name the files with --file."
+            )
+        total = sum(sizes[f] for f in selected)
+        if total > max_mb * 1_000_000:
+            raise click.ClickException(
+                f"Import of '{hf_id}' is {_mb(total)} MB, over --max-mb {max_mb}; "
+                "raise --max-mb or name the files with --file."
+            )
+    project = session.get_project(ctx)
+    mr = project.get_model_registry()
+    started = time.monotonic()
+    try:
+        with output.sdk_quiet():
+            model = mr.hf_download(
+                hf_id,
+                selected_filenames=selected,
+                revision=revision,
+                poll_interval=2,
+            )
+    except Exception as exc:  # noqa: BLE001
+        raise click.ClickException(f"Could not import '{hf_id}': {exc}") from exc
+    seconds = round(time.monotonic() - started, 1)
+    found = _SHA.search(str(getattr(model, "description", "") or ""))
+    output.print_table(
+        ["NAME", "VERSION", "FRAMEWORK", "REVISION", "SIZE_MB", "SECONDS"],
+        [
+            [
+                getattr(model, "name", "?"),
+                getattr(model, "version", "?"),
+                getattr(model, "framework", None) or "-",
+                found.group(0) if found else (revision or "-"),
+                _mb(sum(sizes.get(f, 0) for f in selected)),
+                seconds,
+            ]
+        ],
+    )
+
+
+# endregion
