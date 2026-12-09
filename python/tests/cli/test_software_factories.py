@@ -12,15 +12,17 @@ import io
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
 import tarfile
 import textwrap
 import uuid
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
 from urllib.parse import quote
 
 import click
@@ -48,6 +50,7 @@ DASHBOARD = (
     SKILLS / "dashboards" / "hops-superset" / "references" / "dashboard_program.py"
 )
 APP = SKILLS / "dashboards" / "hops-app" / "references" / "app_skeleton"
+APP_EXAMPLE = SKILLS / "dashboards" / "hops-app" / "references" / "app_example"
 TRINO_JS = SKILLS / "dashboards" / "hops-app" / "references" / "trino_js"
 ENTRYPOINTS = [
     TEMPLATE / "src" / "slug_pkg" / "evaluate.py",
@@ -87,6 +90,11 @@ COMMANDS = [
     "hops-bronze.md",
     "hops-silver.md",
     "hops-gold.md",
+    "hops-piece-dashboard.md",
+    "hops-piece-notebook.md",
+    "hops-piece-app.md",
+    "hops-piece-agent.md",
+    "hops-piece-first-result.md",
 ]
 AGENTS = {
     # The ML agents inherit the model of /hops-build, the session's own.
@@ -95,6 +103,21 @@ AGENTS = {
     # Spawned from /hops, which runs on Haiku: inheriting would build on Haiku too.
     "hops-dashboard-builder": "opus",
     "hops-app-builder": "opus",
+    "hops-data-builder": "opus",
+    "hops-features-builder": "opus",
+    "hops-model-builder": "opus",
+    "hops-infer-builder": "opus",
+    "hops-deploy-builder": "opus",
+    "hops-agent-builder": "opus",
+}
+# Spawned by /hops for one piece built outside an ML system; /hops-build builds its own.
+ONE_PIECE = {
+    "hops-data-builder",
+    "hops-features-builder",
+    "hops-model-builder",
+    "hops-infer-builder",
+    "hops-deploy-builder",
+    "hops-agent-builder",
 }
 
 
@@ -137,15 +160,41 @@ def test_the_menu_runs_on_haiku_and_hands_every_build_to_a_stronger_agent():
     text = (TEMPLATES / "hops.md").read_text(encoding="utf-8")
     assert front["model"] == "haiku"
     assert "AskUserQuestion" in text
-    for section in ("## Explore", "## Status", "## Dashboard", "## App"):
+    for section in ("## Explore", "## Status"):
         assert section in text
+    for piece, section in (
+        ("dashboard", "## Dashboard"),
+        ("notebook", "## Notebook"),
+        ("app", "## App"),
+        ("agent", "## Agent"),
+    ):
+        name = f"hops-piece-{piece}.md"
+        assert _front(name)["model"] == "haiku"
+        assert section in (TEMPLATES / name).read_text(encoding="utf-8")
+        assert f"`hops-piece-{piece}`" in text or f"`/hops-piece-{piece}`" in text
     assert "hops-dashboard-builder" in text and "hops-app-builder" in text
+    assert "## Pieces" in text
+    for agent in ONE_PIECE:
+        assert agent in text
     assert "`/hops-ml`" in text
     # The menu carries no build instructions of its own.
     for build_step in ("hops app create", "dashboard_program.py", "system_template"):
         assert build_step not in text
     # State the first menu needs is injected, not fetched by a tool call.
     assert "!`ls -d */system.yaml" in text
+
+
+def test_every_next_step_offer_has_a_data_pipeline_and_a_notebook():
+    text = (TEMPLATES / "hops.md").read_text(encoding="utf-8")
+    rules = " ".join(text.split("## Rules", 1)[1].split("\n## ", 1)[0].split())
+    assert "**Build a data pipeline over it**" in rules
+    assert "**Explore it in a notebook**" in rules
+    assert "**Build a semantic layer using selected tables**" in rules
+    assert "`multiSelect`: **All** first" in rules
+    # Explore and Pieces offer through that rule, with no list of their own.
+    text = " ".join(text.split())
+    assert text.count("next-step offer (Rules") == 2
+    assert "offer the next step" not in text
 
 
 def test_the_interview_runs_on_haiku_and_records_every_answer_as_it_goes():
@@ -186,8 +235,7 @@ def test_the_first_question_offers_a_description_or_an_example_system():
     for slug in labels:
         assert f"`{slug}`" in text
     assert "--example <example>" in text
-    build = (TEMPLATES / "hops-build.md").read_text(encoding="utf-8")
-    assert "`app.wanted` is recorded, never ask" in build
+    assert "`app.wanted` is recorded, never ask" in _build_text()
 
 
 def test_an_example_system_records_synthetic_data_and_an_app(tmp_path):
@@ -235,7 +283,7 @@ def test_every_example_creates_a_valid_system(tmp_path, example):
         "requirements"
     ].get("reference_code")
     if reference:
-        prefix = "/opt/hopsworks-api/python/hopsworks/skills/ml/hops-reqs/references/"
+        prefix = "<hops-reqs>/references/"
         assert (
             reference.startswith(prefix) and (REQS / reference[len(prefix) :]).is_dir()
         )
@@ -244,24 +292,41 @@ def test_every_example_creates_a_valid_system(tmp_path, example):
     assert doc["app"]["wanted"] is True
 
 
+
+def _build_text() -> str:
+    """/hops-build: its command and the parts it reads from hops-reqs/references."""
+    parts = sorted(REQS.glob("build-*.md"))
+    return "\n".join(
+        p.read_text(encoding="utf-8") for p in [TEMPLATES / "hops-build.md", *parts]
+    )
+
+
+def test_the_build_names_each_part_where_it_is_read():
+    core = (TEMPLATES / "hops-build.md").read_text(encoding="utf-8")
+    parts = sorted(p.name for p in REQS.glob("build-*.md"))
+    assert parts == ["build-edits.md", "build-phases.md", "build-reqs.md"]
+    for part in parts:
+        assert f"read `hops skills info hops-reqs references/{part}`" in core, part
+
+
 def test_the_builder_runs_on_the_session_model():
     front = _front("hops-build.md")
-    text = (TEMPLATES / "hops-build.md").read_text(encoding="utf-8")
+    text = _build_text()
     assert "model" not in front
     assert "argument-hint" in front
     for phase in (
-        "### reqs",
-        "### data",
-        "### features",
-        "### train",
-        "### infer",
-        "### app",
+        "## reqs",
+        "## data",
+        "## features",
+        "## train",
+        "## infer",
+        "## app",
         "### verify",
         "### stop",
         "### Finishing",
     ):
         assert phase in text
-    for agent in AGENTS:
+    for agent in set(AGENTS) - ONE_PIECE:
         assert agent in text
     assert "!`hops fg list" in text and "*/system.yaml 2>/dev/null" in text
 
@@ -275,8 +340,10 @@ def test_every_skill_and_agent_the_templates_name_is_shipped():
         agents = {n for n in named if n in AGENTS}
         assert all((TEMPLATES / f"{a}.md").is_file() for a in agents), agents
         named -= agents
-        # The menu loads no skill; everything that builds does.
-        assert named or template == "hops.md", template
+        # The menu and its piece commands may load no skill; everything that builds does.
+        assert named or template == "hops.md" or template.startswith("hops-piece-"), (
+            template
+        )
         assert named <= shipped, f"{template} names missing skills: {named - shipped}"
 
 
@@ -418,7 +485,7 @@ def test_the_data_sources_table_names_every_required_option():
 
 
 def test_the_schema_block_parses_as_yaml():
-    text = (REQS / "system-yaml.md").read_text(encoding="utf-8")
+    text = (REQS / "system-yaml-schema.md").read_text(encoding="utf-8")
     schema = re.search(r"## Schema\n\n```yaml\n(.*?)```", text, re.DOTALL).group(1)
     doc = yaml.safe_load(schema)
     for block in (
@@ -684,6 +751,197 @@ def test_set_records_interview_answers_and_refuses_an_invalid_one(tmp_path):
     assert "data_sources[0]" not in doc["requirements"]
     missing = _set(target, "requirements.data_sources[3].status=present")
     assert missing.returncode != 0 and "no item 3" in missing.stderr
+    listed = _set(target, "requirements.consumers=[dashboard]")
+    assert listed.returncode == 1
+    assert "requirements.consumers" in listed.stderr
+
+
+def _pending(tmp_path: Path, slug: str = "delays") -> Path:
+    target = _load(REQS / "new_system.py").create(tmp_path / slug)
+    done = _set(
+        target,
+        "schema_version=1",
+        f"system={{name: Delays, slug: {slug}, status: draft, "
+        "target: {cluster: c, project: p, stage: development}}",
+        "requirements.status=pending",
+        "requirements.problem.task=regression",
+        "requirements.system_type=batch",
+        "requirements.sla.batch={cadence: daily}",
+    )
+    assert done.returncode == 0, done.stderr
+    return target
+
+
+def test_the_turn_22_requirements_are_refused_by_name(tmp_path):
+    # Papercut 8: the interview wrote a singular `target` with a relative goal, no budget,
+    # and a model note split at its comma; the build then crashed at run 1.
+    target = _pending(tmp_path)
+    written = (target / "system.yaml").read_text(encoding="utf-8")
+    singular = _set(
+        target,
+        "requirements.target={metric: mae, direction: min, goal: 5% below the mean-delay baseline}",
+    )
+    assert singular.returncode == 1
+    assert (
+        "requirements.target is not in the schema: did you mean requirements.targets?"
+        in (singular.stderr)
+    )
+    split = _set(target, "training.model={name: delays_model, note: fast, cheap}")
+    assert split.returncode == 1
+    assert "training.model.cheap is not in the schema" in split.stderr
+    misplaced = _set(target, "requirements.app={wanted: true}")
+    assert "app is a top-level block of system.yaml" in misplaced.stderr
+    met = _set(target, "requirements.status=met")
+    assert met.returncode == 1
+    for key in (
+        "requirements.targets.target",
+        "requirements.budget.training.per_run",
+        "requirements.budget.training.max_runs",
+        "requirements.budget.inference.max_attempts",
+    ):
+        assert key in met.stderr
+    assert (target / "system.yaml").read_text(encoding="utf-8") == written
+
+
+def test_requirements_the_template_reads_make_the_status_met(tmp_path):
+    target = _pending(tmp_path)
+    done = _set(
+        target,
+        "requirements.targets.metric=mae",
+        "requirements.targets.target=4.2",
+        "requirements.targets.direction=min",
+        "requirements.targets.note=5% below the mean-delay baseline of 4.4",
+        "requirements.budget.training={max_runs: 3, per_run: 10m}",
+        "requirements.budget.inference.max_attempts=2",
+        "training.status=pending",
+        "training.model.name=delays_model",
+        'training.model.note="fast, cheap"',
+        "requirements.status=met",
+    )
+    assert done.returncode == 0, done.stderr
+    doc = yaml.safe_load((target / "system.yaml").read_text(encoding="utf-8"))
+    assert doc["training"]["model"] == {"name": "delays_model", "note": "fast, cheap"}
+
+
+def test_an_existing_file_keeps_working_for_every_writer_but_a_requirements_edit(
+    tmp_path,
+):
+    target = _pending(tmp_path)
+    doc = yaml.safe_load((target / "system.yaml").read_text(encoding="utf-8"))
+    # A file written before these checks: met without targets or budget, with a misplaced key.
+    doc["requirements"].update(status="met", app={"wanted": True})
+    (target / "system.yaml").write_text(yaml.safe_dump(doc), encoding="utf-8")
+    phase = _set(
+        target, "decisions+={phase: train, by: claude, what: kept, why: tests}"
+    )
+    assert phase.returncode == 0, phase.stderr
+    edit = _set(target, "requirements.description=who is late")
+    assert edit.returncode == 1
+    assert "requirements.budget.training.per_run" in edit.stderr
+    assert "requirements.app" not in edit.stderr
+
+
+def test_every_shipped_example_writes_only_known_keys():
+    checks = _load(REQS / "system_template" / "tests" / "unit" / "test_system_yaml.py")
+    examples = yaml.safe_load((REQS / "example-systems.yaml").read_text(encoding="utf-8"))
+    docs = [yaml.safe_load(EXAMPLE.read_text(encoding="utf-8")), *examples.values()]
+    for doc in docs:
+        assert checks.new_unknown_keys({}, doc) == [], doc.get("label")
+
+
+@needs_cluster_python
+def test_a_system_from_the_interviews_writes_passes_its_own_unit_tests(tmp_path):
+    new_system = _load(REQS / "new_system.py")
+    target = new_system.create(tmp_path / "telco-churn")
+    example = yaml.safe_load(EXAMPLE.read_text(encoding="utf-8"))
+    requirements = example.pop("requirements")
+    example["requirements"] = {"status": "pending"}
+    (target / "system.yaml").write_text(yaml.safe_dump(example), encoding="utf-8")
+    # The interview records one answer at a time, as hops-ml does.
+    for key, value in requirements.items():
+        if key == "status":
+            continue
+        flow = yaml.safe_dump(value, default_flow_style=True, width=10**6).strip()
+        done = _set(target, f"requirements.{key}={flow}")
+        assert done.returncode == 0, f"{key}: {done.stderr}"
+    done = _set(target, "requirements.status=met")
+    assert done.returncode == 0, done.stderr
+    for phase in new_system.PHASES:
+        new_system.add_phase(target, phase)
+    tests = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests/unit"],
+        cwd=target,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert tests.returncode == 0, tests.stdout + tests.stderr
+
+
+def test_every_append_the_interview_writes_goes_to_a_list(tmp_path):
+    text = (TEMPLATES / "hops-ml.md").read_text(encoding="utf-8")
+    target = _load(REQS / "new_system.py").create(tmp_path / "deal-win")
+    created = _set(
+        target,
+        "schema_version=1",
+        "system={name: Deal win, slug: deal-win, status: draft, "
+        "target: {cluster: c, project: p, stage: development}}",
+        "requirements.status=pending",
+        "requirements.description=Which open deals will close",
+        "requirements.problem.task=classification",
+    )
+    assert created.returncode == 0, created.stderr
+    doc = yaml.safe_load((target / "system.yaml").read_text(encoding="utf-8"))
+    appended = set(re.findall(r"([a-z_]+(?:\.[a-z_]+)+)\+=", text))
+    assert appended
+    for key in appended:
+        node = doc
+        for part in key.split("."):
+            node = node.get(part) if isinstance(node, dict) else None
+        assert node is None or isinstance(node, list), f"{key} is not a list"
+
+
+def test_the_interview_names_the_hops_reqs_directory(tmp_path):
+    text = (TEMPLATES / "hops-ml.md").read_text(encoding="utf-8")
+    known = text.split("## How to ask and record")[0]
+    line = next(x for x in known.splitlines() if "`<hops-reqs>`" in x)
+    command = re.search(r"!`(.+)`$", line).group(1)
+    hops = f"{shlex.quote(sys.executable)} -m hopsworks.cli.main"
+    done = subprocess.run(
+        ["bash", "-c", re.sub(r"\bhops (?=skills)", f"{hops} ", command)],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert (Path(done.stdout.strip()) / "references" / "new_system.py").is_file()
+
+
+def test_the_interview_leaves_requirements_pending_and_marks_no_cadence():
+    text = (TEMPLATES / "hops-ml.md").read_text(encoding="utf-8")
+    # /hops-build completes the specification and writes met (hops-reqs build-reqs.md).
+    assert "requirements.status=met" not in text
+    finish = " ".join(text.split("## Finish")[1].split())
+    assert "`requirements.status` at `pending`" in finish
+    # A schedule holds cluster resources: the user picks it (/hops Rules).
+    batch = " ".join(text.split("### Batch")[1].split("- **Data.**")[0].split())
+    assert "recommended" not in batch.lower().replace('"(recommended)"', "")
+    assert 'none marked "(Recommended)"' in batch
+
+
+def test_a_new_system_is_a_git_repository_unless_it_is_inside_one(tmp_path):
+    new_system = _load(REQS / "new_system.py")
+    alone = new_system.create(tmp_path / "churn")
+    branch = subprocess.run(
+        ["git", "-C", str(alone), "symbolic-ref", "--short", "HEAD"],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert branch.stdout.strip() == "main"
+    repo = tmp_path / "repo"
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    nested = new_system.create(repo / "churn")
+    assert not (nested / ".git").exists()
 
 
 # endregion
@@ -817,7 +1075,36 @@ def _new_system(tmp_path: Path) -> Path:
     (target / "system.yaml").write_text(
         EXAMPLE.read_text(encoding="utf-8"), encoding="utf-8"
     )
+    for phase in new_system.PHASES:
+        new_system.add_phase(target, phase)
     return target
+
+
+def test_each_phase_brings_its_own_stubs(tmp_path):
+    new_system = _load(REQS / "new_system.py")
+    target = new_system.create(tmp_path / "telco-churn")
+    package = target / "src" / "telco_churn"
+    assert (package / "__init__.py").is_file() and (target / "status.py").is_file()
+    assert not (package / "feature_pipeline.py").exists()
+    assert not (target / "benchmarks").exists()
+    with pytest.raises(SystemExit, match="no system.yaml"):
+        new_system.add_phase(target, "train")
+
+    (target / "system.yaml").write_text("schema_version: 1\n", encoding="utf-8")
+    created = new_system.add_phase(target, "train")
+    assert sorted(p.name for p in created) == [
+        "charts.py",
+        "evaluate.py",
+        "test_training.py",
+        "training_pipeline.py",
+    ]
+    assert (
+        "slug_pkg" not in (target / "tests" / "unit" / "test_training.py").read_text()
+    )
+    (package / "evaluate.py").write_text("# the phase's work\n", encoding="utf-8")
+    assert new_system.add_phase(target, "train") == []
+    assert (package / "evaluate.py").read_text() == "# the phase's work\n"
+    assert not (package / "predictor.py").exists()
 
 
 def test_new_system_names_the_package_after_the_slug(tmp_path):
@@ -1381,12 +1668,21 @@ class FakeSuperset:
         self.refreshed = []
         # Superset 6 served dashboards under /superset/dashboard/.
         self.dashboard_route = "/dashboard/"
+        # What /api/v1/chart/data answers per dataset id: rows by default.
+        self.chart_data = {}
+        self.queries = []
 
     def _id(self) -> int:
         self.next_id += 1
         return self.next_id
 
-    def _request(self, method, path):
+    def _request(self, method, path, json_data=None):
+        if path == "/api/v1/chart/data":
+            self.queries.append(json_data)
+            answer = self.chart_data.get(json_data["datasource"]["id"], {"rowcount": 1})
+            if isinstance(answer, Exception):
+                raise answer
+            return {"result": [answer]}
         if method == "PUT":
             self.refreshed.append(
                 int(re.match(r"/api/v1/dataset/(\d+)/refresh", path)[1])
@@ -1485,11 +1781,84 @@ def test_the_dashboard_program_creates_then_updates_in_place():
     assert len(api.charts) == len(program.CHARTS)
     assert len(api.datasets) == 1
     dataset = next(iter(api.datasets.values()))
-    assert dataset["sql"] == "SELECT * FROM delta.skillstest_featurestore.customers_1"
+    assert (
+        dataset["sql"] == 'SELECT * FROM delta."skillstest_featurestore"."customers_1"'
+    )
     assert all(c["dashboards"] == [first] for c in api.charts.values())
     layout = json.loads(api.dashboards[first]["position_json"])
     for row in layout["GRID_ID"]["children"]:
         assert sum(layout[c]["meta"]["width"] for c in layout[row]["children"]) <= 12
+
+
+def test_two_dashboards_over_one_feature_group_keep_their_own_datasets():
+    first, second, api = _dashboard_program(), _dashboard_program(), FakeSuperset()
+    second.SLUG, second.TITLE = "customers-churn", "Customers Churn"
+    first.build(api, "p")
+    second.build(api, "p")
+    names = sorted(d["table_name"] for d in api.datasets.values())
+    assert names == ["customers-churn__customers_1", "customers-overview__customers_1"]
+    second.delete(api, "p")
+    assert [d["table_name"] for d in api.datasets.values()] == [
+        "customers-overview__customers_1"
+    ]
+    assert len(api.charts) == len(first.CHARTS)
+
+
+def test_a_chart_that_does_not_render_fails_the_build():
+    program, api = _dashboard_program(), FakeSuperset()
+    program.build(api, "p")
+    assert len(api.queries) == len(program.CHARTS)
+    bar = next(q for q in api.queries if q["queries"][0]["columns"] == ["plan"])
+    assert bar["queries"][0]["metrics"][0]["sqlExpression"] == "COUNT(*)"
+    dataset = next(iter(api.datasets))
+    api.chart_data[dataset] = {"rowcount": 0, "data": []}
+    with pytest.raises(SystemExit, match="Total Customers .*returns no rows"):
+        program.build(api, "p")
+    api.chart_data[dataset] = RuntimeError("Column 'plan' does not exist")
+    with pytest.raises(
+        SystemExit, match="Customers by Plan .*Column 'plan' does not exist"
+    ):
+        program.build(api, "p")
+
+
+def test_the_dashboard_program_links_charts_without_touching_their_query(mocker):
+    """Its dashboards-only chart updates are one PUT each: no read, no new query context."""
+    from hopsworks_common.core.superset_api import SupersetApi
+
+    mocker.patch("hopsworks_common.core.superset_api.VariableApi")
+    mocker.patch(
+        "hopsworks_common.core.superset_api.client._is_external", return_value=False
+    )
+    api = SupersetApi(project=SimpleNamespace(id=1))
+    charts = {11: [{"id": 8}, {"id": 9}], 12: [{"id": 9}]}
+
+    def answer(method, path, json_data=None):
+        if path.startswith("/api/v1/chart/?q="):
+            return {"result": [{"id": i, "slice_name": "x"} for i in charts]}
+        if method == "GET":
+            return {"result": {"dashboards": charts[int(path.rsplit("/", 1)[1])]}}
+        return {"id": 9}
+
+    api._request = Mock(side_effect=answer)
+    program = _dashboard_program()
+
+    def chart_writes():
+        return [
+            (c.args, c.kwargs.get("json_data"))
+            for c in api._request.call_args_list
+            if c.args[0] == "PUT" and c.args[1].startswith("/api/v1/chart/")
+        ]
+
+    assert program.owned_charts(api, 9) == [12]
+    assert chart_writes() == [(("PUT", "/api/v1/chart/11"), {"dashboards": [8]})]
+    api._request.reset_mock()
+    chart_ids = [20 + i for i in range(len(program.CHARTS))]
+    program.ensure_dashboard(api, None, chart_ids)
+    chart_calls = [c for c in api._request.call_args_list if "/chart/" in c.args[1]]
+    assert chart_calls == [
+        mocker.call("PUT", f"/api/v1/chart/{i}", json_data={"dashboards": [9]})
+        for i in chart_ids
+    ]
 
 
 def test_an_edit_that_drops_a_chart_leaves_no_trace_of_it():
@@ -1751,13 +2120,271 @@ def test_the_app_skeleton_serves_health_the_page_and_its_assets():
     assert page.status_code == 200 and "static/app.js" in page.text
     assert client.get("/static/app.js").status_code == 200
     assert client.get("/static/app.css").status_code == 200
+    assert client.get("/static/chart-theme.js").status_code == 200
+    chart = client.get("/static/vendor/chart.umd.min.js")
+    # Vendored, so the app runs without the network; the MIT header stays with it.
+    assert chart.status_code == 200 and "Released under the MIT License" in chart.text
+    assert (APP / "static" / "vendor" / "chart.js.LICENSE.md").is_file()
 
 
-def test_the_app_skeleton_uses_only_relative_urls():
-    script = (APP / "static" / "app.js").read_text(encoding="utf-8")
+def test_the_app_skeleton_renders_an_agent_reply_as_sanitized_markdown():
+    # An app showed an agent's Markdown table as text (HABLE-336). The renderer and the
+    # sanitizer are vendored beside Chart.js, loaded by the page, and the helper sanitizes.
+    vendor = APP / "static" / "vendor"
+    marked = (vendor / "marked.umd.js").read_text(encoding="utf-8")
+    purify = (vendor / "purify.min.js").read_text(encoding="utf-8")
+    assert "marked v18.4.0" in marked and "MIT License" in marked
+    assert "DOMPurify 3.5.1" in purify
+    for licence in (
+        "marked.LICENSE.md",
+        "dompurify.LICENSE.txt",
+        "dompurify.LICENSE-MPL.txt",
+    ):
+        assert (vendor / licence).is_file()
     page = (APP / "static" / "index.html").read_text(encoding="utf-8")
-    assert re.findall(r"getJSON\(\s*[`\"']([^`\"']+)", script)
-    for url in re.findall(r"getJSON\(\s*[`\"']([^`\"']+)", script):
+    assert '<script src="static/vendor/marked.umd.js"></script>' in page
+    assert '<script src="static/vendor/purify.min.js"></script>' in page
+    assert page.index("purify.min.js") < page.index("static/app.js")
+    script = (APP / "static" / "app.js").read_text(encoding="utf-8")
+    helper = script[script.index("export function renderMarkdown(") :]
+    helper = helper[: helper.index("\n}\n")]
+    assert "DOMPurify.sanitize(html" in helper and "marked.parse(" in helper
+    assert (
+        'link.rel = "noopener noreferrer"' in helper
+        and 'link.target = "_blank"' in helper
+    )
+    assert "innerHTML" not in script
+    css = (APP / "static" / "app.css").read_text(encoding="utf-8")
+    assert "font-family: var(--mono)" in _css_rule(css, ".markdown pre")
+    assert "background: var(--tint)" in _css_rule(css, ".markdown pre")
+    # The skill and the playbook send every reply through it.
+    skill = " ".join(
+        (SKILLS / "dashboards" / "hops-app" / "SKILL.md").read_text("utf-8").split()
+    )
+    builder = " ".join((TEMPLATES / "hops-app-builder.md").read_text("utf-8").split())
+    for text in (skill, builder):
+        assert "renderMarkdown(element," in text
+        assert "never as text or through `innerHTML`" in text
+
+
+def test_the_vendored_marked_renders_tables_and_code():
+    sample = "# Deals\n\n| stage | deals |\n|---|---:|\n| won | 40 |\n\n```sql\nSELECT 1\n```\n"
+    done = subprocess.run(
+        [
+            "node",
+            "-e",
+            "const m = require(process.argv[1]);"
+            "process.stdout.write(m.parse(process.argv[2], {async: false, gfm: true}));",
+            str(APP / "static" / "vendor" / "marked.umd.js"),
+            sample,
+        ],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr[-400:]
+    assert "<h1>Deals</h1>" in done.stdout
+    assert (
+        "<th>stage</th>" in done.stdout and '<td align="right">40</td>' in done.stdout
+    )
+    assert '<pre><code class="language-sql">SELECT 1' in done.stdout
+
+
+def test_the_app_skeleton_shows_nothing_of_another_app():
+    # A copy of the skeleton is served in the Preview before the app's own page is written:
+    # it names no app and calls no API route, so it shows no other app and no error.
+    pytest.importorskip("fastapi")
+    from starlette.testclient import TestClient
+
+    app = _load(APP / "app.py", "app_skeleton_blank")
+    routes = {r.path for r in app.app.routes}
+    assert not [r for r in routes if r.startswith("/api")], routes
+    script = (APP / "static" / "app.js").read_text(encoding="utf-8")
+    loader = (APP / "static" / "hops.js").read_text(encoding="utf-8")
+    page = TestClient(app.app).get("/").text
+    # hops.js's own fetch only: nothing calls it.
+    assert script.count("fetch(") == 0 and loader.count("fetch(") == 1
+    for code in (script, loader):
+        assert not re.findall(r"(?:getJSON|postJSON)\(\s*[`\"']", code)
+    assert "<h1>App</h1>" in page and 'class="sub"' not in page
+    assert "aria-busy" not in page and 'class="loading"' not in page
+
+
+def _css_rule(css, selector):
+    found = re.search(rf"(?m)^{re.escape(selector)} \{{([^}}]*)\}}", css)
+    assert found, f"app.css has no rule for {selector}"
+    return found.group(1)
+
+
+def test_an_edit_replaces_the_skeleton_owned_files_first():
+    root = Path(__file__).resolve().parents[2]
+    built = (
+        root / "hopsworks/skills/dashboards/hops-app/references/hops-app-built.md"
+    ).read_text(encoding="utf-8")
+    playbook = (root / "hopsworks/cli/templates/hops-app-builder.md").read_text(
+        encoding="utf-8"
+    )
+    edit = playbook[playbook.index("- **edit:**") : playbook.index("- **delete:**")]
+
+    for text in (" ".join(built.split()), " ".join(edit.split())):
+        assert "`static/chart-theme.js` and `static/vendor/`" in text
+        assert "`static/hops.js`" in text
+    assert "replaced with the skeleton's current copy" in " ".join(built.split())
+    assert edit.index("copy the skeleton's current") < edit.index("change the source")
+
+
+def test_the_app_skeleton_has_two_modes_a_first_screen_and_click_motion():
+    # An app built on a skeleton without them came out clean and flat: a small title, a row of
+    # figures and a table, light only, with nothing that answers a click.
+    static = APP / "static"
+    css = (static / "app.css").read_text(encoding="utf-8")
+    page = (static / "index.html").read_text(encoding="utf-8")
+    script = (static / "app.js").read_text(encoding="utf-8")
+    design = (SKILLS / "dashboards" / "hops-design" / "SKILL.md").read_text(encoding="utf-8")
+
+    # Both modes set the same variables, and the dark values are the hops-design dark column.
+    dark = re.findall(r'(?:data-theme="light"\]\)|data-theme="dark"\]) \{(.*?)\n\s*\}', css, re.S)
+    assert len(dark) == 2 and dark[0].split() == dark[1].split()
+    assert "color-scheme: dark" in dark[0]
+    for name, variable in [("background", "--bg"), ("muted", "--tint"), ("border", "--line"), ("text", "--text"), ("muted text", "--muted")]:
+        value = re.search(rf"\| {name} \| `#[0-9a-f]{{6}}` \| `(#[0-9a-f]{{6}})`", design).group(1)
+        assert f"{variable}: {value};" in dark[0], name
+    # The pick is applied before the stylesheet loads, and the band holds the button.
+    assert page.index('localStorage.getItem("hops-theme")') < page.index('href="static/app.css"')
+    assert '<button class="mode" id="mode" type="button">' in page
+    assert 'localStorage.setItem("hops-theme"' in script and "hopsChart?.theme(" in script
+
+    # The first screen's parts.
+    for selector in [".hero", ".display .figure", ".split", ".stage", ".sheet", ".thumb", ".badge", ".share"]:
+        assert _css_rule(css, selector), selector
+    sheet = _css_rule(css, ".sheet")
+    assert "min-height" in sheet and "box-shadow" in sheet
+    # The sheet follows the mode: paper tokens only, no light value of its own. A prod app in dark
+    # mode showed a white sheet on its dark page (2026-12-09).
+    assert "color-scheme" not in sheet and not re.search(r"#[0-9a-f]{3,6}", sheet)
+    for name, variable in [("paper", "--paper"), ("paper border", "--paper-line")]:
+        value = re.search(rf"\| {name} \| `#[0-9a-f]{{6}}` \| `(#[0-9a-f]{{6}})`", design).group(1)
+        assert f"{variable}: {value};" in dark[0], name
+    # A texture is the border token on its ground.
+    assert "radial-gradient(var(--line)" in _css_rule(css, ".stage")
+
+    # A click answers; a load moves nothing; reduced motion stops all of it.
+    assert "transform: scale(0.96)" in _css_rule(css, "button:active")
+    assert ".acted .sheet.swap { animation:" in css
+    assert "animation" not in sheet
+    assert 'root.classList.add("acted")' in script
+    assert "prefers-reduced-motion: reduce" in css
+
+    # No accent line on one edge of a rounded box.
+    for rule in re.findall(r"\{([^}]*border-radius[^}]*)\}", css):
+        if "border-radius: 0" in rule:
+            continue
+        assert not re.search(r"border-(top|left|bottom|right)(-color)?:[^;]*var\(--(accent|chart)", rule), rule
+
+    for words in [
+        "**Appeal.**",
+        "Two modes, always",
+        "Every click answers",
+        "never a load",
+        "No accent line on one edge",
+        "always on\n  a hairline",
+        "No text for its own sake",
+        "never a sentence",
+        "never a light box on a dark page",
+        "A texture behind content",
+    ]:
+        assert words in design, words
+
+
+def test_the_app_skeleton_has_underline_tabs_and_a_question_box():
+    # An app without them invented its own: filled accent buttons as tabs and a
+    # browser-default textarea.
+    css = (APP / "static" / "app.css").read_text(encoding="utf-8")
+    assert "display: flex" in _css_rule(css, ".tabs")
+    tab = _css_rule(css, ".tab")
+    assert "background: none" in tab and "border-bottom: 2px solid transparent" in tab
+    selected = _css_rule(css, '.tab[aria-selected="true"]')
+    assert "border-bottom-color: var(--accent)" in selected
+    assert "background" not in selected
+    assert "outline" in _css_rule(css, ".tab:focus-visible")
+
+    box = _css_rule(css, ".ask")
+    assert "width: 100%" in box and "border: 1px solid var(--line)" in box
+    assert "border-color: var(--accent)" in _css_rule(css, ".ask:focus-within")
+    area = _css_rule(css, ".ask textarea")
+    assert "width: 100%" in area and "field-sizing: content" in area
+    assert re.search(r"min-height: [\d.]+rem", area)
+    assert re.search(r"max-height: [\d.]+rem", area)
+    assert "max-width" not in box + area
+    # A textarea outside the box takes the input look, never the browser's.
+    assert "input, select, textarea {" in css
+
+    # Only tokens: no colour the skeleton did not already have.
+    added = css[css.index(".tabs {") : css.index("#result")]
+    assert not re.findall(r"#[0-9a-fA-F]{3,8}\b|rgba?\(", added)
+
+
+@pytest.mark.parametrize(
+    "script", [APP / "static" / "app.js", TRINO_JS / "static" / "app.js"]
+)
+def test_the_app_skeleton_scripts_select_a_tab_by_click_and_keys(script):
+    text = script.read_text(encoding="utf-8")
+    assert 'setAttribute("aria-selected"' in text and "aria-controls" in text
+    assert "panel.hidden" in text and "tabIndex" in text
+    for key in ("ArrowRight", "ArrowLeft", "Home", "End"):
+        assert key in text
+
+
+def test_the_skills_name_the_tabs_and_the_question_box():
+    dashboards = SKILLS / "dashboards"
+    skill = (dashboards / "hops-app" / "SKILL.md").read_text(encoding="utf-8")
+    assert "`.tabs`" in skill and "`form.ask`" in skill
+    look = (dashboards / "hops-app" / "references" / "look.md").read_text(
+        encoding="utf-8"
+    )
+    assert '<div class="tabs" role="tablist"' in look
+    assert '<button class="tab" role="tab" type="button"' in look
+    assert 'role="tabpanel"' in look and 'aria-selected="true"' in look
+    assert '<form class="ask">' in look and "<textarea" in look
+    # A filled button as a tab is named as the wrong way.
+    assert "a filled button is an action, not a tab" in look
+    design = (dashboards / "hops-design" / "SKILL.md").read_text(encoding="utf-8")
+    assert (
+        "never filled buttons" in design
+        and "`.tabs`" in design
+        and "`form.ask`" in design
+    )
+    builder = (TEMPLATES / "hops-app-builder.md").read_text(encoding="utf-8")
+    assert "underline tabs, the question box" in builder
+
+
+def test_the_app_look_keeps_the_header_band():
+    # An app wrote a header of its own (another class), so it did not look like the others.
+    references = SKILLS / "dashboards" / "hops-app" / "references"
+    look = " ".join((references / "look.md").read_text(encoding="utf-8").split())
+    assert '<header class="band">' in look
+    assert "never replaced with a header of the app's own" in look
+    builder = " ".join(
+        (TEMPLATES / "hops-app-builder.md").read_text(encoding="utf-8").split()
+    )
+    assert 'the band of the skeleton\'s `app.css` (`<header class="band">`' in builder
+    assert "never a header of its own" in builder
+    # The skeleton page is blank, so the band is its rule in app.css and the example's markup.
+    css = (APP / "static" / "app.css").read_text(encoding="utf-8")
+    assert "border-bottom: 1px solid var(--line)" in _css_rule(css, ".band")
+    assert "color: var(--muted)" in _css_rule(css, ".band .sub")
+    page = (APP_EXAMPLE / "static" / "index.html").read_text(encoding="utf-8")
+    assert page.count("<header") == 1 and '<header class="band">' in page
+
+
+@pytest.mark.parametrize("base", [APP, APP_EXAMPLE])
+def test_the_app_skeleton_and_example_use_only_relative_urls(base):
+    script = (base / "static" / "app.js").read_text(encoding="utf-8")
+    page = (base / "static" / "index.html").read_text(encoding="utf-8")
+    calls = re.findall(r"getJSON\(\s*[`\"']([^`\"']+)", script)
+    assert calls or base == APP
+    for url in calls:
         assert not url.startswith(("/", "http")), url
     for url in re.findall(r'(?:src|href)="([^"]+)"', page):
         assert not url.startswith(("/", "http")), url
@@ -1768,12 +2395,12 @@ def test_the_app_skeleton_uses_only_relative_urls():
 def test_trino_env_writes_the_connection_to_a_private_file(tmp_path):
     ca = tmp_path / "ca_chain.pem"
     ca.write_text("CA", encoding="utf-8")
-    script = (TRINO_JS / "trino_env.py").read_text(encoding="utf-8")
     (tmp_path / "trino_env.py").write_text(
-        script.replace("/tmp/ca_chain.pem", str(ca)), encoding="utf-8"
+        (TRINO_JS / "trino_env.py").read_text(encoding="utf-8"), encoding="utf-8"
     )
     (tmp_path / "hopsworks.py").write_text(
-        textwrap.dedent(
+        f"CA = {str(ca)!r}\n"
+        + textwrap.dedent(
             """
             class _Trino:
                 def get_basic_auth(self):
@@ -1782,9 +2409,12 @@ def test_trino_env_writes_the_connection_to_a_private_file(tmp_path):
                     return "coordinator.trino.service.consul"
                 def get_port(self):
                     return 8443
+                def _get_ca_chain_path(self, verify):
+                    return CA
 
             class _Project:
                 name = "Demo"
+                backing_name = "Demo"
                 def get_trino_api(self):
                     return _Trino()
 
@@ -1805,6 +2435,7 @@ def test_trino_env_writes_the_connection_to_a_private_file(tmp_path):
             **os.environ,
             "PYTHONPATH": str(tmp_path),
             "TRINO_CONNECTION": str(target),
+            "HOPSWORKS_HOSTNAME_VERIFICATION": "false",
         },
     )
     # The password is never printed, so it reaches no log.
@@ -1815,15 +2446,16 @@ def test_trino_env_writes_the_connection_to_a_private_file(tmp_path):
         "user": "Demo__meb10000",
         "password": "p'w $(x) \\",
         "ca": str(ca),
+        "verifyHostname": False,
         "schema": "demo_featurestore",
     }
 
 
-def test_the_app_skeleton_ranks_in_the_query_engine_with_bound_values(monkeypatch):
+def test_the_app_example_ranks_in_the_query_engine_with_bound_values(monkeypatch):
     pytest.importorskip("fastapi")
     from starlette.testclient import TestClient
 
-    app = _load(APP / "app.py", "app_skeleton_top")
+    app = _load(APP_EXAMPLE / "app.py", "app_example_top")
     app._cache.clear()
     executed = []
 
@@ -1869,6 +2501,10 @@ def test_the_trino_js_app_queries_on_the_server_and_uses_relative_urls():
         assert not url.startswith(("/", "http")), url
     for url in re.findall(r'(?:src|href)="([^"]+)"', page):
         assert not url.startswith(("/", "http")), url
+    # Copied as the start of a Node app and served in the Preview before its own page.
+    assert not re.findall(r"(?:fetch|getJSON)\(\s*[`\"']", script)
+    assert "<h1>App</h1>" in page and 'class="sub"' not in page
+    assert "aria-busy" not in page and 'class="loading"' not in page
 
 
 # endregion
@@ -2113,3 +2749,301 @@ def test_the_template_metrics_handle_ties_and_probabilities():
     assert evaluate.roc_auc([1, 0, 1, 0], [0.9, 0.5, 0.1, 0.3]) == 0.5
     assert evaluate.accuracy([0, 1], [0.1, 0.9]) == 1.0
     assert evaluate.accuracy(["a", "b"], ["a", "c"]) == 0.5
+
+
+class FakeFeatureView:
+    """A feature view over one frame that, like the query service, returns rows in a new order per read.
+
+    Like the backend, each split or `training_data` call registers a training dataset version
+    holding its time bounds, and a read by version reruns the query with those bounds.
+    """
+
+    def __init__(self, rows):
+        self.rows, self.reads, self.versions = rows, 0, {}
+
+    def _register(self, bounds):
+        version = len(self.versions) + 1
+        self.versions[version] = bounds
+        self.last = version
+        return version
+
+    def get_last_accessed_training_dataset(self):
+        return self.last
+
+    def _shuffled(self, frame):
+        self.reads += 1
+        return frame.sample(frac=1, random_state=self.reads).reset_index(drop=True)
+
+    def _xy(self, frame, primary_key):
+        frame = self._shuffled(frame)
+        x = frame.drop(columns=["won"] + ([] if primary_key else ["deal_id"]))
+        return x, frame[["won"]]
+
+    def _until(self, end_time, primary_key):
+        frame = self.rows if end_time is None else self.rows[self.rows.ts <= end_time]
+        return self._xy(frame, primary_key)
+
+    def _parts(self, bounds):
+        parts = []
+        for part in ("train", "validation", "test"):
+            start, end = bounds[f"{part}_start"], bounds[f"{part}_end"]
+            parts.append(
+                self._xy(
+                    self.rows[(self.rows.ts >= start) & (self.rows.ts < end)], False
+                )
+            )
+        (x_tr, y_tr), (x_va, y_va), (x_te, y_te) = parts
+        return x_tr, x_va, x_te, y_tr, y_va, y_te
+
+    def training_data(self, end_time=None, primary_key=False, statistics_config=None):
+        self._register({"end_time": end_time})
+        return self._until(end_time, primary_key)
+
+    def get_training_data(self, training_dataset_version, primary_key=False):
+        return self._until(
+            self.versions[training_dataset_version]["end_time"], primary_key
+        )
+
+    def train_validation_test_split(self, statistics_config=None, **bounds):
+        self._register(bounds)
+        return self._parts(bounds)
+
+    def get_train_validation_test_split(self, training_dataset_version):
+        if training_dataset_version in self.versions:
+            return self._parts(self.versions[training_dataset_version])
+        self.materialized = training_dataset_version
+        x, y = self._xy(self.rows, False)
+        return x, x, x, y, y, y
+
+
+def _deals(days=60):
+    import pandas as pd
+
+    start = datetime(2026, 8, 1)
+    return pd.DataFrame(
+        {
+            "deal_id": [i % 40 for i in range(days * 10)],
+            "ts": [start + timedelta(hours=i * 2.4) for i in range(days * 10)],
+            "amount": [float(i % 17) for i in range(days * 10)],
+            "won": [i % 3 == 0 for i in range(days * 10)],
+        }
+    )
+
+
+def _harness_case(kind):
+    split = {"kind": kind, "validation_fraction": 0.15, "test_fraction": 0.15}
+    if kind == "temporal":
+        split["start"] = "2026-08-01T00:00:00"
+    return (
+        {"split": split, "harness": {"evaluate": "src/x/evaluate.py", "commit": "abc"}},
+        {"problem": {"entity": "deal_id", "label_maturity": "7 days"}},
+    )
+
+
+@needs_cluster_python
+@pytest.mark.parametrize("kind", ["random", "grouped", "temporal"])
+def test_a_frozen_in_memory_split_reads_the_same_rows_after_appends(kind):
+    evaluate = _load(TEMPLATE / "src" / "slug_pkg" / "evaluate.py", "template_harness")
+    import pandas as pd
+
+    rows = _deals()
+    fv = FakeFeatureView(rows)
+    training, requirements = _harness_case(kind)
+    record, parts = evaluate.freeze(fv, training, requirements, datetime(2026, 9, 20))
+    training["harness"].update(record)
+    assert all(record["parts"][p]["rows"] for p in evaluate.PARTS)
+
+    later = rows.assign(ts=rows.ts + timedelta(days=120))
+    fv.rows = pd.concat([rows, later], ignore_index=True)
+    again = evaluate.read_parts(fv, training, requirements)
+    assert {p: evaluate.fingerprint(*again[p]) for p in again} == record["parts"]
+    evaluate.read_parts(fv, training, requirements)
+    assert list(fv.versions) == [record["in_memory_version"]] == [1]
+    assert all("deal_id" not in x.columns for x, _ in parts.values())
+
+
+@needs_cluster_python
+def test_a_row_changed_inside_the_frozen_split_stops_the_run():
+    evaluate = _load(
+        TEMPLATE / "src" / "slug_pkg" / "evaluate.py", "template_harness_drift"
+    )
+    rows = _deals()
+    fv = FakeFeatureView(rows)
+    training, requirements = _harness_case("random")
+    record, _ = evaluate.freeze(fv, training, requirements, datetime(2026, 9, 20))
+    training["harness"].update(record)
+
+    changed = rows.copy()
+    changed.loc[3, "amount"] = 999.0
+    fv.rows = changed
+    with pytest.raises(
+        SystemExit,
+        match=r"data changed inside the frozen split \(\w+: \d+ rows recorded, \d+ now\): refreeze, which starts a new round",
+    ):
+        evaluate.read_parts(fv, training, requirements)
+    assert evaluate.read_parts(fv, training, requirements, check=False)
+
+
+@needs_cluster_python
+def test_a_harness_frozen_as_a_training_dataset_still_reads_it():
+    evaluate = _load(
+        TEMPLATE / "src" / "slug_pkg" / "evaluate.py", "template_harness_td"
+    )
+    fv = FakeFeatureView(_deals())
+    training, requirements = _harness_case("random")
+    training["harness"]["training_dataset_version"] = 3
+    parts = evaluate.read_parts(fv, training, requirements)
+    assert fv.materialized == 3 and set(parts) == set(evaluate.PARTS)
+
+
+def test_the_app_example_aggregates_in_the_query_engine(monkeypatch):
+    pytest.importorskip("fastapi")
+    from starlette.testclient import TestClient
+
+    app = _load(APP_EXAMPLE / "app.py", "app_example_charts")
+    app._cache.clear()
+    executed = []
+
+    class _Cursor:
+        def execute(self, sql, params):
+            executed.append((sql, params))
+
+        def fetchall(self):
+            if "date_trunc" in executed[-1][0]:
+                return [("2026-10-01", 0.25), ("2026-10-02", 0.5)]
+            return [("high", 3), ("low", 7)]
+
+    monkeypatch.setattr(app, "_connection", lambda: SimpleNamespace(cursor=_Cursor))
+    client = TestClient(app.app)
+    assert client.get("/api/trend").json() == [
+        {"day": "2026-10-01", "score": 0.25},
+        {"day": "2026-10-02", "score": 0.5},
+    ]
+    sql, params = executed[0]
+    assert "GROUP BY 1" in sql and params == (app.TREND_DAYS,)
+    # Every band is listed, an empty one with zero customers.
+    assert client.get("/api/bands").json() == [
+        {"band": "high", "customers": 3},
+        {"band": "mid", "customers": 0},
+        {"band": "low", "customers": 7},
+    ]
+    sql, params = executed[1]
+    assert "ROW_NUMBER() OVER (PARTITION BY customer_id" in sql and params == (0.6, 0.3)
+
+
+def test_every_piece_has_an_exit_check_the_cli_can_run():
+    import click
+    from hopsworks.cli.main import cli
+
+    text = (TEMPLATES / "hops.md").read_text(encoding="utf-8")
+    table = text.split("## Pieces", 1)[1].split("\n1. ", 1)[0]
+    rows = [r for r in table.splitlines() if r.startswith("| ") and "---" not in r][1:]
+    assert len(rows) >= 7
+    ctx = click.Context(cli)
+    for row in rows:
+        check = row.split(" | ")[3]
+        for command in re.findall(r"`hops ([a-z ]+)", check):
+            cmd = cli
+            for word in command.split():
+                if not isinstance(cmd, click.Group):
+                    break
+                cmd = cmd.get_command(ctx, word) or cmd
+            assert not isinstance(cmd, click.Group), (row, command)
+
+
+def test_no_next_step_offer_holds_an_app():
+    text = " ".join((TEMPLATES / "hops.md").read_text(encoding="utf-8").split())
+    rules = text.split("## Rules", 1)[1].split(" ## ", 1)[0]
+    assert "an app over it" not in rules
+    assert "an app or an ML system over it" not in text
+    assert "a dashboard or an app over it, or the whole ML system" not in text
+    assert "or an app the request did not name is offered" not in text
+
+
+def test_a_score_request_asks_kumo_first_and_an_app_reads_its_current_run():
+    text = " ".join((TEMPLATES / "hops.md").read_text(encoding="utf-8").split())
+    pieces = text.split("## Pieces", 1)[1].split("## ", 1)[0]
+    kumo = pieces.index("**Kumo-Relational (Recommended)**")
+    assert kumo < pieces.index("**Train models**")
+    assert "an app that shows them included" in pieces
+    piece = " ".join(
+        (TEMPLATES / "hops-piece-app.md").read_text(encoding="utf-8").split()
+    )
+    app = piece.split("## App", 1)[1]
+    assert "asks how to score first" in app
+    assert "`<name>_scores` rows of the current run" in app
+
+
+TPCH_DASHBOARD = (
+    SKILLS
+    / "data"
+    / "hops-analytics"
+    / "references"
+    / "tpch_duckdb"
+    / "tpch_dashboard.py"
+)
+DIGIT_BACKING_NAME = "17eb6uxl2o9f"
+
+
+def test_the_dashboard_program_quotes_a_feature_store_that_starts_with_a_digit():
+    program, api = _dashboard_program(), FakeSuperset()
+    program.build(api, DIGIT_BACKING_NAME)
+    dataset = next(iter(api.datasets.values()))
+    assert dataset["sql"] == (
+        'SELECT * FROM delta."17eb6uxl2o9f_featurestore"."customers_1"'
+    )
+
+
+def test_the_tpch_dashboard_quotes_the_feature_store_and_takes_the_backing_name(
+    monkeypatch,
+):
+    program, api = _load(TPCH_DASHBOARD, "tpch_dashboard_under_test"), FakeSuperset()
+    program.build(api, DIGIT_BACKING_NAME)
+    assert api.datasets
+    for dataset in api.datasets.values():
+        assert dataset["schema"] == "17eb6uxl2o9f_featurestore"
+        assert dataset["sql"].startswith(
+            'SELECT * FROM delta."17eb6uxl2o9f_featurestore"."tpch_'
+        )
+    project = SimpleNamespace(
+        name="Display_Name",
+        backing_name=DIGIT_BACKING_NAME,
+        get_superset_api=lambda: api,
+        get_url=lambda: "https://hops.example",
+    )
+    monkeypatch.setattr("hopsworks.login", lambda *a, **k: project)
+    assert program.main(["--delete"]) == 0
+    assert not api.datasets
+
+
+def test_no_skill_file_names_the_source_checkout():
+    # An image without the source checkout at /opt/hopsworks-api still runs the skills:
+    # they name a skill's directory or the installed package instead.
+    found = [
+        str(path)
+        for root in (SKILLS, TEMPLATES)
+        for path in root.rglob("*")
+        if path.is_file()
+        and path.suffix in {".md", ".yaml", ".py", ".txt", ".template"}
+        and "/opt/hopsworks-api" in path.read_text(encoding="utf-8")
+    ]
+    assert found == []
+
+
+def test_a_snapshot_source_is_written_whole_not_filtered_by_the_window():
+    # A collector reading a live API stamps rows after HOPS_END_TIME; a window filter drops them all.
+    texts = {
+        "playbook": (TEMPLATES / "hops-features-builder.md").read_text(
+            encoding="utf-8"
+        ),
+        "template": (TEMPLATE / "src" / "slug_pkg" / "feature_pipeline.py").read_text(
+            encoding="utf-8"
+        ),
+        "skill": (SKILLS / "ml" / "hops-features" / "SKILL.md").read_text(
+            encoding="utf-8"
+        ),
+    }
+    for where, text in texts.items():
+        flat = " ".join(text.split())
+        assert "a live API" in flat and "snapshot" in flat, where
+        assert "after the window ends" in flat or "after `HOPS_END_TIME`" in flat, where

@@ -102,7 +102,8 @@ PIPELINE = "telco_churn_features"  # this pipeline's name in features.pipelines
 def window(start: str | None = None, end: str | None = None) -> tuple[datetime, datetime]:
     """The data window: explicit arguments, else HOPS_START_TIME and HOPS_END_TIME.
 
-    The scheduler writes ISO-8601 instants with a trailing Z.
+    The scheduler writes ISO-8601 instants with a trailing Z. A snapshot source (a live API read
+    as it is now) is not filtered by it: its rows are stamped at the read, after the window ends.
     """
     raw_start = start or os.environ.get("HOPS_START_TIME")
     raw_end = end or os.environ.get("HOPS_END_TIME")

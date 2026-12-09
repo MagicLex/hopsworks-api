@@ -91,15 +91,20 @@ class FullLoadConfig:
         self,
         source_cursor_field: str | None = None,
         initial_value: str | None = None,
+        append: bool | None = None,
     ):
         self._source_cursor_field = source_cursor_field
         self._initial_value = initial_value
+        self._append = append
 
     def to_dict(self):
-        return {
+        out = {
             "sourceCursorField": self._source_cursor_field,
             "initialValue": self._initial_value,
         }
+        if self._append is not None:
+            out["append"] = self._append
+        return out
 
     @classmethod
     def from_response_json(cls, json_dict):
@@ -107,7 +112,18 @@ class FullLoadConfig:
         return cls(
             source_cursor_field=json_decamelized.get("source_cursor_field"),
             initial_value=json_decamelized.get("initial_value"),
+            append=json_decamelized.get("append"),
         )
+
+    @public
+    @property
+    def append(self) -> bool | None:
+        """True: each run appends what the source returns, and the feature group keeps earlier rows. None or False: each run replaces the feature group."""
+        return self._append
+
+    @append.setter
+    def append(self, append: bool | None) -> None:
+        self._append = append
 
     @public
     @property
@@ -128,6 +144,30 @@ class FullLoadConfig:
         self._initial_value = initial_value
 
 
+def _date_millis(value: Any) -> int:
+    """Epoch milliseconds from a number, an ISO time (UTC when it names no zone) or a date string such as 20261101."""
+    if isinstance(value, (int, float)):
+        return int(value)
+    text = str(value)
+    if "T" in text:
+        parsed = datetime.fromisoformat(text[:-1] if text.endswith("Z") else text)
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+        return int(parsed.timestamp() * 1000)
+    return util._get_timestamp_from_date_string(text)
+
+
+def _timestamp_start(value: Any) -> Any:
+    """An INCREMENTAL_TIMESTAMP start as the backend reads it, epoch milliseconds.
+
+    A number or a digit string is already epoch milliseconds and passes as given; an ISO
+    time or a dashed date (2026-11-01) is converted.
+    """
+    if value is None or isinstance(value, (int, float)) or str(value).isdigit():
+        return value
+    return _date_millis(value)
+
+
 @public("hopsworks.core.LoadingConfig")
 class LoadingConfig:
     def __init__(
@@ -136,6 +176,7 @@ class LoadingConfig:
         source_cursor_field: str | None = None,
         initial_value: str | None = None,
         rest_filter_param: str | None = None,
+        append: bool | None = None,
     ):
         if isinstance(loading_strategy, LoadingStrategy):
             self._loading_strategy = loading_strategy
@@ -153,9 +194,17 @@ class LoadingConfig:
                 "loading_strategy must be a LoadingStrategy or str, "
                 f"got {type(loading_strategy).__name__}."
             )
+        if append is not None and self._loading_strategy != LoadingStrategy.FULL_LOAD:
+            raise ValueError("append goes with the FULL_LOAD loading strategy only.")
         self._source_cursor_field = source_cursor_field
         self._initial_value = initial_value
         self._rest_filter_param = rest_filter_param
+        self._append = append
+
+    @property
+    def append(self) -> bool | None:
+        """With FULL_LOAD: True appends each run, and the feature group keeps earlier rows; give it a primary key that includes a column that differs per run, or rows of the same key are replaced. None or False replaces the feature group each run."""
+        return self._append
 
     def to_dict(self):
         incremental_config = None
@@ -169,36 +218,16 @@ class LoadingConfig:
             incremental_config = {"sourceCursorField": self._source_cursor_field}
             if self._rest_filter_param is not None:
                 incremental_config["restFilterParam"] = self._rest_filter_param
-            if self._loading_strategy in [
-                LoadingStrategy.INCREMENTAL_ID,
-                LoadingStrategy.INCREMENTAL_TIMESTAMP,
-            ]:
+            if self._loading_strategy == LoadingStrategy.INCREMENTAL_ID:
                 incremental_config["initialValue"] = self._initial_value
+            elif self._loading_strategy == LoadingStrategy.INCREMENTAL_TIMESTAMP:
+                incremental_config["initialValue"] = _timestamp_start(
+                    self._initial_value
+                )
             elif self._initial_value is not None:
-                if isinstance(self._initial_value, (int, float)):
-                    incremental_config["initialIngestionDate"] = int(
-                        self._initial_value
-                    )
-                else:
-                    initial_value = str(self._initial_value)
-                    parsed = None
-                    if "T" in initial_value:
-                        if initial_value.endswith("Z"):
-                            parsed = datetime.fromisoformat(initial_value[:-1])
-                            if parsed.tzinfo is None:
-                                parsed = parsed.replace(tzinfo=timezone.utc)
-                        else:
-                            parsed = datetime.fromisoformat(initial_value)
-                            if parsed.tzinfo is None:
-                                parsed = parsed.replace(tzinfo=timezone.utc)
-                    if parsed is not None:
-                        incremental_config["initialIngestionDate"] = int(
-                            parsed.timestamp() * 1000
-                        )
-                    else:
-                        incremental_config["initialIngestionDate"] = (
-                            util._get_timestamp_from_date_string(initial_value)
-                        )
+                incremental_config["initialIngestionDate"] = _date_millis(
+                    self._initial_value
+                )
             if all(value is None for value in incremental_config.values()):
                 incremental_config = None
 
@@ -207,6 +236,8 @@ class LoadingConfig:
                 "sourceCursorField": self._source_cursor_field,
                 "initialValue": self._initial_value,
             }
+            if self._append is not None:
+                full_load_config["append"] = self._append
             if all(value is None for value in full_load_config.values()):
                 full_load_config = None
 
@@ -225,6 +256,7 @@ class LoadingConfig:
         source_cursor_field = None
         initial_value = None
         rest_filter_param = None
+        append = None
         if incremental_config:
             source_cursor_field = incremental_config.get("source_cursor_field")
             rest_filter_param = incremental_config.get("rest_filter_param")
@@ -235,6 +267,7 @@ class LoadingConfig:
         elif full_load_config:
             source_cursor_field = full_load_config.get("source_cursor_field")
             initial_value = full_load_config.get("initial_value")
+            append = full_load_config.get("append")
 
         return cls(
             loading_strategy=json_decamelized.get(
@@ -243,6 +276,7 @@ class LoadingConfig:
             source_cursor_field=source_cursor_field,
             initial_value=initial_value,
             rest_filter_param=rest_filter_param,
+            append=append,
         )
 
     def to_json(self):
@@ -522,6 +556,17 @@ class SinkJobConfiguration:
     @classmethod
     def from_response_json(cls, json_dict):
         json_decamelized = humps.decamelize(json_dict)
+        flat = {"loading_strategy", "source_cursor_field", "initial_value"} & set(
+            json_decamelized
+        )
+        if flat:
+            raise ValueError(
+                f"{', '.join(sorted(flat))} belong in loading_config, for example "
+                '{"loading_config": {"loading_strategy": "INCREMENTAL_ID", '
+                '"incremental_loading_config": {"source_cursor_field": "id", '
+                '"initial_value": "0"}}}; at the top level they would be ignored '
+                "and the job would run a full load."
+            )
         loading_config = LoadingConfig.from_response_json(
             json_decamelized.get("loading_config", {})
         )
