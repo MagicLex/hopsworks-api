@@ -46,6 +46,8 @@ def get(url: str) -> bytes:
         fail(5, f"{urllib.parse.urlsplit(url).netloc} answered {e.code}")
     except urllib.error.URLError as e:
         fail(5, f"{urllib.parse.urlsplit(url).netloc} unreachable: {e.reason}")
+    except TimeoutError:
+        fail(5, f"{urllib.parse.urlsplit(url).netloc} timed out")
     if len(body) > MAX_BYTES:
         fail(5, f"the photo is over {MAX_BYTES} bytes")
     return body
@@ -64,7 +66,16 @@ def search(query: str, key: str) -> dict:
     hits = json.loads(get(API + "?" + urllib.parse.urlencode(params))).get("hits", [])
     if not hits:
         fail(4, f"no photo for {query!r}: try a broader query, or the app goes without one")
-    return hits[0]
+    return checked(hits[0])
+
+
+def checked(hit: dict) -> dict:
+    # The answer fills an href and a download: only Pixabay's own https pages and files pass.
+    if not str(hit.get("pageURL", "")).startswith("https://pixabay.com/"):
+        fail(5, "Pixabay's answer has no https://pixabay.com/ page for the photo")
+    if not str(hit.get("largeImageURL", "")).startswith("https://"):
+        fail(5, "Pixabay's answer has no https photo URL")
+    return hit
 
 
 def place(page: Path, hit: dict) -> None:

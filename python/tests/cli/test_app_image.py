@@ -77,3 +77,35 @@ def test_a_page_without_the_slot_is_refused(tmp_path):
         )
     assert stop.value.code == 5
     assert page.read_text() == before
+
+
+@pytest.mark.parametrize(
+    "hit",
+    [
+        {
+            "pageURL": "javascript:alert(1)",
+            "largeImageURL": "https://cdn.pixabay.com/a.jpg",
+        },
+        {
+            "pageURL": "https://pixabay.com.evil.test/a/",
+            "largeImageURL": "https://cdn.pixabay.com/a.jpg",
+        },
+        {
+            "pageURL": "https://pixabay.com/photos/a-1/",
+            "largeImageURL": "http://cdn.pixabay.com/a.jpg",
+        },
+        {"pageURL": "https://pixabay.com/photos/a-1/"},
+    ],
+)
+def test_an_answer_outside_pixabay_https_is_refused(hit):
+    with pytest.raises(SystemExit) as stop:
+        _module().checked(hit)
+    assert stop.value.code == 5
+
+
+def test_a_pixabay_answer_passes():
+    hit = {
+        "pageURL": "https://pixabay.com/photos/a-1/",
+        "largeImageURL": "https://pixabay.com/get/a.jpg",
+    }
+    assert _module().checked(hit) == hit
