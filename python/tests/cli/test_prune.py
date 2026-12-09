@@ -132,9 +132,7 @@ class Project:
     # Builders.
     def app(self, name, creator=ME, **f):
         f = {"agent_deployment_id": None, **f}
-        self.apps[name] = Item(
-            self.apps, name, name=name, _creator=creator.email, **f
-        )
+        self.apps[name] = Item(self.apps, name, name=name, _creator=creator.email, **f)
         return self.apps[name]
 
     def deployment(self, name, creator=ME, **f):
@@ -483,8 +481,13 @@ def test_a_deleted_group_whose_name_is_in_a_shared_store_reads_as_gone(project):
     project.shared_groups.add(("accounts", 1))
     result = run("--fg", "accounts:1", "--fg", "deals:1", "--yes")
     assert result.exit_code == 0, result.output
-    assert "feature group accounts v1: deleted: Hopsworks no longer lists it" in result.output
-    assert "feature group deals v1: deleted: Hopsworks no longer lists it" in result.output
+    assert (
+        "feature group accounts v1: deleted: Hopsworks no longer lists it"
+        in result.output
+    )
+    assert (
+        "feature group deals v1: deleted: Hopsworks no longer lists it" in result.output
+    )
     assert "Still listed in Hopsworks: none" in result.output
     assert not project.groups
 

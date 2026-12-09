@@ -168,7 +168,15 @@ class Reader:
         return self._fs
 
     def get(self, named: Named, known: Any = None) -> Any:
-        """The asset, or None; `known` is the object read before a delete, for a feature group's id."""
+        """Read one named asset.
+
+        Args:
+            named: The asset as the caller named it.
+            known: The object read before a delete, for a feature group's id.
+
+        Returns:
+            The asset, or None when the project does not list it.
+        """
         try:
             if named.kind == "app":
                 return self.project.get_app_api().get_app(named.name)
@@ -461,7 +469,11 @@ def plan(project: Any, caller: Any, asked: list[Named]) -> Plan:
 
 
 def gone(
-    reader: Reader, named: Named, known: Any = None, sleep=time.sleep, clock=time.monotonic
+    reader: Reader,
+    named: Named,
+    known: Any = None,
+    sleep=time.sleep,
+    clock=time.monotonic,
 ) -> bool:
     """Whether Hopsworks stops listing `named` within its bound, asked every `POLL_SECONDS`."""
     deadline = clock() + GONE_SECONDS.get(named.kind, GONE_SECONDS_DEFAULT)
