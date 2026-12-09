@@ -31,6 +31,7 @@ const run = promisify(execFile);
 
 const STATIC = join(import.meta.dirname, "static");
 const CACHE_SECONDS = 30;
+const CACHE_ENTRIES = 1000; // distinct queries kept, oldest dropped first
 const LOGIN_TRIES = 3; // 1 s, then 2 s between tries; the page retries on top
 
 // A 503 the page retries, then shows: `what` in words for the user, the cause in the log only.
@@ -134,6 +135,7 @@ export async function query(sql, params = [], { catalog = "delta", missingOk = f
   }
   cache.set(key, { until: now + CACHE_SECONDS * 1000, rows });
   for (const [k, v] of cache) if (v.until <= now) cache.delete(k);
+  while (cache.size > CACHE_ENTRIES) cache.delete(cache.keys().next().value);
   return rows;
 }
 
@@ -162,7 +164,12 @@ createServer(async (request, response) => {
     if (route) return send(response, 200, "application/json", JSON.stringify(await route(url.searchParams, request)));
     if (url.pathname.startsWith("/api/")) return send(response, 404, "application/json", '{"detail":"Not found."}');
     // The page, and static/ with its folders (vendor/); nothing outside static/.
-    const file = url.pathname === "/" ? "index.html" : decodeURIComponent(url.pathname.replace(/^\/static\//, ""));
+    let file;
+    try {
+      file = url.pathname === "/" ? "index.html" : decodeURIComponent(url.pathname.replace(/^\/static\//, ""));
+    } catch {
+      return send(response, 404, "text/plain", "not found"); // a malformed % escape
+    }
     const path = normalize(join(STATIC, file));
     if (!path.startsWith(STATIC + sep)) return send(response, 404, "text/plain", "not found");
     return send(response, 200, TYPES[extname(path)] ?? "application/octet-stream", await readFile(path));
