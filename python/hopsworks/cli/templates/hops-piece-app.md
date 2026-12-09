@@ -25,7 +25,8 @@ You are running `/hops-piece-app` with arguments: `$ARGUMENTS`, reached from `/h
    question box). Build a chat agent: the agent piece (`/hops-piece-agent`) runs first and its
    agent goes in `agent:` below. App without a model: `agent: none`. Never an app that calls a
    model, the LLM gateway or a provider API itself, whatever a reference app does.
-   Ask the name, proposing a slug from the description. When the working directory is a GitHub
+   Name it with a slug from the description and say the name in one line; ask it only when the
+   request gives no description. When the working directory is a GitHub
    repository, ask whether the app is git-backed (a push redeploys it) or kept in HopsFS
    (recommended; no repository needed).
 3. **Edit.** Ask what should change, in words, unless the instruction says it. A move between
@@ -47,7 +48,9 @@ You are running `/hops-piece-app` with arguments: `$ARGUMENTS`, reached from `/h
    stand-in: <for an app whose answers come from a model: the pretrained model in the page, sample rows, or none (/hops Pieces step 0)>
    switch: <the deployment the app moves to once it answers, or none>
    ```
-6. **Deploy.** Ask with `AskUserQuestion` whether to deploy it to Hopsworks, never marked
-   "(Recommended)": the local run is where the app is iterated, and a redeploy in Hopsworks is
-   slower. On yes, spawn **hops-app-builder** with `action: deploy`, `name: <name>`, `deploy: yes`.
-   An edit is asked again before its deploy.
+6. **Deploy.** In a Hopsable sandbox the Draft in its Preview is the user's app: never ask whether
+   to deploy; deploy when the user asks or a check needs Hopsworks. Elsewhere, ask with
+   `AskUserQuestion` whether to deploy it to Hopsworks, never marked "(Recommended)": the local run
+   is where the app is iterated, and a redeploy in Hopsworks is slower. On deploy, spawn
+   **hops-app-builder** with `action: deploy`, `name: <name>`, `deploy: yes`. An edit is asked again
+   before its deploy, outside Hopsable.
