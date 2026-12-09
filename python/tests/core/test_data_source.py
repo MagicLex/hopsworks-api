@@ -349,6 +349,116 @@ class TestDataSourceApiInferMetadata:
         assert [f.name for f in preview_data.features] == ["col_a", "col_b"]
         assert [f.type for f in preview_data.features] == ["string", "bigint"]
 
+    def test_data_source_data_warns_once_for_renamed_source_columns(self):
+        import warnings
+
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            preview_data = dsd.DataSourceData.from_response_json(
+                {
+                    "features": [
+                        {"name": "Id", "type": "string"},
+                        {"name": "AccountNumber", "type": "string"},
+                        {"name": "Billing City", "type": "string"},
+                        {"name": "amount", "type": "double"},
+                    ],
+                    "preview": [],
+                }
+            )
+
+        assert [str(w.message) for w in caught] == [
+            "3 source columns are renamed for the feature store (lower case,"
+            " underscores): Id to id, AccountNumber to accountnumber, Billing City"
+            " to billing_city."
+        ]
+        assert [f.name for f in preview_data.features] == [
+            "id",
+            "accountnumber",
+            "billing_city",
+            "amount",
+        ]
+        assert [f.original_name for f in preview_data.features] == [
+            "Id",
+            "AccountNumber",
+            "Billing City",
+            "amount",
+        ]
+        assert [f.column_name for f in preview_data.features] == [
+            "Id",
+            "AccountNumber",
+            "Billing City",
+            "amount",
+        ]
+
+    def test_data_source_data_counts_many_renamed_columns_in_one_short_line(self):
+        import warnings
+
+        names = [f"Field{i}__c" for i in range(64)] + ["amount"]
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            dsd.DataSourceData.from_response_json(
+                {
+                    "features": [{"name": n, "type": "string"} for n in names],
+                    "preview": [],
+                }
+            )
+
+        assert [str(w.message) for w in caught] == [
+            "64 source columns are renamed for the feature store (lower case,"
+            " underscores): Field0__c to field0__c, Field1__c to field1__c,"
+            " Field2__c to field2__c, and 61 more."
+        ]
+
+    def test_data_source_data_names_columns_that_become_one_feature(self):
+        import warnings
+
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            dsd.DataSourceData.from_response_json(
+                {
+                    "features": [
+                        {"name": "Id", "type": "string"},
+                        {"name": "ID", "type": "string"},
+                        {"name": "Billing City", "type": "string"},
+                        {"name": "billing_city", "type": "string"},
+                        {"name": "Name", "type": "string"},
+                    ],
+                    "preview": [],
+                }
+            )
+
+        assert [str(w.message) for w in caught] == [
+            "4 source columns are renamed for the feature store (lower case,"
+            " underscores): Id to id, ID to id, Billing City to billing_city, and 1"
+            " more. These become one feature name: Id, ID to id; Billing City,"
+            " billing_city to billing_city."
+        ]
+
+    def test_data_source_data_one_renamed_column_reads_singular(self):
+        import warnings
+
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            dsd.DataSourceData.from_response_json(
+                {"features": [{"name": "Id", "type": "bigint"}], "preview": []}
+            )
+
+        assert [str(w.message) for w in caught] == [
+            "1 source column is renamed for the feature store (lower case,"
+            " underscores): Id to id."
+        ]
+
+    def test_data_source_data_lower_case_columns_warn_nothing(self):
+        import warnings
+
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            dsd.DataSourceData.from_response_json(
+                {"features": [{"name": "id", "type": "bigint"}], "preview": []}
+            )
+
+        assert caught == []
+
     def test_infer_metadata_handles_data_source_data_from_response_json(self):
         # Regression for the infer_metadata break (HWORKS-2876, d830e12f6):
         # _infer_metadata reads feature.name / feature.type, which raised
@@ -459,18 +569,22 @@ class TestDataSourceApiInferMetadata:
         body = json.loads(captured["data"])
         assert [c["name"] for c in body["columns"]] == ["USER_ID", "Order Date"]
 
-    def _make_rest_api_error(self, error_code: int) -> RestAPIError:
+    def _make_rest_api_error(
+        self, error_code: int, usr_msg: str | None = None
+    ) -> RestAPIError:
         # Build a real RestAPIError without going through HTTP — we just need
         # the parsed-error-object path to set self.error_code to our value.
         response = MagicMock()
         response.json.return_value = {"errorCode": error_code, "errorMsg": "x"}
+        if usr_msg is not None:
+            response.json.return_value["usrMsg"] = usr_msg
         response.status_code = 400
         response.reason = "Bad Request"
         response.content = b""
         return RestAPIError("http://test/url", response)
 
     def test_llm_not_configured_raises_platform_intelligence_exception(self):
-        # Arrange — backend returns BrewerErrorCode.LLM_NOT_CONFIGURED (520012)
+        # Arrange: backend returns PlatformIntelligenceErrorCode.LLM_NOT_CONFIGURED (520012)
         sc_mock = MagicMock()
         sc_mock._featurestore_id = 1
         sc_mock._name = "c"
@@ -478,12 +592,6 @@ class TestDataSourceApiInferMetadata:
             features=[feature.Feature(name="x", type="string")], preview=[]
         )
         api = data_source_api.DataSourceApi()
-
-        class _StubClient:
-            _project_id = 1
-
-            def _send_request(self, *_args, **_kwargs):
-                raise data_source_api._BREWER_LLM_NOT_CONFIGURED  # placeholder
 
         # Act / Assert
         with (
@@ -503,8 +611,40 @@ class TestDataSourceApiInferMetadata:
         assert excinfo.value.reason == PlatformIntelligenceException.NOT_CONFIGURED
         assert "not enabled" in str(excinfo.value).lower()
 
+    def test_llm_not_configured_says_what_the_backend_says_to_change(self):
+        sc_mock = MagicMock()
+        sc_mock._featurestore_id = 1
+        sc_mock._name = "c"
+        preview_data = dsd.DataSourceData(
+            features=[feature.Feature(name="x", type="string")], preview=[]
+        )
+        api = data_source_api.DataSourceApi()
+        reason = (
+            "This project is not granted openai/gpt-5.4-mini on the LLM gateway, "
+            "the model Platform Intelligence uses."
+        )
+
+        with (
+            patch(
+                "hsfs.core.data_source_api.client._get_instance",
+                return_value=MagicMock(
+                    _project_id=1,
+                    _send_request=MagicMock(
+                        side_effect=self._make_rest_api_error(520012, reason)
+                    ),
+                ),
+            ),
+            pytest.raises(PlatformIntelligenceException) as excinfo,
+        ):
+            api._infer_metadata(sc_mock, preview_data)
+
+        assert excinfo.value.reason == PlatformIntelligenceException.NOT_CONFIGURED
+        assert str(excinfo.value) == (
+            f"Platform intelligence is not enabled for this project: {reason}"
+        )
+
     def test_inference_failed_raises_platform_intelligence_exception(self):
-        # Arrange — backend returns BrewerErrorCode.METADATA_INFERENCE_FAILED (520013)
+        # Arrange: backend returns PlatformIntelligenceErrorCode.METADATA_INFERENCE_FAILED (520013)
         sc_mock = MagicMock()
         sc_mock._featurestore_id = 1
         sc_mock._name = "c"
@@ -528,6 +668,39 @@ class TestDataSourceApiInferMetadata:
             api._infer_metadata(sc_mock, preview_data)
 
         assert excinfo.value.reason == PlatformIntelligenceException.INFERENCE_FAILED
+
+    def test_gateway_credential_failed_raises_platform_intelligence_exception(self):
+        sc_mock = MagicMock()
+        sc_mock._featurestore_id = 1
+        sc_mock._name = "c"
+        preview_data = dsd.DataSourceData(
+            features=[feature.Feature(name="x", type="string")], preview=[]
+        )
+        api = data_source_api.DataSourceApi()
+        error = self._make_rest_api_error(
+            520018, "Could not authenticate to the LLM gateway."
+        )
+
+        with (
+            patch(
+                "hsfs.core.data_source_api.client._get_instance",
+                return_value=MagicMock(
+                    _project_id=1, _send_request=MagicMock(side_effect=error)
+                ),
+            ),
+            pytest.raises(PlatformIntelligenceException) as excinfo,
+        ):
+            api._infer_metadata(sc_mock, preview_data)
+
+        assert (
+            excinfo.value.reason
+            == PlatformIntelligenceException.GATEWAY_CREDENTIAL_FAILED
+        )
+        assert str(excinfo.value) == (
+            "Platform intelligence could not make the credential for its LLM Gateway "
+            "call: Could not authenticate to the LLM gateway."
+        )
+        assert excinfo.value.__cause__ is error
 
     def test_unrelated_rest_error_is_not_translated(self):
         # Arrange — any other backend error must surface as RestAPIError, not PIE.
