@@ -263,6 +263,20 @@ def test_a_versioned_kind_without_its_version_is_a_usage_error(project, flag, va
     assert ("churn", 1) in project.models
 
 
+@pytest.mark.parametrize("flag", ["--model", "--fv", "--fg"])
+@pytest.mark.parametrize("version", ["0", "00"])
+def test_a_version_below_1_is_a_usage_error_and_deletes_nothing(project, flag, version):
+    # Hopsworks reads version 0 as no version and answers the first version listed.
+    project.model("churn", 1)
+    project.group("churn", 1)
+    project.view("churn", 1)
+    result = run(flag, f"churn:{version}", "--yes")
+    assert result.exit_code == 2, result.output
+    assert "a version is 1 or more" in result.output
+    assert ("churn", 1) in project.models
+    assert ("churn", 1) in project.groups and ("churn", 1) in project.views
+
+
 def test_no_asset_named_is_a_usage_error(project):
     assert run("--yes").exit_code == 2
 
