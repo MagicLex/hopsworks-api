@@ -2258,7 +2258,15 @@ def test_the_app_skeleton_has_two_modes_a_first_screen_and_click_motion():
     for selector in [".hero", ".display .figure", ".split", ".stage", ".sheet", ".thumb", ".badge", ".share"]:
         assert _css_rule(css, selector), selector
     sheet = _css_rule(css, ".sheet")
-    assert "min-height" in sheet and "box-shadow" in sheet and "color-scheme: light" in sheet
+    assert "min-height" in sheet and "box-shadow" in sheet
+    # The sheet follows the mode: paper tokens only, no light value of its own. A prod app in dark
+    # mode showed a white sheet on its dark page (2026-12-09).
+    assert "color-scheme" not in sheet and not re.search(r"#[0-9a-f]{3,6}", sheet)
+    for name, variable in [("paper", "--paper"), ("paper border", "--paper-line")]:
+        value = re.search(rf"\| {name} \| `#[0-9a-f]{{6}}` \| `(#[0-9a-f]{{6}})`", design).group(1)
+        assert f"{variable}: {value};" in dark[0], name
+    # A texture is the border token on its ground.
+    assert "radial-gradient(var(--line)" in _css_rule(css, ".stage")
 
     # A click answers; a load moves nothing; reduced motion stops all of it.
     assert "transform: scale(0.96)" in _css_rule(css, "button:active")
@@ -2282,6 +2290,8 @@ def test_the_app_skeleton_has_two_modes_a_first_screen_and_click_motion():
         "always on\n  a hairline",
         "No text for its own sake",
         "never a sentence",
+        "never a light box on a dark page",
+        "A texture behind content",
     ]:
         assert words in design, words
 

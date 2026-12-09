@@ -43,6 +43,8 @@ Decide in this order, and let the earlier win a conflict:
 | muted text | `#737373` | `#9a9fa6` | labels, metadata, units, timestamps |
 | accent | `#1eb182` | `#1eb182` | the one primary action, the selection, a positive state |
 | accent soft | `#e6f2ee` | `#12261f` | the background of a selected or positive item |
+| paper | `#ffffff` | `#1c2026` | an output shown as an object on its stage (`.sheet`, `.thumb`) |
+| paper border | `#e5e5e5` | `#2c3138` | hairlines on paper |
 | danger | `#e7000b` | `#ff6467` | errors and destructive actions only |
 | warn | `#e0a100` | `#e0a100` | the middle band of a score bar; never text |
 | radius | `10px` (controls `8px`) | | a child's radius is at most its parent's |
@@ -52,7 +54,11 @@ Decide in this order, and let the earlier win a conflict:
 - Two modes, always: the page follows the system's `prefers-color-scheme` and carries a
   mode button that overrides it; the pick is stored and applied before the first paint.
   Every colour is a token variable, so one rule serves both modes. An output shown as an
-  object (a document page) keeps its paper colours in both.
+  object (a document page) is paper: white in light, one step above the stage in dark,
+  never a light box on a dark page.
+- A texture behind content (the stage's dots, a grid, crosses, rules) is drawn in the
+  border token on its own ground, never a literal colour: a faint texture one step off
+  the ground in both modes (about 1.25:1), never a line that reads as content.
 - Accent sparingly: one primary button per view, the current selection, a positive
   status. Everything else is neutral grey.
 - No accent line on one edge of a rounded box (a coloured top, left or bottom border on a

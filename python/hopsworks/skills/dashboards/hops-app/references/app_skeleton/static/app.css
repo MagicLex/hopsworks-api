@@ -19,7 +19,7 @@
   --mono: "IBM Plex Mono", ui-monospace, monospace;
   /* The one spacing scale. */
   --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px;
-  /* An output shown as an object (.sheet) is paper in both modes. */
+  /* An output shown as an object (.sheet, .thumb): white in light, one step above the stage in dark. */
   --paper: #ffffff; --paper-text: #252525; --paper-muted: #737373; --paper-line: #e5e5e5;
   color-scheme: light;
 }
@@ -29,6 +29,7 @@
   :root:not([data-theme="light"]) {
     --accent-soft: #12261f; --bg: #0b0d10; --tint: #14171b; --text: #ececec; --muted: #9a9fa6;
     --line: #262a30; --danger: #ff6467;
+    --paper: #1c2026; --paper-text: #ececec; --paper-muted: #9a9fa6; --paper-line: #2c3138;
     --chart-focus: #1eb182; --chart-context: #7a7a7a; --chart-series-1: #41b7dc; --chart-series-2: #9b51e0;
     color-scheme: dark;
   }
@@ -36,6 +37,7 @@
 :root[data-theme="dark"] {
   --accent-soft: #12261f; --bg: #0b0d10; --tint: #14171b; --text: #ececec; --muted: #9a9fa6;
   --line: #262a30; --danger: #ff6467;
+  --paper: #1c2026; --paper-text: #ececec; --paper-muted: #9a9fa6; --paper-line: #2c3138;
   --chart-focus: #1eb182; --chart-context: #7a7a7a; --chart-series-1: #41b7dc; --chart-series-2: #9b51e0;
   color-scheme: dark;
 }
@@ -287,17 +289,15 @@ body[data-starting] .band::after {
 }
 .drop.over { outline: 2px solid var(--accent); }
 /* The stage holds the app's output as an object: a tinted, dotted surface, and on it a .sheet
-   (a page, a result, a card) that is the one place a shadow is used. The sheet keeps paper
-   colours in both modes and a reserved height. */
+   (a page, a result, a card) that is the one place a shadow is used. The sheet takes the paper
+   tokens, so it follows the mode like the page, and has a reserved height. A texture (the
+   stage's dots, a grid) is drawn in --line on its own ground, never a literal colour. */
 .stage {
   min-width: 0; padding: var(--s5); border-radius: 16px; background-color: var(--tint);
   background-image: radial-gradient(var(--line) 1px, transparent 1px); background-size: 16px 16px;
 }
 .sheet {
   --bg: var(--paper); --text: var(--paper-text); --muted: var(--paper-muted); --line: var(--paper-line);
-  --tint: #f7f7f7; --accent-soft: #e6f2ee; --danger: #e7000b;
-  --chart-focus: #1b7d5e; --chart-context: #8a8a8a; --chart-series-1: #186781; --chart-series-2: #8449bb;
-  color-scheme: light;
   background: var(--bg); color: var(--text); border-radius: 6px; padding: var(--s5);
   max-width: 35rem; min-height: 30rem; margin: 0 auto; display: flex; flex-direction: column;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06), 0 12px 32px rgba(0, 0, 0, 0.1);
