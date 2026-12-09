@@ -276,6 +276,7 @@ include = [
     "skills/**/*.svg",
     "skills/**/*.png",
     "skills/**/*.ttf",
+    "skills/**/*.woff2",
     "skills/**/gitignore",
 ]
 

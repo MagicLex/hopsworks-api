@@ -15,6 +15,7 @@
     try { const t = localStorage.getItem("hops-theme"); if (t) document.documentElement.dataset.theme = t; } catch {}
   </script>
   <link rel="stylesheet" href="static/app.css">
+  <link rel="stylesheet" href="static/themes/warm-stone.css">
   <script src="static/vendor/chart.umd.min.js"></script>
   <script src="static/chart-theme.js"></script>
   <script src="static/vendor/marked.umd.js"></script>
@@ -26,5 +27,6 @@
     <h1>App</h1>
     <button class="mode" id="mode" type="button">Dark</button>
   </header>
+  <footer class="foot"><span class="made">Made in Hopsable</span></footer>
 </body>
 </html>

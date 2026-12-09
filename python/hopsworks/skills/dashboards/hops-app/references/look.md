@@ -27,6 +27,12 @@ Every colour, radius and spacing in the app is one of these variables. A new rul
 | `--chart-focus`, `--chart-context`, `--chart-series-1`, `--chart-series-2` | chart colours | chart marks in HTML; a canvas reads `window.hopsChart` |
 | `--radius` | radius | boxes; controls are 8px |
 | `--s1` to `--s6` | spacing | 4, 8, 12, 16, 24, 32px |
+| `--on-accent` | | the label on an accent button |
+| `--paper`, `--paper-text`, `--paper-muted`, `--paper-line` | paper | the output object on its stage |
+| `--font`, `--font-head`, `--mono` | font, mono | body; headings and display figures; code and ids |
+
+The theme linked after `app.css` (`static/themes/<theme>.css`, hops-design `references/themes.md`)
+sets these values; a rule names the variable, so it follows the theme and the mode.
 
 ## Modes
 
@@ -91,6 +97,17 @@ a pie turns into bars on their own (`hopsNarrow`).
 | `.loading`, `.empty`, `.error` | first load, no data, a failure in words; `load()` from `hops.js` places them and adds `.retry` |
 | `[aria-busy="true"]` | a list being reloaded, kept and dimmed |
 | `.card` | the one boxed level, for content that must stand apart |
+| `.toolbar` (`.count`, `input[type="search"]`, a select, `button.secondary`) | above what it acts on: `20 of 1,204`, search, filters, export; 32px controls |
+| `table.dense`, `th > button.sort`, `aria-sort` | a dense table; a sortable header, its arrow on the sorted column |
+| `tr[aria-selected="true"]` | the chosen row: a tint and a full outline |
+| `main.workbench > section + aside.inspector` | records left, the selected record's inspector right; stacked below 60rem |
+| `.inspector .sections > details > summary + dl.props` (`dt`, `dd`, `dd.num`, `dd.id`) | the inspector's sections of properties: a label column and values |
+| `kbd` | a key in a hint |
+| `.verdict` (`.label`, `.figure`, `.class`), `.reasons > li` (a label, `.track > .fill`, `.fill.down`, `.num`) | a model's answer on its sheet, and what moved it |
+| `form > .fields > label` (a span, an input or select) | a form of fields, two columns when there is room, its button under them |
+| `.sheet.wide` | a chart or a form as the stage's object, at its own size |
+| `.source` | the muted source line under a chart, a result or a page |
+| `footer.foot > span.made` | the "Made in Hopsable" mark; a page published through Hopsable carries the host's mark and drops this one |
 
 The header is `<header class="band">` in `body`, before `main`, with the app's title and
 controls inside it: it is never replaced with a header of the app's own.

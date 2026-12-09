@@ -111,6 +111,8 @@ skill's `references/` directory):
   with the UI of [references/app_skeleton/](references/app_skeleton/), or its Python `app.py`
   when Python is asked or needed (a worked app in [references/app_example/](references/app_example/)),
   and `hops app deploy`.
+- [references/templates.md](references/templates.md): the three templates a new app starts from
+  (`board`, `predict`, `inspect`), their routes, and the theme link.
 - [references/data.md](references/data.md): reading feature groups (Trino by default), a model or
   a deployment from the app, and Trino from a JavaScript app.
 - [references/look.md](references/look.md): the hops-design tokens and components in the

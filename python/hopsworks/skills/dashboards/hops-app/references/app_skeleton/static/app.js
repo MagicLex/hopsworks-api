@@ -8,6 +8,8 @@ import { getJSON, load, postJSON } from "./hops.js";
 // Chart.js (static/vendor/), styled once by static/chart-theme.js. An agent's reply is
 // Markdown, shown with renderMarkdown (marked and DOMPurify, also in static/vendor/).
 export { getJSON, load, postJSON };
+// A template's view.js (hops-app references/templates.md) imports from this file, so the mode
+// button, the tabs and the motion below run on every page.
 
 export function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -86,6 +88,45 @@ document.addEventListener("click", (event) => {
 });
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", paintMode);
 paintMode();
+
+// A value in words, by its format: "number" (grouped), "percent" (a fraction: 0.42 is 42%),
+// "decimal:<n>", "currency:<ISO code>", "date", or none (the value as it is, a number grouped).
+export function format(value, spec = "") {
+  if (value === null || value === undefined || value === "") return "";
+  const [kind, arg] = String(spec).split(":");
+  const n = Number(value);
+  if (kind === "date") return new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(new Date(value));
+  if (!Number.isFinite(n) || typeof value === "boolean") return String(value);
+  if (kind === "percent") return new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 1 }).format(n);
+  if (kind === "currency") return new Intl.NumberFormat(undefined, { style: "currency", currency: arg || "USD" }).format(n);
+  if (kind === "decimal") return new Intl.NumberFormat(undefined, { minimumFractionDigits: Number(arg) || 0, maximumFractionDigits: Number(arg) || 0 }).format(n);
+  if (typeof value === "string" && !kind) return value;
+  return new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(n);
+}
+
+// A display figure (look.md, .display .figure): the value formatted, its currency sign, decimals
+// and % wrapped in .unit spans, which wear the accent.
+export function figure(element, value, spec = "") {
+  const [kind, arg] = String(spec).split(":");
+  const n = Number(value);
+  element.title = format(value, spec);
+  if (!Number.isFinite(n) || !["percent", "currency", "decimal"].includes(kind)) {
+    element.textContent = element.title;
+    return;
+  }
+  const options = kind === "percent" ? { style: "percent", maximumFractionDigits: 1 }
+    : kind === "currency" ? { style: "currency", currency: arg || "USD" }
+    : { minimumFractionDigits: Number(arg) || 0, maximumFractionDigits: Number(arg) || 0 };
+  const unit = new Set(["currency", "decimal", "fraction", "percentSign"]);
+  element.replaceChildren(...new Intl.NumberFormat(undefined, options).formatToParts(n).map((p) =>
+    unit.has(p.type) ? el("span", "unit", p.value) : document.createTextNode(p.value)));
+}
+
+// A page published through Hopsable carries the host's "Made in Hopsable" mark; the page's own
+// mark in its foot then goes, so there is one.
+if (document.getElementById("hopsable-made")) {
+  for (const mark of document.querySelectorAll(".foot .made")) mark.remove();
+}
 
 // Motion answers an action, never a load: app.css animates only under .acted.
 for (const type of ["pointerdown", "keydown"]) {

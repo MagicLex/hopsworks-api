@@ -34,6 +34,11 @@ Decide in this order, and let the earlier win a conflict:
 
 ### Tokens (hopsworks-front)
 
+An app built in Hopsable takes the same token names with the values of one of five themes, picked
+by purpose or at random: [references/themes.md](references/themes.md). A working tool (many
+records, an inspector, filters across charts) also follows
+[references/complex-ui.md](references/complex-ui.md).
+
 | Token | Light | Dark | Use |
 |---|---|---|---|
 | background | `#ffffff` | `#0b0d10` | the page and every surface |

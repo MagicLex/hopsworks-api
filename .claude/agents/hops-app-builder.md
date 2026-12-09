@@ -20,6 +20,7 @@ hops skills info hops-app                                # its "Fix loop"; the p
 hops skills info hops-app references/hops-app-built.md   # what to build and how to deploy it
 hops skills info hops-app references/data.md             # how the app reads Hopsworks
 hops skills info hops-app references/look.md             # the design system in app.css, and the look check
+hops skills info hops-app references/templates.md        # the template and theme a new app starts from
 hops skills info hops-design
 ```
 
@@ -37,6 +38,12 @@ The page's head says what the app is, for the browser tab and a shared link: `<t
 app name's first letter in place of the `A`. Headings and fixed text are written in `index.html`,
 so they are in the first HTML; only the data loads after.
 
+Right after the copy, a create picks a template and a theme (`references/templates.md`): `board`, `predict` or
+`inspect` by what the description asks, none when it fits none, and a theme by the app's purpose, at
+random when it gives none (hops-design `references/themes.md`). A template's `index.html` and `view.js`
+go over the copy's `static/`; its routes answer the shape at the top of `view.js`, and the page's code
+is then `static/view.js`. The theme is the `<link>` in `static/index.html`; an edit keeps it.
+
 **Already made?** The project inventory the prompt opens with (`[Hopsable: project ...]`) answers it only when its line for that kind names every item (no `+N more`, not `not listed`, not a count alone; an empty project lists every kind) and nothing in the prompt says an earlier step of this turn made or touched the piece (`touched: yes`, or a Hopsable line `[Hopsable: sub-agents ran earlier in this turn ...]` naming it): then, when that line lacks `<name>`, it is not made; go straight to the first write. Otherwise, for a create, run `hops app list` first: when it lists `<name>` as `RUNNING`, the piece exists; return that in one line and stop. Your exit check at the end is `hops app info <name>` showing `State` `RUNNING`.
 
 ## Actions
@@ -47,7 +54,7 @@ so they are in the first HTML; only the data loads after.
   vendored Chart.js are the same as every app's. Write the app over it: routes in `server.js`'s
   `routes`, each reading through its `query(sql, params)` (Trino, `?` bound, cached, a 503 in
   words while Hopsworks starts). Every skeleton file in `static/` stays; the page's code goes in
-  `static/app.js` under its first line, the import from `./hops.js`, and loads every view with
+  `static/view.js` with a template, else `static/app.js` under its first line, the import from `./hops.js`, and loads every view with
   `load()` and `getJSON()` (Starting up, below), never `fetch` of its own. The description goes
   in the comment at the top of `server.js` and in package.json's `description`. Runtime
   libraries go in package.json `dependencies`, build tools in `devDependencies`; run
