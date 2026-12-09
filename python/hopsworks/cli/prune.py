@@ -90,7 +90,7 @@ def parse(kind: str, value: str) -> Named:
 # The one field Hopsworks names a creator by, per kind, compared with the same field of the caller: a full name only
 # where Hopsworks gives nothing else.
 _FIELD = {
-    "app": "username",
+    "app": "email",
     "job": "username",
     "environment": "username",
     "feature group": "email",
@@ -118,7 +118,7 @@ def _creator(kind: str, obj: Any) -> str | None:
     """Who created `obj`, in the field of its kind (`_FIELD`); None when Hopsworks does not say."""
     field = _FIELD[kind]
     if kind == "app":
-        # An app carries its creator's username without a public property.
+        # An app carries its creator's email without a public property (AppsBuilder in hopsworks-ee).
         raw = getattr(obj, "_creator", None)
     elif kind == "model":
         # A model's creator is a link only; its full name is in `user`.
