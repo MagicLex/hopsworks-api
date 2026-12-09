@@ -107,6 +107,7 @@ a pie turns into bars on their own (`hopsNarrow`).
 | `form > .fields > label` (a span, an input or select) | a form of fields, two columns when there is room, its button under them |
 | `.sheet.wide` | a chart or a form as the stage's object, at its own size |
 | `.source` | the muted source line under a chart, a result or a page |
+| `.stage.photo` (`static/img/cover.jpg`), `.foot > .credit` | a photo as the stage's ground, its credit in the foot (images.md) |
 | `footer.foot > span.made` | the "Made in Hopsable" mark; a page published through Hopsable carries the host's mark and drops this one |
 
 The header is `<header class="band">` in `body`, before `main`, with the app's title and

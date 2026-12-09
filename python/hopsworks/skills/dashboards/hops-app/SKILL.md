@@ -113,6 +113,8 @@ skill's `references/` directory):
   and `hops app deploy`.
 - [references/templates.md](references/templates.md): the three templates a new app starts from
   (`board`, `predict`, `inspect`), their routes, and the theme link.
+- [references/images.md](references/images.md): one royalty-free photo on the stage, when the
+  app's subject is a thing a photo shows.
 - [references/data.md](references/data.md): reading feature groups (Trino by default), a model or
   a deployment from the app, and Trino from a JavaScript app.
 - [references/look.md](references/look.md): the hops-design tokens and components in the

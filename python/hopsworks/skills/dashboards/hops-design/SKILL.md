@@ -30,6 +30,10 @@ Decide in this order, and let the earlier win a conflict:
 - A space that needs filling takes a design element computed from the data (a split
   bar, a share bar, chips with initials, small thumbnails of the other objects, a
   chart), never a sentence.
+- A photo only where the subject is a thing a photo shows (a place, a product, food): one,
+  royalty-free, as the stage's ground behind the output, downloaded into the app with its
+  source and licence (hops-app `references/images.md`). Never a stock photo of people,
+  offices or "data".
 - The title names the app once. One line under it at most, eight words or fewer.
 
 ### Tokens (hopsworks-front)
