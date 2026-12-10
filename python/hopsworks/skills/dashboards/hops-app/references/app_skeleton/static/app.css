@@ -298,6 +298,10 @@ body[data-starting] .band::after {
   margin-right: 6px; background: var(--chart-series-1);
 }
 .parts > :nth-child(2) > span::before { background: var(--chart-series-2); }
+/* Three parts or more (hops-design "Three categories or more"): every part in context, and the part
+   the finding names, marked .focus in the bar and in the legend, in focus. */
+.split:has(> :nth-child(3)) > *, .parts:has(> :nth-child(3)) > * > span::before { background: var(--chart-context); }
+.split > .focus, .parts > .focus > span::before { background: var(--chart-focus); }
 /* Who or what the numbers belong to: initials in a chip, a value beside it. */
 .chips { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s4); margin-top: var(--s4); }
 .chip { display: inline-flex; align-items: center; gap: var(--s2); font-size: 0.85rem; color: var(--muted); font-variant-numeric: tabular-nums; }
