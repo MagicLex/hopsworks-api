@@ -28,7 +28,7 @@ Every colour, radius and spacing in the app is one of these variables. A new rul
 | `--radius` | radius | boxes; controls are 8px |
 | `--s1` to `--s6` | spacing | 4, 8, 12, 16, 24, 32px |
 | `--on-accent` | | the label on an accent button |
-| `--paper`, `--paper-text`, `--paper-muted`, `--paper-line` | paper | the output object on its stage |
+| `--paper`, `--paper-text`, `--paper-muted`, `--paper-line` | paper | the output object on the page |
 | `--font`, `--font-head`, `--mono` | font, mono | body; headings and display figures; code and ids |
 
 The theme linked after `app.css` (`static/themes/<theme>.css`, hops-design `references/themes.md`)
@@ -80,23 +80,22 @@ layout needs it.
 | Class | What |
 |---|---|
 | `button.mode` | the mode button, quiet, wherever the layout puts it |
-| `.hero` of two children | two sides, a headline and an object; stacks when narrow |
 | `.display` (`.label`, `.figure` with `.unit` parts) | the headline figure at display size; a `.unit` wears the accent |
 | `.split` of two or more children, then `.parts` | the headline's parts as one bar by share (`style="flex: <value>"`), its legend under it; two parts take the two series colours, three or more take context, and the part the finding names carries `.focus` in both |
 | `.chips` of `.chip` (`.av` initials, a value) | who or what the numbers belong to |
-| `.stage > .sheet`, `.sheet > .end`, `.mark-1` to `.mark-3` | the output as an object on a plain tinted stage (below 40rem the sheet alone, at the page's width); `.sheet.page` reserves a page's height for a page-shaped output; `.end` sits at its bottom; a mark tints a value on it: `.mark-1` the headline value (chart focus), `.mark-2` and `.mark-3` its two parts, in the colours of `.split`; a control that acts on the sheet (a find box, a legend) sits in the stage above it |
+| `.sheet`, `.sheet > .end`, `.mark-1` to `.mark-3` | the output as an object, paper on the page's own ground, never inside a tinted `.stage` (a panel on a fill; `.stage` only as `.stage.photo`); `.sheet.page` reserves a page's height for a page-shaped output; `.end` sits at its bottom; a mark tints a value on it: `.mark-1` the headline value (chart focus), `.mark-2` and `.mark-3` its two parts, in the colours of `.split`; a control that acts on the sheet (a find box, a legend) sits above it |
 | `.thumbs` of `button.thumb` | the other objects, small; `aria-selected` on the open one |
 | `.drop` | a file drop: the primary button, then a drawing or two words |
 | `.badge`, `.badge.accent` | an attribute of a row as a pill |
 | `.share > *` | a row's share of the total (`style="width: <n>%"`) |
 | `tr.clickable`, `aria-selected` | a row that opens something: it gives on a click, the chosen one is a tinted band |
-| `.stats` of `.stat` (`.label`, `.value`) | key figures in one divided row; `.value.accent`, `.value.danger`; as the last part of the hero's headline side, rows that grow toward the stage's foot, up to 5rem each |
+| `.stats` of `.stat` (`.label`, `.value`) | key figures in one divided row; `.value.accent`, `.value.danger` |
 | `.charts` of `figure` (`figcaption` with `.finding` and `.unit`, `.chart > canvas`, `.numbers`, `.source`) | charts side by side, stacked when narrow, height reserved |
 | `.table-wrap > table`, `td.num`, `td.id` | records; numbers right-aligned, tabular; a slight zebra and a row hover; a shade on the side that scrolls |
 | `.bar` (`.track`, `.fill`, `.fill.mid`, `.fill.high`, `.num`) | a score in a row |
 | `.status`, `.status.high` | a dot and a word |
 | `form`, `label`, `input`, `select`, `textarea`, `button`, `button.secondary` | one primary `button` per view, every other action `button.secondary`; each labelled with what it does |
-| `.tabs` of `button.tab`, each with a `[role="tabpanel"]` | views of one page; the selected tab is underlined in the accent |
+| `.tabs` of `button.tab`, each with a `[role="tabpanel"]` | the views of an app with more than one, the lead view first; the selected tab is underlined in the accent |
 | `form.ask` with a `textarea` and a `button` | a question box the width of its container; grows from two lines to a cap |
 | `.loading`, `.empty`, `.error` | first load, no data, a failure in words; `load()` from `hops.js` places them and adds `.retry` |
 | `[aria-busy="true"]` | a list being reloaded, kept and dimmed |
@@ -109,7 +108,7 @@ layout needs it.
 | `kbd` | a key in a hint |
 | `.verdict` (`.label`, `.figure`, `.class`), `.reasons > li` (a label, `.track > .fill`, `.fill.down`, `.num`) | a model's answer on its sheet, and what moved it |
 | `form > .fields > label` (a span, an input or select) | a form of fields, two columns when there is room, its button under them |
-| `.sheet.wide` | a chart or a form as the stage's object, at its own size |
+| `.sheet.wide` | a chart or a form as the output object, at its own size |
 | `.source` | the muted source line under a chart, a result or a page |
 | `.stage.photo` (`static/img/cover.jpg`), `.foot > .credit` | a photo as the stage's ground, its credit in the foot (images.md) |
 | `footer.foot > span.made` | the "Made in Hopsable" mark, quiet muted text right after `main`; hidden while `main` holds only the start's title, description and mode button; a page published through Hopsable carries the host's mark and drops this one |
@@ -137,10 +136,6 @@ app listens for `click` on a tab to load its panel.
 
 A part the skeleton lacks is composed from these tokens and the spacing scale, in `app.css`
 after the skeleton's rules.
-
-A `.hero` whose headline side ends in `.stats` runs them as rows that grow toward the stage's
-foot, up to 5rem each; look reports blank page left under a short headline beside a taller stage
-as a large empty gap.
 
 Motion is in `app.css`: buttons and `.clickable` give on a click, and `.sheet.swap` rises when
 its content is replaced (remove and re-add `swap`). It runs only after the user's first press

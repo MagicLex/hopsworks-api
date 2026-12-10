@@ -2299,7 +2299,7 @@ def test_the_app_skeleton_has_two_modes_its_primitives_and_click_motion():
         "No text for its own sake",
         "never a sentence",
         "never a light box on a dark page",
-        "The stage is a plain tint with no texture.",
+        "No panel on a fill of its own colour",
     ]:
         assert words in design, words
 
@@ -2389,7 +2389,7 @@ def test_apps_get_primitives_and_qualities_not_a_page_frame():
     assert "None of them is a page frame" in look
     assert '<section class="hero">' not in look
     assert "compose the layout from what this app does" in builder
-    assert "no fixed title band and no hero beside a stage by default" in builder
+    assert "no fixed title band, no hero beside a stage and no tinted panel behind a card" in builder
     # The skeleton and the example carry no band; the mode button stands on its own.
     css = (APP / "static" / "app.css").read_text(encoding="utf-8")
     assert not re.search(r"\.band(?![\w-])", css)
@@ -2398,6 +2398,34 @@ def test_apps_get_primitives_and_qualities_not_a_page_frame():
     for base in (APP, APP_EXAMPLE):
         page = (base / "static" / "index.html").read_text(encoding="utf-8")
         assert 'class="band"' not in page and "<header" not in page
+
+
+def test_an_app_splits_its_views_and_sets_no_card_on_a_tinted_panel():
+    # A prod app came out as one long page (stats, a chart card, two charts, a trades table)
+    # with its chart card on a tinted stage, a box on a fill (Lex, 2026-12-10: "its not doing
+    # tabs/pages and it still has that odd background hero thing").
+    references = SKILLS / "dashboards" / "hops-app" / "references"
+    design = " ".join(
+        (SKILLS / "dashboards" / "hops-design" / "SKILL.md").read_text(encoding="utf-8").split()
+    )
+    look = " ".join((references / "look.md").read_text(encoding="utf-8").split())
+    builder = " ".join(
+        (TEMPLATES / "hops-app-builder.md").read_text(encoding="utf-8").split()
+    )
+    assert "**More than one view is split, never stacked.**" in design
+    assert "never stacks every section down one long page" in design
+    assert "each other view as a tab with its panel or a page of its own" in builder
+    assert "never one long page" in builder
+    assert "the hero and every section" not in builder and "the band" not in builder
+    assert "the lead view first" in look
+    # No card on a tinted panel: the sheet sits on the page's own ground.
+    assert "never inside a tinted panel" in design
+    assert "The stage is a plain tint" not in design
+    assert "plain tinted stage" not in look and "`.hero` of two children" not in look
+    assert "never inside a tinted `.stage`" in look
+    assert "hero's headline side" not in look
+    # Dense or stacked bars carry no value labels; the Numbers table holds them.
+    assert "carry no value labels (`hopsLabels: false`)" in design
 
 
 @pytest.mark.parametrize("base", [APP, APP_EXAMPLE])
