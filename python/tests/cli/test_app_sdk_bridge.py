@@ -113,17 +113,23 @@ def _get(url):
 
 
 def _children(pid):
+    """sdk.py processes under `pid` at any depth: `node` may be a wrapper that starts the real node."""
     table = subprocess.run(
-        ["ps", "-A", "-o", "pid=,ppid=,command="],
+        ["ps", "-ww", "-A", "-o", "pid=,ppid=,command="],
         capture_output=True,
         text=True,
         check=True,
     ).stdout
-    return [
-        int(line.split()[0])
-        for line in table.splitlines()
-        if int(line.split()[1]) == pid and "sdk.py" in line
-    ]
+    rows = [line.split(None, 2) for line in table.splitlines()]
+    parent = {int(r[0]): int(r[1]) for r in rows}
+    found = []
+    for r in rows:
+        p = int(r[0])
+        while p in parent and p != pid and p > 1:
+            p = parent[p]
+        if p == pid and int(r[0]) != pid and "sdk.py" in (r[2] if len(r) > 2 else ""):
+            found.append(int(r[0]))
+    return found
 
 
 def _start(tmp_path):
@@ -194,10 +200,14 @@ def test_the_sdk_child_answers_503_in_words_while_down_and_is_started_again_afte
             if not _children(node.pid):
                 break
             time.sleep(0.1)
-        # A call that reaches the server before it has handled the exit fails with the dead child
-        # (a reaped zombie no longer shows as sdk.py); the call after it starts the new child.
-        for _ in range(2):
+        # A call that reaches the server before it has handled the exit fails with the dead child;
+        # a call after it starts the new one.
+        for _ in range(3):
             assert _get(f"http://127.0.0.1:{port}/api/rows")[0] == 503
+            for _ in range(20):
+                if _children(node.pid):
+                    break
+                time.sleep(0.1)
             if _children(node.pid):
                 break
         (second,) = _children(node.pid)
@@ -207,12 +217,13 @@ def test_the_sdk_child_answers_503_in_words_while_down_and_is_started_again_afte
         node.terminate()
         log = node.communicate(timeout=30)[0]
     assert "sdk.py is still logging in" in log, log
-    # The server's exit closed the child's stdin; it ends on its own.
+    # The server's exit closed the child's stdin; it ends on its own. An orphan that exited stays a
+    # zombie where PID 1 reaps nothing (a bare container), so state Z counts as ended.
     for _ in range(100):
-        if (
-            subprocess.run(["ps", "-p", str(second)], capture_output=True).returncode
-            != 0
-        ):
+        state = subprocess.run(
+            ["ps", "-o", "stat=", "-p", str(second)], capture_output=True, text=True
+        ).stdout.strip()
+        if not state or state.startswith("Z"):
             break
         time.sleep(0.1)
     else:
