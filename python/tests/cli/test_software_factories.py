@@ -3089,3 +3089,19 @@ def test_a_new_app_is_written_route_first_with_no_template_and_its_own_icon_colo
     assert "s|#1eb182|$(grep -o -m1 -- '--accent: #" in playbook
     assert "s|themes/warm-stone.css|themes/$T.css|" in playbook
     assert "shuf -n1 -e warm-stone plex-instrument manrope-soft editorial-serif warm-terminal" in playbook
+
+
+def test_the_setup_command_names_and_describes_a_new_app():
+    # The name and description were two model steps of their own (an edit of server.js's comment,
+    # a sed of package.json); the setup command after the copy writes both.
+    root = Path(__file__).resolve().parents[2]
+    playbook = " ".join(
+        (root / "hopsworks/cli/templates/hops-app-builder.md").read_text().split()
+    )
+    assert ".replace(\"App description.\",d)" in playbook
+    assert "name:n,description:d" in playbook
+    assert "neither takes an edit of its own" in playbook
+    start = APP.parent / "trino_js"
+    assert "\nApp description.\n" in (start / "server.js").read_text()
+    package = json.loads((start / "package.json").read_text())
+    assert package["description"] == "App description."

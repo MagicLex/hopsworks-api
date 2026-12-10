@@ -37,11 +37,14 @@ The page's head says what the app is, for the browser tab, a search engine and a
 app name's first letter and the theme's accent (the command below), so the tab shows the app's colour. Headings and fixed text are written in `index.html`,
 so they are in the first HTML; only the data loads after.
 
-Right after the copy, a create picks a theme by the app's purpose, at random when it gives none
-(hops-design `references/themes.md`), and sets it and the icon in one command; an edit keeps both:
+Right after the copy, a create sets the app's name and description and picks a theme by the app's
+purpose, at random when it gives none (hops-design `references/themes.md`), with the icon, in one
+command; an edit keeps all of them. A Python app leaves out the first line (its description is
+`app.py`'s docstring):
 
 ```bash
-cd apps/<name>/static && T=<the theme the request fits, else $(shuf -n1 -e warm-stone plex-instrument manrope-soft editorial-serif warm-terminal)> &&
+cd apps/<name> && node -e 'const fs=require("fs"),[n,d]=process.argv.slice(1),p=JSON.parse(fs.readFileSync("package.json"));fs.writeFileSync("package.json",JSON.stringify({...p,name:n,description:d},null,2)+"\n");fs.writeFileSync("server.js",fs.readFileSync("server.js","utf8").replace("App description.",d))' '<name>' '<the description in one sentence>' &&
+cd static && T=<the theme the request fits, else $(shuf -n1 -e warm-stone plex-instrument manrope-soft editorial-serif warm-terminal)> &&
 sed -i "s|themes/warm-stone.css|themes/$T.css|" index.html &&
 sed -i "s|#1eb182|$(grep -o -m1 -- '--accent: #[0-9a-fA-F]*' themes/$T.css | cut -d' ' -f2)|; s|>A<|><the app name's first letter or digit, else A><|" icon.svg
 ```
@@ -77,8 +80,9 @@ element `render` writes into, never on one whose markup is fixed in `index.html`
   feature group), `vector()`, `predict()` and `chat()` (the start's `sdk.py`; hops-app
   `data.md`, Reading through the SDK from a JavaScript app). Every skeleton file in `static/` stays; the page's code goes in
   `static/app.js` under its first line, the import from `./hops.js`, and loads every view with
-  `load()` and `getJSON()` (Starting up, below), never `fetch` of its own. The description goes
-  in the comment at the top of `server.js` and in package.json's `description`. Runtime
+  `load()` and `getJSON()` (Starting up, below), never `fetch` of its own. The setup command
+  above writes the description into the comment at the top of `server.js` and package.json's
+  `name` and `description`: neither takes an edit of its own. Runtime
   libraries go in package.json `dependencies`, build tools in `devDependencies`; run
   `npm install --no-audit --no-fund` for the live run (the deploy installs the same
   `dependencies` into the app's environment and never uploads `node_modules`). The server
