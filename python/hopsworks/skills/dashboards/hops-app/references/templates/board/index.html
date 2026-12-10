@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Board</title>
+  <meta name="description" content="Board">
+  <link rel="icon" type="image/svg+xml" href="static/icon.svg">
+  <script>
+    if (!location.pathname.endsWith("/")) location.replace(location.pathname + "/" + location.search);
+  </script>
+  <script>
+    try { const t = localStorage.getItem("hops-theme"); if (t) document.documentElement.dataset.theme = t; } catch {}
+  </script>
+  <link rel="stylesheet" href="static/app.css">
+  <link rel="stylesheet" href="static/themes/warm-stone.css">
+  <script src="static/vendor/chart.umd.min.js"></script>
+  <script src="static/chart-theme.js"></script>
+  <script src="static/vendor/marked.umd.js"></script>
+  <script src="static/vendor/purify.min.js"></script>
+  <script type="module" src="static/view.js"></script>
+</head>
+<body>
+  <header class="band">
+    <h1>Board</h1>
+    <label id="filter-wrap" hidden><span id="filter-label">Filter</span> <select id="filter"></select></label>
+    <button class="mode" id="mode" type="button">Dark</button>
+  </header>
+  <main>
+    <section class="hero">
+      <div>
+        <div class="display"><div class="label" id="headline-label">&nbsp;</div><div class="figure" id="headline">&nbsp;</div></div>
+        <div class="split" id="split" role="img"></div>
+        <div class="parts" id="parts"></div>
+        <div class="stats" id="stats"></div>
+      </div>
+      <div class="stage" id="stage">
+        <figure class="sheet wide" id="trend-fig">
+          <figcaption><div class="finding">&nbsp;</div><div class="unit">&nbsp;</div></figcaption>
+          <div class="chart"><canvas id="trend" role="img" aria-label="Trend"></canvas></div>
+          <details class="numbers"><summary>Numbers</summary><div class="table-wrap"></div></details>
+        </figure>
+      </div>
+    </section>
+    <section class="charts">
+      <figure id="breakdown-fig">
+        <figcaption><div class="finding">&nbsp;</div><div class="unit">&nbsp;</div></figcaption>
+        <div class="chart"><canvas id="breakdown" role="img" aria-label="Breakdown"></canvas></div>
+        <details class="numbers"><summary>Numbers</summary><div class="table-wrap"></div></details>
+      </figure>
+    </section>
+    <section>
+      <h2>Records</h2>
+      <div class="toolbar">
+        <span class="count" id="count" role="status"></span>
+        <input type="search" id="search" placeholder="Search" aria-label="Search records">
+        <button class="secondary" id="csv" type="button">Download CSV</button>
+      </div>
+      <div class="table-wrap"><table class="dense" aria-label="Records"><thead id="head"></thead><tbody id="rows"></tbody></table></div>
+    </section>
+    <p class="source" id="source"></p>
+  </main>
+  <footer class="foot"><span class="made">Made in Hopsable</span><span class="credit" id="credit" hidden></span></footer>
+</body>
+</html>
