@@ -9,7 +9,7 @@ serves it from `static/img/`: an app reaches no CDN, and the library forbids hot
 A photo when the app is about a physical subject: a place, a product, food, a trade, travel,
 property, nature. None for a monitoring or operations board, a data or engineering tool, a
 model's metrics, an agent chat, or when the user asked for no images. When in doubt, none: the
-stage's dots already fill the space.
+stage's tint already holds the space.
 
 The query names the subject in two or three plain words (`vineyard rows`, `cargo ship`), never
 "business", "data" or "technology". No photo with a recognisable person, a logo or a brand:
@@ -17,7 +17,7 @@ the licence restricts both.
 
 ## Place it
 
-The `board` and `predict` templates carry the slot: `<div class="stage" id="stage">` and
+The page carries the slot: `<div class="stage" id="stage">` around the sheet and
 `<span class="credit" id="credit" hidden>` in the foot. Then:
 
 ```bash

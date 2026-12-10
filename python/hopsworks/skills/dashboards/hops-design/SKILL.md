@@ -65,7 +65,7 @@ records, an inspector, filters across charts) also follows
   Every colour is a token variable, so one rule serves both modes. An output shown as an
   object (a document page) is paper: white in light, one step above the stage in dark,
   never a light box on a dark page.
-- A texture behind content (the stage's dots, a grid, crosses, rules) is drawn in the
+- The stage is a plain tint with no texture. A texture behind other content (a grid, crosses, rules) is drawn in the
   border token on its own ground, never a literal colour: a faint texture one step off
   the ground in both modes (about 1.25:1), never a line that reads as content.
 - Accent sparingly: one primary button per view, the current selection, a positive

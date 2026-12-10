@@ -2266,8 +2266,8 @@ def test_the_app_skeleton_has_two_modes_a_first_screen_and_click_motion():
     for name, variable in [("paper", "--paper"), ("paper border", "--paper-line")]:
         value = re.search(rf"\| {name} \| `#[0-9a-f]{{6}}` \| `(#[0-9a-f]{{6}})`", design).group(1)
         assert f"{variable}: {value};" in dark[0], name
-    # A texture is the border token on its ground.
-    assert "radial-gradient(var(--line)" in _css_rule(css, ".stage")
+    # The stage is a plain tint: a dotted ground around an empty sheet read as a placeholder.
+    assert "background-image" not in _css_rule(css, ".stage")
 
     # A click answers; a load moves nothing; reduced motion stops all of it.
     assert "transform: scale(0.96)" in _css_rule(css, "button:active")
@@ -2292,7 +2292,7 @@ def test_the_app_skeleton_has_two_modes_a_first_screen_and_click_motion():
         "No text for its own sake",
         "never a sentence",
         "never a light box on a dark page",
-        "A texture behind content",
+        "The stage is a plain tint with no texture.",
     ]:
         assert words in design, words
 
@@ -3052,3 +3052,28 @@ def test_a_snapshot_source_is_written_whole_not_filtered_by_the_window():
         flat = " ".join(text.split())
         assert "a live API" in flat and "snapshot" in flat, where
         assert "after the window ends" in flat or "after `HOPS_END_TIME`" in flat, where
+
+def test_a_new_app_is_written_route_first_with_no_template_and_its_own_icon_colour():
+    # Lex's prod turn 794 (2026-12-10): the board template's page asked for api/board before the
+    # route existed (two 404s), and its view.js ran against a rewritten server and page (two
+    # TypeErrors), all in the Preview; the builder then replaced every template file anyway.
+    root = Path(__file__).resolve().parents[2]
+    playbook = " ".join(
+        (root / "hopsworks/cli/templates/hops-app-builder.md").read_text().split()
+    )
+    agent = " ".join(
+        (root.parent / ".claude/agents/hops-app-builder.md").read_text().split()
+    )
+    assert playbook == agent
+    assert not (APP.parent / "templates").exists()
+    assert not (APP.parent / "templates.md").exists()
+    assert "templates.md" not in playbook and "view.js" not in playbook
+    order = playbook[playbook.index("Write in an order where every saved state runs") :]
+    assert (
+        order.index("`server.js`")
+        < order.index("`static/app.js`")
+        < order.index("`static/index.html`")
+    )
+    assert "A page never asks for a route that does not answer yet." in order
+    assert "s|#1eb182|$(grep -o -m1 -- '--accent: #" in playbook
+    assert "s|themes/warm-stone.css|themes/$T.css|" in playbook
