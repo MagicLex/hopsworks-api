@@ -3199,3 +3199,13 @@ def test_the_builder_reads_before_its_first_write_in_one_step_under_the_clip():
     assert "in one command (`cat >> static/app.js <<'JS'`)" in flat
     assert "the line `const routes = {};` is replaced by the filled object" in flat
     assert (APP.parent / "trino_js" / "server.js").read_text().count("\nconst routes = {};\n") == 1
+
+
+def test_the_first_result_delegation_shows_the_build_steps():
+    # The main agent wrote a stepless plan.md and delegated the Draft (prod turn 820, 2026-12-10):
+    # the steps panel showed nothing for the whole build.
+    root = Path(__file__).resolve().parents[2]
+    playbook = " ".join((root / "hopsworks/cli/templates/hops-piece-first-result.md").read_text().split())
+    command = " ".join((root.parent / ".claude/commands/hops-piece-first-result.md").read_text().split())
+    assert playbook == command
+    assert "The message that delegates the Draft to the builder also calls `set_plan` with the build's steps" in playbook
