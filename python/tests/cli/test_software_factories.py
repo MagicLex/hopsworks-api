@@ -3091,17 +3091,42 @@ def test_a_new_app_is_written_route_first_with_no_template_and_its_own_icon_colo
     assert "shuf -n1 -e warm-stone plex-instrument manrope-soft editorial-serif warm-terminal" in playbook
 
 
-def test_the_setup_command_names_and_describes_a_new_app():
+def test_the_setup_command_names_and_describes_a_new_app(tmp_path):
     # The name and description were two model steps of their own (an edit of server.js's comment,
-    # a sed of package.json); the setup command after the copy writes both.
+    # a sed of package.json); the setup command after the copy writes both. The description goes in
+    # on a quoted heredoc, so an apostrophe cannot break the shell's quoting.
     root = Path(__file__).resolve().parents[2]
-    playbook = " ".join(
-        (root / "hopsworks/cli/templates/hops-app-builder.md").read_text().split()
-    )
-    assert ".replace(\"App description.\",d)" in playbook
-    assert "name:n,description:d" in playbook
-    assert "neither takes an edit of its own" in playbook
+    text = (root / "hopsworks/cli/templates/hops-app-builder.md").read_text()
+    command = text[text.index("```bash\ncd apps/<name> &&\n") + len("```bash\n") :]
+    command = command[: command.index("```")].splitlines()
+    assert command[0] == "cd apps/<name> &&"
+    assert command[1].startswith("node -e '") and command[1].endswith("'<name>' <<'DESC' &&")
+    assert "replace(\"App description.\",()=>d)" in command[1]
+    assert command[2] == "<the description in one sentence>" and command[3] == "DESC"
+    assert command[4].startswith("cd static && T=")
+    flat = " ".join(text.split())
+    assert "A Python app leaves out the `node -e` line and the two lines after it" in flat
+    assert "neither takes an edit of its own" in flat
     start = APP.parent / "trino_js"
     assert "\nApp description.\n" in (start / "server.js").read_text()
-    package = json.loads((start / "package.json").read_text())
-    assert package["description"] == "App description."
+    assert json.loads((start / "package.json").read_text())["description"] == "App description."
+
+    # The Python form (the node -e line and its heredoc left out) still sets the theme and the icon.
+    app = tmp_path / "apps" / "churn-lookup"
+    shutil.copytree(APP, app)
+    python_form = "\n".join([command[0]] + command[4:])
+    python_form = (
+        python_form.replace("<name>", "churn-lookup")
+        .replace(
+            "<the theme the request fits, else $(shuf -n1 -e warm-stone plex-instrument manrope-soft editorial-serif warm-terminal)>",
+            "editorial-serif",
+        )
+        .replace("<the app name's first letter or digit, else A>", "C")
+    )
+    # The sandbox has GNU sed; BSD sed (macOS) takes the in-place suffix as its own argument.
+    if subprocess.run(["sed", "--version"], capture_output=True).returncode != 0:
+        python_form = python_form.replace("sed -i ", "sed -i '' ")
+    run = subprocess.run(["bash", "-c", python_form], cwd=tmp_path, capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    assert "themes/editorial-serif.css" in (app / "static" / "index.html").read_text()
+    assert ">C<" in (app / "static" / "icon.svg").read_text()

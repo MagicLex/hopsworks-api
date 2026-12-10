@@ -39,11 +39,14 @@ so they are in the first HTML; only the data loads after.
 
 Right after the copy, a create sets the app's name and description and picks a theme by the app's
 purpose, at random when it gives none (hops-design `references/themes.md`), with the icon, in one
-command; an edit keeps all of them. A Python app leaves out the first line (its description is
-`app.py`'s docstring):
+command; an edit keeps all of them. A Python app leaves out the `node -e` line and the two lines
+after it (its description is `app.py`'s docstring):
 
 ```bash
-cd apps/<name> && node -e 'const fs=require("fs"),[n,d]=process.argv.slice(1),p=JSON.parse(fs.readFileSync("package.json"));fs.writeFileSync("package.json",JSON.stringify({...p,name:n,description:d},null,2)+"\n");fs.writeFileSync("server.js",fs.readFileSync("server.js","utf8").replace("App description.",d))' '<name>' '<the description in one sentence>' &&
+cd apps/<name> &&
+node -e 'const fs=require("fs"),n=process.argv[1],d=fs.readFileSync(0,"utf8").trim(),p=JSON.parse(fs.readFileSync("package.json"));fs.writeFileSync("package.json",JSON.stringify({...p,name:n,description:d},null,2)+"\n");fs.writeFileSync("server.js",fs.readFileSync("server.js","utf8").replace("App description.",()=>d))' '<name>' <<'DESC' &&
+<the description in one sentence>
+DESC
 cd static && T=<the theme the request fits, else $(shuf -n1 -e warm-stone plex-instrument manrope-soft editorial-serif warm-terminal)> &&
 sed -i "s|themes/warm-stone.css|themes/$T.css|" index.html &&
 sed -i "s|#1eb182|$(grep -o -m1 -- '--accent: #[0-9a-fA-F]*' themes/$T.css | cut -d' ' -f2)|; s|>A<|><the app name's first letter or digit, else A><|" icon.svg
