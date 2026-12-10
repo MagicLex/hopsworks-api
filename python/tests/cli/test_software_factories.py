@@ -3101,7 +3101,8 @@ def test_the_setup_command_names_and_describes_a_new_app(tmp_path):
     command = text[text.index("```bash\nR=$(hops skills info hops-app references/data.md") + len("```bash\n") :]
     command = command[: command.index("```")].splitlines()
     assert command[0].endswith('[ -n "$R" ] && [ ! -e apps/<name> ] && mkdir -p apps &&')
-    assert command[1].startswith('if [ -d "$HOPS_APP_START" ]; then cp -r "$HOPS_APP_START" apps/<name>; else')
+    # The contents, never the folder: copied into an existing apps/<name>, the folder would nest as app-start/.
+    assert command[1].startswith('if [ -d "$HOPS_APP_START" ]; then mkdir apps/<name> && cp -r "$HOPS_APP_START/." apps/<name>/; else')
     assert "npm install" in command[1] and command[1].endswith("fi &&")
     assert command[2] == "cd apps/<name> &&"
     assert command[3].startswith("node -e '") and command[3].endswith("'<name>' <<'DESC' &&")

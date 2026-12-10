@@ -55,7 +55,7 @@ docstring):
 
 ```bash
 R=$(hops skills info hops-app references/data.md | sed -n '2s|^# \(.*\)/data\.md$|\1|p') && [ -n "$R" ] && [ ! -e apps/<name> ] && mkdir -p apps &&
-if [ -d "$HOPS_APP_START" ]; then cp -r "$HOPS_APP_START" apps/<name>; else mkdir apps/<name> && cp -r "$R/trino_js/." "$R/app_skeleton/static" apps/<name>/ && (cd apps/<name> && npm install --no-audit --no-fund --loglevel=error); fi &&
+if [ -d "$HOPS_APP_START" ]; then mkdir apps/<name> && cp -r "$HOPS_APP_START/." apps/<name>/; else mkdir apps/<name> && cp -r "$R/trino_js/." "$R/app_skeleton/static" apps/<name>/ && (cd apps/<name> && npm install --no-audit --no-fund --loglevel=error); fi &&
 cd apps/<name> &&
 node -e 'const fs=require("fs"),n=process.argv[1],d=fs.readFileSync(0,"utf8").trim(),p=JSON.parse(fs.readFileSync("package.json"));fs.writeFileSync("package.json",JSON.stringify({...p,name:n,description:d},null,2)+"\n");fs.writeFileSync("server.js",fs.readFileSync("server.js","utf8").replace("App description.",()=>d))' '<name>' <<'DESC' &&
 <the description in one sentence>
