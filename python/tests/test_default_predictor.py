@@ -940,6 +940,36 @@ class TestNoLookup:
         assert list(kwargs["untransformed_features"].columns) == ["cc_num", "amount"]
         assert "amount_scaled" in kwargs["transformed_features"].columns
 
+    def test_feature_view_without_model_dependent_transformation(self, pod_env):
+        # transform() hands back its input when there is nothing to apply.
+        fv = FakeFeatureView(logging_enabled=True)
+        fv.transform = lambda frame, **kwargs: frame
+        schema = _schema(
+            serving_keys=[],
+            passed_features=[
+                {"name": "cc_num", "type": "bigint"},
+                {"name": "amount", "type": "double"},
+            ],
+        )
+        signature = {
+            "input_schema": {
+                "columnar_schema": [
+                    {"name": "cc_num", "type": "int64"},
+                    {"name": "amount", "type": "float64"},
+                ]
+            }
+        }
+        predictor = dp.DefaultPredict(
+            FakeDeployment(schema, fv, FakeModel(signature)), async_logger=object()
+        )
+
+        assert predictor.predict_blocking([{"cc_num": 1, "amount": 2.0}]) == [1]
+        assert predictor._log_worker._wait(5)
+        args, kwargs = fv.log_calls[0]
+        assert list(args[0].columns) == ["cc_num", "amount"]
+        assert kwargs["untransformed_features"] is None
+        assert kwargs["transformed_features"] is None
+
     def test_model_without_feature_view_predicts_on_passed_features(self, pod_env):
         schema = DeploymentSchema(
             passed_features=[
@@ -1631,3 +1661,56 @@ def test_close_leaves_the_commit_job_trigger_behind_at_the_budget(monkeypatch):
     assert predictor.close(timeout=0.05) is True
     assert time.monotonic() - started < 0.3
     assert asked.wait(1)
+
+
+class ViewWithoutModelDependentTransformations(FakeFeatureView):
+    """The real hsfs transform of a view with no model-dependent transformations."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        from hsfs.core.vector_server import VectorServer
+
+        self._vector_server = VectorServer(feature_store_id=1)
+        self._vector_server._serving_initialized = True
+
+    def transform(self, frame, **kwargs):
+        self.transform_calls.append(frame)
+        return self._vector_server._transform(frame, **kwargs)
+
+
+class TestNoLookupWithoutTransformations:
+    def test_all_features_passed_predicts_when_transform_returns_its_input(
+        self, pod_env
+    ):
+        fv = ViewWithoutModelDependentTransformations(logging_enabled=True)
+        schema = _schema(
+            serving_keys=[],
+            passed_features=[
+                {"name": "cc_num", "type": "bigint"},
+                {"name": "amount", "type": "double"},
+            ],
+        )
+        model = FakeModel(
+            {
+                "input_schema": {
+                    "columnar_schema": [
+                        {"name": "amount", "type": "float64"},
+                        {"name": "cc_num", "type": "int64"},
+                    ]
+                }
+            }
+        )
+        predictor = dp.DefaultPredict(
+            FakeDeployment(schema, fv, model), async_logger=object()
+        )
+
+        result = predictor.predict_blocking([{"cc_num": 1, "amount": 2.0}])
+
+        assert result == [1]
+        assert fv.lookup_calls == []
+        assert list(fv.transform_calls[0].columns) == ["cc_num", "amount"]
+        assert predictor._log_worker._wait(5)
+        _, kwargs = fv.log_calls[0]
+        # Nothing was transformed, so the log carries the passed frame alone.
+        assert kwargs["untransformed_features"] is None
+        assert kwargs["transformed_features"] is None
