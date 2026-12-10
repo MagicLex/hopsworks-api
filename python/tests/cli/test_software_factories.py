@@ -3183,3 +3183,9 @@ def test_the_builder_reads_before_its_first_write_in_one_step_under_the_clip():
     for helper in ("el(tag, className, text)", "format(value, spec", "figure(element, value, spec"):
         assert "export function " + helper in page
     assert "export { getJSON, load, postJSON };" in page
+    assert "renderMarkdown(element, text)" in flat and "export function renderMarkdown(element, text)" in page
+    assert page.splitlines()[0] == 'import { getJSON, load, postJSON } from "./hops.js";'
+    # A sim builder read "imports from ./app.js" as an import to write, guessed ./hops.js and the page
+    # threw "format is not a function": the code goes in app.js, where the helpers already are.
+    assert "The page's code is appended at the end of `static/app.js`, with no import of its own" in flat
+    assert "imports from `./app.js`" not in flat
