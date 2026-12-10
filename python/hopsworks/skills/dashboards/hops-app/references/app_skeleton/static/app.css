@@ -443,13 +443,13 @@ kbd {
 /* On a phone the key figures sit two by two, each value whole: four never break 3 + 1. */
 @media (max-width: 40rem) { .hero .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 /* Beside the stage, the headline side is as tall as the stage, and stats that end it run as rows
-   (label left, value right) that grow, up to 5rem each, to the stage's foot: no blank page under
-   a short headline beside a chart's sheet. */
+   (label left, value right) that share the height left down to the stage's foot: no blank page
+   under a short headline beside a chart's sheet, and no rows past the stage's foot. */
 @media (min-width: 60.0625rem) {
   .hero > :not(.stage) { align-self: stretch; display: flex; flex-direction: column; }
   .hero > :not(.stage) > .stats:last-child {
-    flex: 1; align-content: end; margin-left: 0;
-    grid-template-columns: minmax(0, 1fr); grid-auto-rows: minmax(auto, 5rem);
+    flex: 1; align-content: stretch; margin: var(--s5) 0 0;
+    grid-template-columns: minmax(0, 1fr);
   }
   .hero > :not(.stage) > .stats:last-child .stat {
     display: flex; justify-content: space-between; align-items: center; gap: var(--s4);
