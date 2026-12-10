@@ -1,0 +1,104 @@
+# Building an ontology system: documents
+
+Part of [the build](README.md), which says how a phase starts and ends; the variables of [Before the first phase](README.md#before-the-first-phase) are set.
+
+## documents
+
+Without `requirements.documents` there is nothing to do: set the phase `skipped`.
+A system that gains documents later runs this phase then.
+
+The `<slug>-documents` job reads the files of `ontology.yaml`'s `documents` entries through the dataset API, as the member who runs it:
+
+- **Which files.** An entry is a directory, read with its subdirectories, or one file; `include` and `exclude` are shell patterns matched against a file's path below the entry's directory, where `*` also matches `/`, and a file two entries cover belongs to the one with the longer path.
+  It reads PDF (each page's text layer), DOCX (headings, paragraphs, lists and tables; not headers, footers or text boxes), XLSX (each sheet a table under its first non-empty row), Markdown and plain text (`.pdf`, `.docx`, `.xlsx`, `.md`, `.markdown`, `.txt`), and leaves out every other file.
+  A file over 64 MB, an encrypted PDF or one its parser cannot read is that document's error.
+- **What changed.** A later run reads only a new or changed file, by its size and modification time, or by the content hash of the index feature group that a files ingestion or a SharePoint sync keeps for its directory; a file gone from every entry loses its passages.
+- **Passages.** Each file is split along its headings, paragraphs and tables into passages of at most 1,000 characters, within one PDF page or sheet, a table's rows with its header row repeated.
+  Before a passage is stored, e-mail addresses of persons, phone numbers with a country code and Swedish mobile numbers, Swedish personal and coordination numbers, US social security numbers, payment card numbers and IBANs are replaced by `[<kind>]`; an address that names a function, such as `registrator@` or `info@`, is kept, and an entry's `role_addresses`, such as `[planering, lager]`, adds words such an address may be made of, compared without case and with å, ä and ö as a, a and o; names and street addresses are not found.
+  A change of `role_addresses` applies to its entry's files as they are next read: a file already read keeps its passages until it changes.
+  The passages are embedded with the system's embedding model and written into the online feature group `<slug_>_passages`, version 1, with an embedding index of the system's dimension, beside `<slug_>_documents`, one row per file, and `<slug_>_document_pages`, one row per page without text; a long slug is cut as the entity groups' is, and the job records the three names under `documents.writes` in `system.yaml`.
+- **Pages without text.** A PDF page with fewer than 40 characters of text that draws an image, such as a scan, is recorded as skipped.
+  With `scan: true` on its entry, the job renders it and the vision model, `llm.vision_model` or else `llm`'s model on the LLM's endpoint, transcribes it: one model call a page, about 2,600 input tokens and 10 to 14 s, at most 200 pages a run (`--scan-pages`), the rest on the next run.
+  A page scanned once is never sent again while its content is unchanged, also when the file changes elsewhere; a failed page is tried again by the next run, three times in all; turning `scan` off keeps what was scanned.
+  A member asks for a scan of one document from the app's **Documents** page or with `hops ontology documents scan <slug> <document>`, which the next run does.
+- **What the documents state.** Then the job extracts, by each document's kinds, what it states into the graph, with the strong model (`llm`): from a glossary, terms with their definitions and synonyms, acronyms, and from a data dictionary, read in code with no model call, the descriptions of the system's tables and columns; from a guide, processes with their steps, the roles that perform them and the systems they use, and business rules; from either, the terms' `IS_A`, `PART_OF` and named `RELATED_TO` relationships.
+  A relation makes no term: it is kept only when each end is a term of the ontology or one a document defines, and is counted under `relation:` and its end's reason otherwise, such as `relation: a term no document defines`.
+  Each statement carries a citation, its passage and the quote, and is `extracted` until a member certifies or rejects it; a document is extracted again only when its content, its scanned pages or its kinds change, or when an upgrade of the app changed what it extracts.
+  What the new rules no longer state then goes if it is still `extracted`; what a member certified, rejected or edited stays.
+  The chat answers from the statements at once ([verify](compile-verify.md#verify)).
+- **What is a term.** A term is a word of the organisation's own vocabulary that a document defines.
+  Decided in code: a name of one or two characters is never a term; a row of a code list or an enumeration that says no more than its label is a code value, kept as a code of the term the list's heading or sheet names and left out when it names none; a table's or a column's name is the data dictionary's business, and so are a name that holds one (in backticks, with an underscore, or as `table.column`), a term whose defining sentence begins with one, and a table whose rows name the system's columns as `table.column`, which describes those columns; an abbreviation by itself is an acronym, and a synonym of the term its expansion names; a definition that only repeats the term's name, a synonym, a translation or its abbreviation in brackets is no definition, and such a term only adds its synonyms to a term it names; a column's name is no code of a term, nor is the term's own abbreviation when it has a definition.
+  Judged by the model: a word any reader of business text understands, such as project or key, makes no new term, and neither does a label of the document's own notation, a value listed inside a sentence, or a phrase that describes a column or a quantity.
+  A term's definition is the document's whole sentence that defines it, or an entry's text without its name; the extraction asks the model with temperature 0 and a fixed seed where it accepts them, which narrows the differences between runs without removing them.
+  When it names a term the ontology already has, by name, synonym or a translation the document gives, that term gets the document's definition and stays under **Terms from data**.
+  A match by meaning holds only when every word of one of the document's names for the term is a word of one of the ontology term's names, as Order line names Sales Order Line.
+  Each term of a document that matches a term adds its own definition, and the term shows first the one a member certified, then the one that matched by name.
+  The app's **Glossary** view holds the terms a document makes and those a member wrote, edited or certified, or whose addition from a document a member certified; every other term compile made for a table stays under **Terms from data**, whatever a document adds to it.
+  A document extracted again states its terms afresh: the terms an older extraction made do not keep themselves.
+  The report counts what was not made a term by its reason under `extraction.refused` (`code value`, `identifier`, `abbreviation`, `no definition`, `generic word`), with `extraction.refused_examples`.
+- **Language.** What a document states is kept in the document's language and in its own words, the language its entry's `language` names or else the one most of its text is in.
+  The descriptions compile generates are written in the system's language: `language` at the top level of `ontology.yaml`, an ISO 639-1 code, else the language most of the glossary and guide passages are in, which the first documents run records once and reports as `extraction.language`.
+  The names of the terms compile makes for tables, and the semantic project's metric descriptions, are not translated.
+- **Its leases.** The reading and the embedding hold a lease of their own, so a documents run started while another runs fails at once; the extraction takes the ontology's writer, as compile does, and waits up to 15 minutes for a job that holds it.
+- **Compile.** When the extraction changed what compile reads, a term, a description or a synonym, and semantic compilation is on, the job starts `<slug>-compile` as it ends, so the semantic project takes the documents' descriptions; its report's `compile` says `started`, `already active` (a compile run waiting for the writer compiles what the documents published), `not needed`, `switched off`, or `not started: <why>`.
+
+1. **The job.** Create `<slug>-documents` with the sources phase's block, its list of names `["documents"]`, and schedule it by `requirements.ingest_cadence`, half an hour after ingest:
+
+   | Cadence | `<slug>-documents` |
+   | --- | --- |
+   | `daily` | `0 30 2 * * ?` |
+   | `weekly` | `0 30 2 ? * MON` |
+   | `on_demand` | no schedule |
+
+2. **Wait for compile.** The compile run that ingest started must end first (`hops job history $SLUG-compile` shows it): the extraction matches each document's terms with the terms compile wrote, and takes the ontology's writer, which a running compile holds.
+3. **The first run.** Say how long it will take, from the estimate `reqs` recorded, then run it and read its run report, which the job writes to `documents/runs/<UTC time>-<execution id>.json` in this directory, with `embed_estimate`, the passages it embedded and how long that took at the same rates (`measured_seconds`), beside what it extracted and whether it started compile:
+
+   ```python
+   import json
+   from pathlib import Path
+
+   import hopsworks
+
+   SLUG = "<slug>"
+   job = hopsworks.login().get_job_api().get_job(f"{SLUG}-documents")
+   execution = job.run(await_termination=True)
+   reports = sorted(Path("documents/runs").glob(f"*-{execution.id}.json"))
+   if not reports:
+       _, err = execution.download_logs()
+       raise SystemExit(f"{execution.final_status}, no run report:\n{open(err).read()[-3000:]}")
+   report = json.loads(reports[-1].read_text())
+   for failure in report["failures"] + (report.get("extraction") or {}).get("failed", []):
+       print("FAILED", failure["path"], failure["error"])
+   if report["refused"]:
+       print("REFUSED", report["refused"])
+   print(execution.final_status, reports[-1].name, {k: v for k, v in report.items() if k not in ("failures", "changed")})
+   ```
+
+   A run fails when a document failed to be read or extracted, an entry could not be listed, or the vision model was refused; the job still writes the passages of every other document.
+   A failed document's error says why, such as a file over 64 MB or an encrypted PDF: a file the parser cannot read is read again once it changes, and one that could not be downloaded, embedded or written is tried again by the next run.
+   A refusal is `pages without text are not scanned: this model does not read images (<the provider's answer>). Set llm.vision_model in ontology.yaml to a model that reads images (now <model>).`: tell the user to set **Vision model, for scanned pages** in the factory to a model on the LLM's endpoint that reads images, such as `openai/gpt-5.4` on the gateway, or to turn the entry's scan off; the pages stay skipped until then, and a run after the change scans only them.
+   `hops job run <slug>-documents --wait --args "--config <SYSTEM_DIR>/ontology.yaml --scan <path>"` scans one document's pages whatever its entry says.
+   The extraction makes one model call per section of up to 6,000 characters, at most 200 a run (`--extract-calls`), and leaves the documents past that, listed in `extraction.waiting`, for the next run.
+4. **Check.** The run's final status is `SUCCEEDED`; its report has no `failures`, no `refused` and no `extraction.failed`; `extraction.documents` counts the documents that were read; and `documents.writes` in `system.yaml` names `<slug_>_documents`, `<slug_>_passages` and `<slug_>_document_pages` at version 1.
+   Each failure, or the refusal, sets the phase `unmet` with its words.
+   `compile` in the report decides what the compile phase waits for.
+
+Record, besides `writes`, which the job keeps in the same block, and the job in `features.pipelines`:
+
+```yaml
+features:
+  pipelines:
+    - {name: documents, job: {name: <slug>-documents, schedule: "0 30 2 * * ?", creator: <username>}}
+documents: {status: met, files: <documents>, read: <read>, passages: <passages_written>, pages_skipped: <n>, pages_scanned: <n>, embed_estimate: {passages: <n>, seconds: <n>, measured_seconds: <n>}, extracted: <extraction.documents>, calls: <extraction.calls>, items: <extraction.items>, compile: <compile>, seconds: <sum of seconds>, report: documents/runs/<name>.json}
+```
+
+### Large document sets
+
+- **OpenSearch's memory, not the job, bounds them.** The passages are rows of an embedding index in the cluster's OpenSearch, which every project's indexes share: 100,000 passages of 768 dimensions take about 1 GB of its disk and 290 MB of its k-NN memory.
+  On OpenSearch's default memory, 4000Mi, a load of 100,000 such passages was stopped at about 34,000 as OpenSearch neared its limit, and OpenSearch keeps that memory until it restarts.
+  The job cannot see or change how much is left: before a first run of more than about 30,000 passages, ask a cluster administrator to give OpenSearch more memory.
+- **The first run of a large document set takes tens of minutes.** At a passage per 720 bytes, a megabyte of Markdown is about 1,400 passages, which the job embeds on CPU in about a quarter of an hour before the extraction begins, and the extraction holds the ontology's writer for as long as its model calls take: a compile or a reset started meanwhile waits up to 15 minutes before it fails, and the app refuses an edit after 10 seconds.
+  The data dictionary's sections are read in code, so its size adds no model call.
+- **Who reads passages and quotes.** Data owners and Data scientists search `<slug_>_passages` and see each statement's quote and place in the app and in `hops ontology documents items`; a Feature store restricted member searches it only once the feature group is granted to them, and an Observer never.
+  Observers and Feature store restricted members see each statement with its document and a link to the file, and no quote; the project's copy of the graph holds the statements without their quotes and passages.
+  A chat answer cites passages to whoever asks, a Data owner or a Data scientist, since the chat searches as the member who runs the app, and a turn's stored citations are read back by the member who asked it alone.
