@@ -3076,11 +3076,15 @@ def test_a_new_app_is_written_route_first_with_no_template_and_its_own_icon_colo
     assert not (APP.parent / "templates.md").exists()
     assert "templates.md" not in playbook and "view.js" not in playbook
     order = playbook[playbook.index("Write in an order where every saved state runs") :]
+    # Prod turn 820 (2026-12-10): with the route first, the builder made its server code, a 24 MB
+    # vendor copy and a test PDF before index.html, and the Preview showed the blank frame for 342 s.
     assert (
-        order.index("`server.js`")
-        < order.index("`static/index.html`")
+        order.index("`static/index.html`")
+        < order.index("`server.js`")
         < order.index("`static/app.js`")
     )
+    assert "The first write is `index.html`" in order
+    assert "Library installs, vendored files, server code and test inputs all come after it." in order
     assert "A page never asks for a route that does not answer yet." in order
     assert "Write the whole app in one shot" in order
     assert "Look checks that the app does not break, not how it looks" in playbook
