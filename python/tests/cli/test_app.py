@@ -2588,3 +2588,20 @@ def test_app_info_shows_no_mark_without_unpublished_changes(mock_project):
     assert body["update_available"] is False
     assert body["draft"] is None
     assert body["app_files_sha256"] == "a" * 64
+
+
+def test_deploy_copies_through_the_mount_only_the_files_that_differ(tmp_path):
+    source, target = tmp_path / "app.py", tmp_path / "remote.py"
+    source.write_bytes(b"x" * (3 << 20))
+
+    assert app_commands._copy_if_changed(str(source), str(target))
+    assert target.read_bytes() == source.read_bytes()
+    stamp = target.stat().st_mtime_ns
+    assert not app_commands._copy_if_changed(str(source), str(target))
+    assert target.stat().st_mtime_ns == stamp
+
+    source.write_bytes(b"x" * (3 << 20) + b"y")
+    assert app_commands._copy_if_changed(str(source), str(target))
+    source.write_bytes(b"x" * (2 << 20) + b"z" + b"x" * ((1 << 20) - 1))
+    assert app_commands._copy_if_changed(str(source), str(target))
+    assert target.read_bytes() == source.read_bytes()
