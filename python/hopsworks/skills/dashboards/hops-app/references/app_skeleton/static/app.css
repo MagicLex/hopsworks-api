@@ -443,15 +443,15 @@ kbd {
 /* On a phone the key figures sit two by two, each value whole: four never break 3 + 1. */
 @media (max-width: 40rem) { .hero .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 /* Beside the stage, the headline side is as tall as the stage, and stats that end it run as rows
-   (label left, value right) that share the height left down to the stage's foot: no blank page
-   under a short headline beside a chart's sheet, and no rows past the stage's foot. */
+   (label left, value right) that grow into the height left, up to 5rem each: no blank page under
+   a short headline beside a chart's sheet. Beside a taller stage (a long page) the rest stays
+   under the rows, where look reports it. */
 @media (min-width: 60.0625rem) {
   .hero > :not(.stage) { align-self: stretch; display: flex; flex-direction: column; }
-  .hero > :not(.stage) > .stats:last-child {
-    flex: 1; align-content: stretch; margin: var(--s5) 0 0;
-    grid-template-columns: minmax(0, 1fr);
-  }
+  .hero > :not(.stage) > .stats:last-child { display: contents; }
+  .hero > :not(.stage) > .stats:last-child > :first-child { margin-top: var(--s5); }
   .hero > :not(.stage) > .stats:last-child .stat {
+    flex: 1 1 auto; max-height: 5rem;
     display: flex; justify-content: space-between; align-items: center; gap: var(--s4);
     padding: var(--s2) 0; box-shadow: 0 -1px 0 var(--line);
   }

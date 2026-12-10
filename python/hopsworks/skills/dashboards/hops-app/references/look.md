@@ -86,7 +86,7 @@ a pie turns into bars on their own (`hopsNarrow`).
 | `.badge`, `.badge.accent` | an attribute of a row as a pill |
 | `.share > *` | a row's share of the total (`style="width: <n>%"`) |
 | `tr.clickable`, `aria-selected` | a row that opens something: it gives on a click, the chosen one is a tinted band |
-| `.stats` of `.stat` (`.label`, `.value`) | key figures in one divided row; `.value.accent`, `.value.danger`; as the last part of the hero's headline side, rows down to the stage's foot |
+| `.stats` of `.stat` (`.label`, `.value`) | key figures in one divided row; `.value.accent`, `.value.danger`; as the last part of the hero's headline side, rows that grow toward the stage's foot, up to 5rem each |
 | `.charts` of `figure` (`figcaption` with `.finding` and `.unit`, `.chart > canvas`, `.numbers`, `.source`) | charts side by side, stacked when narrow, height reserved |
 | `.table-wrap > table`, `td.num`, `td.id` | records; numbers right-aligned, tabular; a slight zebra and a row hover; a shade on the side that scrolls |
 | `.bar` (`.track`, `.fill`, `.fill.mid`, `.fill.high`, `.num`) | a score in a row |
@@ -138,8 +138,8 @@ A part the skeleton lacks is composed from these tokens and the spacing scale, i
 after the skeleton's rules.
 
 The first screen of an app with a result to show. The key stats are the headline side's last
-part, never a row under the hero: beside a taller stage they run as rows down to its foot, and
-look reports blank page under the headline as a large empty gap.
+part, never a row under the hero: beside a taller stage they run as rows that grow toward its
+foot, up to 5rem each, and look reports blank page left under the headline as a large empty gap.
 
 ```html
 <section class="hero">

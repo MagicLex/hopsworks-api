@@ -32,7 +32,7 @@ Decide in this order, and let the earlier win a conflict:
 - The headline side is never emptier than the visual beside it: under the figure go its
   parts (`.split`), the key stats or the chips, never blank page. The key stats go on the
   headline side, last, never in a row under the hero: beside a taller stage the skeleton runs
-  them as rows down to the stage's foot.
+  them as rows that grow toward the stage's foot, up to 5rem each.
 - The output is an object, not a description of one: the invoice as a page, the
   prediction as a card, the answer as a message, drawn on a tinted stage. It is the
   visual centre of the first screen.
