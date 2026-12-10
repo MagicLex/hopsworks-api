@@ -3082,6 +3082,9 @@ def test_a_new_app_is_written_route_first_with_no_template_and_its_own_icon_colo
         < order.index("`static/app.js`")
     )
     assert "A page never asks for a route that does not answer yet." in order
-    assert "first for the hero alone" in order
+    assert "Write the whole app in one shot" in order
+    assert "Look checks that the app does not break, not how it looks" in playbook
+    page = (APP / "static" / "index.html").read_text()
+    assert '<meta property="og:title"' in page and '<meta property="og:description"' in page
     assert "s|#1eb182|$(grep -o -m1 -- '--accent: #" in playbook
     assert "s|themes/warm-stone.css|themes/$T.css|" in playbook

@@ -32,8 +32,8 @@ tokens and components (`static/app.css`), the chart theme and the vendored Chart
 before the first page is written. The copy serves a blank frame that names the app and no API route, so the
 Preview shows nothing that is not the user's app. `references/app_example/` is a whole app (a churn
 lookup with stats, two charts, a form and a table) to read for the patterns, never to copy.
-The page's head says what the app is, for the browser tab and a shared link: `<title>` and
-`<meta name="description">` from the app's name and description, and `static/icon.svg` with the
+The page's head says what the app is, for the browser tab, a search engine and a shared link: `<title>`,
+`<meta name="description">`, `og:title` and `og:description` from the app's name and description, and `static/icon.svg` with the
 app name's first letter and the theme's accent (the command below), so the tab shows the app's colour. Headings and fixed text are written in `index.html`,
 so they are in the first HTML; only the data loads after.
 
@@ -47,7 +47,7 @@ sed -i "s|#1eb182|$(grep -o -m1 -- '--accent: #[0-9a-fA-F]*' themes/$T.css | cut
 ```
 
 The page is written for this app from the tokens and components of `app.css` (look.md), never from
-a copied page. Before the first write read the copy's `static/index.html`, `static/app.js` and
+a copied page. Before the first write read the copy's `server.js`, `static/index.html`, `static/app.js` and
 `static/hops.js`: the page imports `el`, `format` and `figure` from `./app.js`, and `load` and
 `getJSON` from `./hops.js`;
 look.md describes `app.css` and `chart-theme.js`, so those two are not read.
@@ -56,10 +56,10 @@ Write in an order where every saved state runs, since the Preview reloads after 
 the route in `server.js` (check it with `curl -s localhost:<port>/api/<route>` once the server
 runs), then `static/index.html` with the new elements, then `static/app.js` with the code that
 fills them: code already loaded ignores markup it does not know, while code that looks up an
-element not written yet throws. A page never asks for a route that does not answer yet. Do this
-twice: first for the hero alone (its one route, the band and hero in `index.html`, the code that
-draws it), so the user sees the app's best result on real data after three writes; then for the
-rest of the page.
+element not written yet throws. A page never asks for a route that does not answer yet. Write the
+whole app in one shot after the theme and icon command: every route in one write, then the whole
+`index.html` (its head, title and description included), then the page's code under the skeleton's
+code in `app.js` in one write; never build a file up in small edits.
 `load(target, render)`
 replaces the target's children with skeleton lines until `render` fills them: call it on the
 element `render` writes into, never on one whose markup is fixed in `index.html`.
@@ -191,9 +191,11 @@ sections grouped by spacing and hairlines with no box per section, stats that fi
 Colours and fonts come from the tokens in `app.css` (`var(--accent)`, `var(--muted)`, ...), never a
 new value: the look pass flags a colour or a font outside the design system. Text says what is:
 no intro, no filler, no "appears here" placeholder, and every paragraph takes its container's width.
-Look at the page at about 600px and 900px wide once it first shows all its sections, and again
-before each deploy (a screenshot tool when one is available); fix what spills, clips or leaves
-a gap. Run the app's main flow with look's steps, a JSON list such as
+Look checks that the app does not break, not how it looks: the user sees the page in the Preview
+and says what they do not like. Once the whole app is written, run look once through the app's
+main flow with steps, and fix only what breaks: a script error, a failed request, a route that
+errors, content that spills, overlaps or is cut. Look again only after such a fix, and before a
+deploy. The steps are a JSON list such as
 `[{"do": "fill", "target": "#q", "text": "acme"}, {"do": "click", "target": "#go"}, {"do": "wait", "target": "Results"}]`
 (`wait` takes a text the page shows, not a selector; every action in `references/look.md`, The look check). That pass also checks the JavaScript: it loads the page and reports script errors, so
 there is no separate syntax check.
