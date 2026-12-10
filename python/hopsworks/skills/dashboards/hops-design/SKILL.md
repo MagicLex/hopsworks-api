@@ -46,6 +46,12 @@ Every first screen meets these qualities:
 - **It breathes.** Room around the lead visual; nothing packed to fit more.
 - **It reads as crafted.** A product team's screen, not a demo (Concept).
 - **Controls sit where they act**, next to the thing they change, none for their own sake.
+- **Everything aligns (Contrast, Repetition, Alignment, Proximity).** Nothing is placed
+  arbitrarily: every element lines up with another on one grid. Widths, heights and gaps come
+  from one scale (the spacing tokens, the grid's columns), inner padding too, the same on
+  matching sides. Content edges line up across neighbouring blocks: a card's inner edge meets
+  the text edge beside it. Siblings in a row share their top and bottom edges: a card beside a
+  taller column grows to its height or the column is shortened, never left ending partway down.
 - **Nothing to fill.** A space that needs filling takes a design element computed from the
   data (a split bar, a share bar, chips with initials, small thumbnails of the other objects,
   a chart), never a sentence. No consultant copy.
@@ -91,8 +97,9 @@ records, an inspector, filters across charts) also follows
 - The stage is a plain tint with no texture. A texture behind other content (a grid, crosses, rules) is drawn in the
   border token on its own ground, never a literal colour: a faint texture one step off
   the ground in both modes (about 1.25:1), never a line that reads as content.
-- Accent sparingly: one primary button per view, the current selection, a positive
-  status. Everything else is neutral grey.
+- Accent sparingly: one filled accent button per view, its primary action; every other
+  button in that view is secondary, an upload, export or second step included. Also the
+  current selection and a positive status. Everything else is neutral grey.
 - Every button looks like a button at rest, before any hover: the primary filled, every
   other action outlined (the skeleton's `button.secondary`), never text styled as a link or
   plain words that turn out to be clickable. Its label says what it does, a verb and its
@@ -203,8 +210,8 @@ the research under "Chart research" below.
   dashboard, matplotlib or seaborn in Python.
 - **Form.** The form follows the relationship shown (FT Visual Vocabulary): ranking and part
   to whole as sorted bars, change over time as a line, a distribution as a histogram or dot
-  plot, two measures as a scatter. A line is straight between points or monotone, never a
-  curve that passes above or below them. Position and length on a common scale carry every
+  plot, two measures as a scatter. A line is straight between its points, never a curve
+  (the hops-app chart helper draws it so). Position and length on a common scale carry every
   comparison, never area or angle. Any other form (pie, donut, treemap, map, Sankey) is used
   where it fits better: a pie or donut shows the parts of one total, at most five slices,
   sorted clockwise from 12 o'clock, each labelled with its value.

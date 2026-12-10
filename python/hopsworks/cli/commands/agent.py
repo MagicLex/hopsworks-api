@@ -1054,6 +1054,18 @@ def _fill(template: str, **values: str) -> str:
     return re.sub(r"\n{4,}", "\n\n\n", template)
 
 
+# A description that names a source path or a test fixture was written for developers, not for
+# the agent's users: the prompt then names the table only.
+_NOT_PROSE = re.compile(
+    r"\bfixtures?\b|[\w.-]+/[\w.-]+/|\b[\w-]+\.(?:py|ts|tsx|js|mjs|json|ya?ml|sql|ipynb)\b",
+    re.IGNORECASE,
+)
+
+
+def _prose(description: str) -> str:
+    return "" if _NOT_PROSE.search(description or "") else description
+
+
 def _system_prompt(name: str, groups: list[dict], search_group: dict | None) -> str:
     lines = [
         f"You are {name}, an assistant that answers questions about the tables below.",
@@ -1066,7 +1078,7 @@ def _system_prompt(name: str, groups: list[dict], search_group: dict | None) -> 
     for g in groups:
         lines.append(
             f"Table {_table(g)} (feature group {g['name']}, version {g['version']})"
-            + (f": {g['description']}" if g["description"] else "")
+            + (f": {_prose(g['description'])}" if _prose(g["description"]) else "")
         )
         if g["primary_key"]:
             lines.append(f"  primary key: {', '.join(g['primary_key'])}")

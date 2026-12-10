@@ -20,12 +20,22 @@ Model files come from `https://storage.googleapis.com/mediapipe-models/<path abo
 
 ## Vendor MediaPipe
 
+The package, then the model file of each task the app runs (only those), under `static/models/`:
+
 ```bash
 cd apps/<name>/static && mkdir -p vendor/mediapipe/wasm models
-curl -sfL https://registry.npmjs.org/@mediapipe/tasks-vision/-/tasks-vision-1.2.3.tgz | tar -xz -C /tmp
-cp /tmp/package/vision_bundle.mjs vendor/mediapipe/ && cp /tmp/package/wasm/* vendor/mediapipe/wasm/
-curl -sfL -o models/hand_landmarker.task https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task
+curl -sfL https://registry.npmjs.org/@mediapipe/tasks-vision/-/tasks-vision-1.2.3.tgz | tar -xz -C /var/tmp
+cp /var/tmp/package/vision_bundle.mjs vendor/mediapipe/ && cp /var/tmp/package/wasm/* vendor/mediapipe/wasm/
+M=https://storage.googleapis.com/mediapipe-models
+curl -sfL -o models/hand_landmarker.task $M/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task          # HandLandmarker
+curl -sfL -o models/gesture_recognizer.task $M/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task  # GestureRecognizer
+curl -sfL -o models/face_landmarker.task $M/face_landmarker/face_landmarker/float16/1/face_landmarker.task          # FaceLandmarker
+curl -sfL -o models/pose_landmarker_lite.task $M/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task  # PoseLandmarker
+curl -sfL -o models/efficientdet_lite0.tflite $M/object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite  # ObjectDetector
 ```
+
+The task class and its file go together: a `GestureRecognizer` loads `models/gesture_recognizer.task`,
+never the hand landmarker's file.
 
 ## Webcam, landmarks and a finger count
 
@@ -60,8 +70,18 @@ The same 21 landmarks are the input of a model the system path trains later: kee
 reads them in one function, so the switch onto the deployment sends `r.landmarks[0]` flattened
 (63 numbers) to `api/predict` and changes nothing else.
 
-The gesture recognizer is the same shape: `GestureRecognizer.createFromOptions(...)`, then
-`recognizeForVideo(video, t).gestures[0][0].categoryName`.
+The gesture recognizer is the same shape, on its own model file:
+
+```js
+import { FilesetResolver, GestureRecognizer } from "./vendor/mediapipe/vision_bundle.mjs";
+
+const gestures = await GestureRecognizer.createFromOptions(files, {
+  baseOptions: { modelAssetPath: new URL("./models/gesture_recognizer.task", import.meta.url).href },
+  runningMode: "VIDEO", numHands: 1,
+});
+const r = gestures.recognizeForVideo(video, performance.now());
+if (r.gestures.length) show(r.gestures[0][0].categoryName, r.landmarks[0]);
+```
 
 The Preview frame allows the camera. `look` has no camera: check the page on a still image
 (`detect(image)` in `runningMode: "IMAGE"`) or check that it loads and asks for the camera.

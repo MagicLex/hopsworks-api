@@ -48,9 +48,10 @@
   else Chart.defaults.animation.duration = 400;
 
   Chart.defaults.elements.line.borderWidth = 2;
-  // A smooth line that never passes above or below its points: a plain tension curve overshoots
-  // between two points and draws values the data does not hold.
-  Chart.defaults.elements.line.cubicInterpolationMode = "monotone";
+  // A line is straight between its points. A tension curve overshoots and draws values the data
+  // does not hold; a monotone one, with the points hidden, still reads as a peak between them.
+  Chart.defaults.elements.line.tension = 0;
+  Chart.defaults.elements.line.cubicInterpolationMode = "default";
   Chart.defaults.elements.point.radius = 0;
   Chart.defaults.elements.point.hoverRadius = 4;
   Chart.defaults.elements.bar.borderRadius = 2;
@@ -221,6 +222,18 @@
       ctx.textAlign = "left";
       ctx.fillText(opts.text, x, y);
       ctx.restore();
+    },
+  });
+
+  // A dataset's own tension or monotone setting is dropped too, in a line chart or a mixed one.
+  Chart.register({
+    id: "hopsStraight",
+    beforeUpdate(chart) {
+      for (const d of chart.config.data?.datasets ?? []) {
+        if ((d.type ?? chart.config.type) !== "line") continue;
+        d.tension = 0;
+        d.cubicInterpolationMode = "default";
+      }
     },
   });
 

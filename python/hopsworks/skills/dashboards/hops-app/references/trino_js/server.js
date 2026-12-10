@@ -254,11 +254,16 @@ export function chat(agent, text, conversationId) {
 //   "/api/top": (p) => query("SELECT name, total FROM orders_1 ORDER BY total DESC LIMIT ?", [Math.min(Number(p.get("limit")) || 10, 100)]),
 const routes = {};
 
+// Browsers refuse a module script or WebAssembly served under another type (pdf.js, MediaPipe).
 const TYPES = {
-  ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
-  ".svg": "image/svg+xml", ".json": "application/json", ".png": "image/png", ".jpg": "image/jpeg",
-  ".webp": "image/webp", ".txt": "text/plain; charset=utf-8", ".md": "text/markdown; charset=utf-8",
-  ".pdf": "application/pdf", ".wasm": "application/wasm",
+  ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8", ".map": "application/json", ".json": "application/json",
+  ".wasm": "application/wasm", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".ico": "image/x-icon",
+  ".woff2": "font/woff2", ".woff": "font/woff", ".ttf": "font/ttf", ".otf": "font/otf",
+  ".mp4": "video/mp4", ".webm": "video/webm", ".mp3": "audio/mpeg", ".wav": "audio/wav",
+  ".csv": "text/csv; charset=utf-8", ".txt": "text/plain; charset=utf-8", ".md": "text/markdown; charset=utf-8",
+  ".pdf": "application/pdf",
 };
 
 function send(response, status, type, body, headers = {}) {
@@ -282,7 +287,7 @@ createServer(async (request, response) => {
     }
     const path = normalize(join(STATIC, file));
     if (!path.startsWith(STATIC + sep)) return send(response, 404, "text/plain", "not found");
-    return send(response, 200, TYPES[extname(path)] ?? "application/octet-stream", await readFile(path));
+    return send(response, 200, TYPES[extname(path).toLowerCase()] ?? "application/octet-stream", await readFile(path));
   } catch (error) {
     if (error instanceof Unavailable) {
       return send(response, 503, "application/json", JSON.stringify({ detail: error.message }), { "Retry-After": "3" });
