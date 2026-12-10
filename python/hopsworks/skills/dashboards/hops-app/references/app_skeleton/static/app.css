@@ -264,7 +264,8 @@ body[data-starting] .band::after {
 @media (max-width: 40rem) {
   .band { padding: var(--s3) var(--s4); }
   main { padding: var(--s4); }
-  input, select { min-width: 0; flex: 1; }
+  /* A field keeps room for its value: the buttons beside it wrap to the next line first. */
+  input, select { min-width: 0; flex: 1 1 10rem; }
 }
 
 /* ---- The first screen (hops-design "The first screen"). ---------------------------------
@@ -436,7 +437,9 @@ kbd {
 /* A source line under a chart, a result or a page: muted, small. */
 .source { color: var(--muted); font-size: 0.8rem; }
 /* The key figures under the hero's headline. */
-.hero .stats { margin-top: var(--s5); grid-template-columns: repeat(auto-fit, minmax(min(5.5rem, 100%), 1fr)); }
+.hero .stats { margin-top: var(--s5); grid-template-columns: repeat(auto-fit, minmax(min(7rem, 100%), 1fr)); }
+/* On a phone the key figures sit two by two, each value whole: four never break 3 + 1. */
+@media (max-width: 40rem) { .hero .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 /* A form of fields: the fields, then its button under them. */
 form:has(> .fields) { flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: var(--s4); }
 form:has(> .fields) > button { align-self: flex-start; }
