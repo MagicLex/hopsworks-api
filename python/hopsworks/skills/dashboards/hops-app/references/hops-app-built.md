@@ -27,14 +27,14 @@ app is changed they are replaced with the skeleton's current copy. A worked app 
   custom interaction is a Superset dashboard (hops-superset), not an app. Streamlit only
   when the user names it.
 - **Look.** The skeleton's `app.css` carries the Hopsworks tokens; extend it,
-  following [hops-design](../../hops-design/SKILL.md) (a first screen that shows the best
-  result large, the output as an object, records in tables or lists, two colour modes,
+  following [hops-design](../../hops-design/SKILL.md) (a layout composed for what the app
+  does, no fixed frame; a first screen that shows what the app is for at once, the output as an object, records in tables or lists, two colour modes,
   a small motion on every click, no text for its own sake).
 - **Starting is not an error.** Every route reaches Hopsworks through `project()` (one locked
   login with retries, never reset) and `deployment()`; a read that fails is a 503 from
   `unavailable()` with words for the user, and the exception goes to the log only. The page
   loads through `static/hops.js` (`load`, `getJSON`, `postJSON`), the skeleton's file: skeleton
-  lines, retries while the band says `Starting…`, then a short error with Retry.
+  lines, retries while the page says `Starting…`, then a short error with Retry.
 - **Nothing moves on interaction.** A list or panel that reloads (a filter, a
   selection) keeps its current content, dimmed with `aria-busy`, until the new
   content replaces it; placeholders only on the first load. The skeleton's
