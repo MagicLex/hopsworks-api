@@ -3187,5 +3187,10 @@ def test_the_builder_reads_before_its_first_write_in_one_step_under_the_clip():
     assert page.splitlines()[0] == 'import { getJSON, load, postJSON } from "./hops.js";'
     # A sim builder read "imports from ./app.js" as an import to write, guessed ./hops.js and the page
     # threw "format is not a function": the code goes in app.js, where the helpers already are.
-    assert "The page's code is appended at the end of `static/app.js`, with no import of its own" in flat
+    assert "The page's code is appended at the end of `static/app.js`" in flat
+    assert "with no import of its own" in flat
     assert "imports from `./app.js`" not in flat
+    # A sim builder spent a step on `wc -l` to find app.js's end, and guessed the routes anchor.
+    assert "in one command (`cat >> static/app.js <<'JS'`)" in flat
+    assert "the line `const routes = {};` is replaced by the filled object" in flat
+    assert (APP.parent / "trino_js" / "server.js").read_text().count("\nconst routes = {};\n") == 1

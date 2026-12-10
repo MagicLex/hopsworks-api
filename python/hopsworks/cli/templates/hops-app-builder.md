@@ -68,12 +68,12 @@ echo "theme: $T"
 
 The page is written for this app from the tokens and components of `app.css` (look.md), never from
 a copied page. `index.html` keeps the skeleton's head (the read above) with the theme the command
-printed. The page's code is appended at the end of `static/app.js`, with no import of its own:
+printed. The page's code is appended at the end of `static/app.js` in one command (`cat >> static/app.js <<'JS'`), with no import of its own:
 that file defines `el(tag, className, text)`, `format(value, spec)`, `figure(element, value, spec)`
 (spec `number`, `percent` for a fraction, `decimal:<n>`, `currency:<ISO>`, `date`) and
 `renderMarkdown(element, text)`, and its first line imports `load(target, render)`, `getJSON(path)`
 and `postJSON(path, body)` from `./hops.js`.
-`server.js` takes routes in its `routes` object (data.md, Reading Trino from a JavaScript app).
+`server.js` takes routes in its `routes` object: the line `const routes = {};` is replaced by the filled object (data.md, Reading Trino from a JavaScript app).
 look.md describes `app.css` and `chart-theme.js`. The copy's files are not read before the first
 write.
 
