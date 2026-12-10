@@ -41,7 +41,7 @@ Right after the copy, a create picks a theme by the app's purpose, at random whe
 (hops-design `references/themes.md`), and sets it and the icon in one command; an edit keeps both:
 
 ```bash
-cd apps/<name>/static && T=<warm-stone|plex-instrument|manrope-soft|editorial-serif|warm-terminal> &&
+cd apps/<name>/static && T=<the theme the request fits, else $(shuf -n1 -e warm-stone plex-instrument manrope-soft editorial-serif warm-terminal)> &&
 sed -i "s|themes/warm-stone.css|themes/$T.css|" index.html &&
 sed -i "s|#1eb182|$(grep -o -m1 -- '--accent: #[0-9a-fA-F]*' themes/$T.css | cut -d' ' -f2)|; s|>A<|><the app name's first letter or digit, else A><|" icon.svg
 ```

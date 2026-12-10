@@ -3088,3 +3088,4 @@ def test_a_new_app_is_written_route_first_with_no_template_and_its_own_icon_colo
     assert '<meta property="og:title"' in page and '<meta property="og:description"' in page
     assert "s|#1eb182|$(grep -o -m1 -- '--accent: #" in playbook
     assert "s|themes/warm-stone.css|themes/$T.css|" in playbook
+    assert "shuf -n1 -e warm-stone plex-instrument manrope-soft editorial-serif warm-terminal" in playbook
