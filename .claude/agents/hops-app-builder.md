@@ -53,8 +53,13 @@ look.md describes `app.css` and `chart-theme.js`, so those two are not read.
 
 Write in an order where every saved state runs, since the Preview reloads after each file: first
 the route in `server.js` (check it with `curl -s localhost:<port>/api/<route>` once the server
-runs), then `static/app.js` with the page's code, then `static/index.html` with the elements that
-code fills. A page never asks for a route that does not answer yet. `load(target, render)`
+runs), then `static/index.html` with the new elements, then `static/app.js` with the code that
+fills them: code already loaded ignores markup it does not know, while code that looks up an
+element not written yet throws. A page never asks for a route that does not answer yet. Do this
+twice: first for the hero alone (its one route, the band and hero in `index.html`, the code that
+draws it), so the user sees the app's best result on real data after three writes; then for the
+rest of the page.
+`load(target, render)`
 replaces the target's children with skeleton lines until `render` fills them: call it on the
 element `render` writes into, never on one whose markup is fixed in `index.html`.
 
