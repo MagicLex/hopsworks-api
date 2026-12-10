@@ -70,7 +70,7 @@ document.addEventListener("keydown", (event) => {
   tabs[to].click();
 });
 
-// Colour mode (look.md, Modes): the system's choice until the band's mode button is clicked;
+// Colour mode (look.md, Modes): the system's choice until the mode button is clicked;
 // the pick is kept in localStorage and applied by index.html before the first paint.
 const root = document.documentElement;
 const isDark = () => (root.dataset.theme ? root.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches);

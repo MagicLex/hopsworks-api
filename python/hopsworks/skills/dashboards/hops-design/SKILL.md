@@ -23,22 +23,35 @@ Decide in this order, and let the earlier win a conflict:
 
 ## Key facts / rules
 
-### The first screen
-- A hero opens the page: the headline result as a display figure (one number or one
-  short phrase, three to five times the body size), and always a visual: the app's output
-  shown as an object, or the chart that answers its question, beside the figure or at full
-  width, by what the app is for. The skeleton's `.hero`, `.display`, `.stage` and `.sheet`
-  (hops-app `references/look.md`).
-- The headline side is never emptier than the visual beside it: under the figure go its
-  parts (`.split`), the key stats or the chips, never blank page. The key stats go on the
-  headline side, last, never in a row under the hero: beside a taller stage the skeleton runs
-  them as rows that grow toward the stage's foot, up to 5rem each.
-- The output is an object, not a description of one: the invoice as a page, the
-  prediction as a card, the answer as a message, drawn on a tinted stage. It is the
-  visual centre of the first screen.
-- A space that needs filling takes a design element computed from the data (a split
-  bar, a share bar, chips with initials, small thumbnails of the other objects, a
-  chart), never a sentence.
+### Layout: qualities, not a frame
+This skill and the hops-app skeleton give primitives (tokens, themes, the type scale, the
+components in hops-app `references/look.md`) and the qualities below. They give no page frame:
+no fixed title band, no hero on one side and stage on the other, no layout to copy. Each app's
+layout is composed from what the app does, so two apps for different jobs never share one:
+
+- a camera app opens on the camera view, the answer drawn on or beside it;
+- a document tool opens on the document, its tools where they act on it;
+- a record viewer opens on the record, its history and neighbours around it;
+- a dashboard opens on its finding and the charts behind it;
+- a form or calculator opens on the form, the result beside or under it.
+
+Every first screen meets these qualities:
+
+- **It shows what the app is for at once.** The app's main object or result leads, at a size
+  that makes it the first thing read. A headline number takes a display figure (`.display`); an
+  output is shown as an object (the invoice as a page, the prediction as a card, a camera
+  frame with its marks), never a description of one.
+- **Always a lead visual, fitted to its use.** The output, the camera feed or the chart that
+  answers the app's question, at full or partial width by what the app is for.
+- **It breathes.** Room around the lead visual; nothing packed to fit more.
+- **It reads as crafted.** A product team's screen, not a demo (Concept).
+- **Controls sit where they act**, next to the thing they change, none for their own sake.
+- **Nothing to fill.** A space that needs filling takes a design element computed from the
+  data (a split bar, a share bar, chips with initials, small thumbnails of the other objects,
+  a chart), never a sentence. No consultant copy.
+
+A chat app is the exception: an agent's chat app (hops-agent-chat, `@hopsworks/agent-chat`)
+keeps its chat frame, the conversation and its composer.
 - A photo only where the subject is a thing a photo shows (a place, a product, food): one,
   royalty-free, as the stage's ground behind the output, downloaded into the app with its
   source and licence (hops-app `references/images.md`). Never a stock photo of people,
@@ -70,7 +83,7 @@ records, an inspector, filters across charts) also follows
 | mono | `"IBM Plex Mono", ui-monospace, monospace` | | code, ids, paths, SQL |
 
 - Two modes, always: the page follows the system's `prefers-color-scheme` and carries a
-  mode button that overrides it; the pick is stored and applied before the first paint.
+  mode button that overrides it, wherever the app's own layout puts it; the pick is stored and applied before the first paint.
   Every colour, space, radius and font is a token variable, never a literal, so one rule
   serves both modes and every theme. An output shown as an
   object (a document page) is paper: white in light, one step above the stage in dark,
@@ -128,7 +141,7 @@ records, an inspector, filters across charts) also follows
   that content's size.
 
 ### Hierarchy and copy
-- Three type sizes per view, plus the one display figure of the hero: titles 16 to 20px,
+- Three type sizes per view, plus at most one display figure: titles 16 to 20px,
   body 15px, labels and metadata 12 to 14px, the display figure 40 to 76px. Nothing under
   12px. Emphasise by de-emphasising the rest (muted text), not
   by adding sizes or colors.
@@ -171,7 +184,7 @@ records, an inspector, filters across charts) also follows
 - Say when only part is shown: `20 of 1,204`, with a link to the rest.
 
 ### Numbers and stats
-- The headline figure is the hero's display figure. The other key figures are one row
+- A headline figure is a display figure. The other key figures are one row
   of stats separated by hairlines, not one box each (muted label, value, optional muted
   delta or context), or the parts of the headline as one split bar with its legend. Three
   parts or more follow "Three categories or more" below: the part the finding names in focus.

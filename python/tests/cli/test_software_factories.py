@@ -2234,7 +2234,7 @@ def test_an_edit_replaces_the_skeleton_owned_files_first():
     assert edit.index("copy the skeleton's current") < edit.index("change the source")
 
 
-def test_the_app_skeleton_has_two_modes_a_first_screen_and_click_motion():
+def test_the_app_skeleton_has_two_modes_its_primitives_and_click_motion():
     # An app built on a skeleton without them came out clean and flat: a small title, a row of
     # figures and a table, light only, with nothing that answers a click.
     static = APP / "static"
@@ -2250,12 +2250,12 @@ def test_the_app_skeleton_has_two_modes_a_first_screen_and_click_motion():
     for name, variable in [("background", "--bg"), ("muted", "--tint"), ("border", "--line"), ("text", "--text"), ("muted text", "--muted")]:
         value = re.search(rf"\| {name} \| `#[0-9a-f]{{6}}` \| `(#[0-9a-f]{{6}})`", design).group(1)
         assert f"{variable}: {value};" in dark[0], name
-    # The pick is applied before the stylesheet loads, and the band holds the button.
+    # The pick is applied before the stylesheet loads, and the page holds the button.
     assert page.index('localStorage.getItem("hops-theme")') < page.index('href="static/app.css"')
     assert '<button class="mode" id="mode" type="button">' in page
     assert 'localStorage.setItem("hops-theme"' in script and "hopsChart?.theme(" in script
 
-    # The first screen's parts.
+    # The primitives a layout is composed from.
     for selector in [".hero", ".display .figure", ".split", ".stage", ".sheet", ".thumb", ".badge", ".share"]:
         assert _css_rule(css, selector), selector
     sheet = _css_rule(css, ".sheet")
@@ -2366,23 +2366,38 @@ def test_the_skills_name_the_tabs_and_the_question_box():
     assert "underline tabs, the question box" in builder
 
 
-def test_the_app_look_keeps_the_header_band():
-    # An app wrote a header of its own (another class), so it did not look like the others.
+def test_apps_get_primitives_and_qualities_not_a_page_frame():
+    # Every app came out with the same title band, hero figure on one side and tinted stage on
+    # the other, so a camera app and a receipt reader looked as if made from one template
+    # (Lex, 2026-12-10: "just primitives rules", "qualitative specs", "UNLESS its a chat").
     references = SKILLS / "dashboards" / "hops-app" / "references"
+    design = " ".join(
+        (SKILLS / "dashboards" / "hops-design" / "SKILL.md").read_text(encoding="utf-8").split()
+    )
     look = " ".join((references / "look.md").read_text(encoding="utf-8").split())
-    assert '<header class="band">' in look
-    assert "never replaced with a header of the app's own" in look
     builder = " ".join(
         (TEMPLATES / "hops-app-builder.md").read_text(encoding="utf-8").split()
     )
-    assert 'the band of the skeleton\'s `app.css` (`<header class="band">`' in builder
-    assert "never a header of its own" in builder
-    # The skeleton page is blank, so the band is its rule in app.css and the example's markup.
+    assert "### Layout: qualities, not a frame" in design
+    assert "They give no page frame" in design
+    assert "never share one" in design
+    # A chat app keeps its frame.
+    assert "A chat app is the exception" in design and "keeps its chat frame" in design
+    for text in (design, look, builder):
+        assert "header class=\"band\"" not in text
+        assert "The first screen is the hero" not in text
+    assert "None of them is a page frame" in look
+    assert '<section class="hero">' not in look
+    assert "compose the layout from what this app does" in builder
+    assert "no fixed title band and no hero beside a stage by default" in builder
+    # The skeleton and the example carry no band; the mode button stands on its own.
     css = (APP / "static" / "app.css").read_text(encoding="utf-8")
-    assert "border-bottom: 1px solid var(--line)" in _css_rule(css, ".band")
-    assert "color: var(--muted)" in _css_rule(css, ".band .sub")
-    page = (APP_EXAMPLE / "static" / "index.html").read_text(encoding="utf-8")
-    assert page.count("<header") == 1 and '<header class="band">' in page
+    assert not re.search(r"\.band(?![\w-])", css)
+    assert "justify-self: start" in _css_rule(css, ".mode")
+    assert "position: fixed" in _css_rule(css, "body[data-starting]::before")
+    for base in (APP, APP_EXAMPLE):
+        page = (base / "static" / "index.html").read_text(encoding="utf-8")
+        assert 'class="band"' not in page and "<header" not in page
 
 
 @pytest.mark.parametrize("base", [APP, APP_EXAMPLE])
