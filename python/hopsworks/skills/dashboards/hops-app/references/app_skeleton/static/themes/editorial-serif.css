@@ -1,0 +1,69 @@
+/* Theme G. Editorial serif Serif titles on a paper ground, an oxblood accent: a report or a deck.
+   The app's tokens (hops-design references/themes.md), loaded after app.css: light here, dark
+   under the system's choice and the mode button. Fonts are vendored (fonts/, SIL OFL 1.1). */
+@font-face { font-family: "Source Sans 3 Variable"; src: url("fonts/source-sans-3-latin-wght-normal.woff2") format("woff2"); font-weight: 200 900; font-display: swap; }
+@font-face { font-family: "Source Serif 4 Variable"; src: url("fonts/source-serif-4-latin-wght-normal.woff2") format("woff2"); font-weight: 200 900; font-display: swap; }
+@font-face { font-family: "IBM Plex Mono"; src: url("fonts/ibm-plex-mono-latin-400-normal.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "IBM Plex Mono"; src: url("fonts/ibm-plex-mono-latin-600-normal.woff2") format("woff2"); font-weight: 600; font-display: swap; }
+:root {
+  --font: "Source Sans 3 Variable", "Source Sans 3", system-ui, sans-serif;
+  --font-head: "Source Serif 4 Variable", "Source Serif 4", Georgia, serif;
+  --mono: "IBM Plex Mono", ui-monospace, monospace;
+  --bg: #fdfcfa;
+  --tint: #f5f2ec;
+  --line: #e5dfd4;
+  --text: #231f1a;
+  --muted: #6a635a;
+  --accent: #8c2f39;
+  --on-accent: #ffffff;
+  --accent-soft: #efe3e3;
+  --danger: #e0000b;
+  --paper: #fefefd;
+  --paper-text: #231f1a;
+  --paper-muted: #6a635a;
+  --paper-line: #e5dfd4;
+  --chart-focus: #8c2f39;
+  --chart-context: #8e8b88;
+  --chart-series-1: #186781;
+  --chart-series-2: #8449bb;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #15120f;
+    --tint: #1e1a16;
+    --line: #332d27;
+    --text: #efe9e1;
+    --muted: #a8a097;
+    --accent: #e07a84;
+    --on-accent: #2a0c10;
+    --accent-soft: #2d1e1d;
+    --danger: #ff6242;
+    --paper: #27231f;
+    --paper-text: #efe9e1;
+    --paper-muted: #a8a097;
+    --paper-line: #332d27;
+    --chart-focus: #e07a84;
+    --chart-context: #716c67;
+    --chart-series-1: #41b7dc;
+    --chart-series-2: #9b51e0;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #15120f;
+  --tint: #1e1a16;
+  --line: #332d27;
+  --text: #efe9e1;
+  --muted: #a8a097;
+  --accent: #e07a84;
+  --on-accent: #2a0c10;
+  --accent-soft: #2d1e1d;
+  --danger: #ff6242;
+  --paper: #27231f;
+  --paper-text: #efe9e1;
+  --paper-muted: #a8a097;
+  --paper-line: #332d27;
+  --chart-focus: #e07a84;
+  --chart-context: #716c67;
+  --chart-series-1: #41b7dc;
+  --chart-series-2: #9b51e0;
+}
