@@ -13,21 +13,28 @@ before the deploy step: the app is built, run and checked locally, and the run e
 ready to deploy. `deploy: yes` runs the deploy step. `action: deploy` deploys the app already in
 `apps/<name>` with no other change, then runs the checks that follow the deploy.
 
-Load **hops-app** and the parts of it you follow, and **hops-design** before you write any UI:
+Before the first write, read the parts of **hops-app** you follow, **hops-design** and the source in
+one step, one command a call (a tool result keeps 32,000 characters; these reads total about 50,000):
 
 ```bash
-hops skills info hops-app                                # its "Fix loop"; the path at the top
 hops skills info hops-app references/hops-app-built.md   # what to build and how to deploy it
 hops skills info hops-app references/data.md             # how the app reads Hopsworks
 hops skills info hops-app references/look.md             # the design system in app.css, and the look check
 hops skills info hops-design
+hops fg preview <the source feature group>                # its columns and first rows
 ```
+
+For a create the same step goes on, after those calls, with the copy and setup command below, the
+`cat` of the copy's files and `live_preview`, so the first write comes in the next step; when
+**Already made?** below asks for `hops app list`, that runs first, alone. The hops-app skill itself
+(`hops skills info hops-app`: app kinds, routing, deploy, monitoring) is read before a deploy or a
+fix, not before the first write.
 
 Project files the app's build needs (a CSV, an image in `Resources/`): read them as
 the **hops** skill's *Project files* rule (in a Hopsable sandbox, `$HOPS_TEMPLATES/SKILL.md`) says. The deploy uploads the app's own directory.
 
-The skeleton is `references/app_skeleton/` next to the SKILL.md whose path the first command
-prints. A new app starts as a copy of it (`cp -r <that folder> apps/<name>`), so the hops-design
+The skeleton is `references/app_skeleton/`, in the folder the second line of every reference read
+names. A new app starts as a copy of it (the command below), so the hops-design
 tokens and components (`static/app.css`), the chart theme and the vendored Chart.js are in place
 before the first page is written. The copy serves a blank frame that names the app and no API route, so the
 Preview shows nothing that is not the user's app. `references/app_example/` is a whole app (a churn
@@ -37,13 +44,17 @@ The page's head says what the app is, for the browser tab, a search engine and a
 app name's first letter and the theme's accent (the command below), so the tab shows the app's colour. Headings and fixed text are written in `index.html`,
 so they are in the first HTML; only the data loads after.
 
-Right after the copy, a create sets the app's name and description and picks a theme by the app's
-purpose, at random when it gives none (hops-design `references/themes.md`), with the icon, in one
-command; an edit keeps all of them. A Python app leaves out the `node -e` line and the two lines
-after it (its description is `app.py`'s docstring):
+A create copies the start and the skeleton, sets the app's name and description and picks a theme
+by the app's purpose, at random when it gives none (hops-design `references/themes.md`), with the
+icon, in one command; an edit keeps all of them. A Python app copies `"$R/app_skeleton/."` in place
+of the second line's two copies, and leaves out the `npm install` line, the `node -e` line and the
+two lines after it (its description is `app.py`'s docstring):
 
 ```bash
+R=$(hops skills info hops-app references/data.md | sed -n '2s|^# \(.*\)/data\.md$|\1|p') && [ -n "$R" ] && [ ! -e apps/<name> ] &&
+mkdir -p apps/<name> && cp -r "$R/trino_js/." apps/<name>/ && cp -r "$R/app_skeleton/static" apps/<name>/ &&
 cd apps/<name> &&
+npm install --no-audit --no-fund --loglevel=error &&
 node -e 'const fs=require("fs"),n=process.argv[1],d=fs.readFileSync(0,"utf8").trim(),p=JSON.parse(fs.readFileSync("package.json"));fs.writeFileSync("package.json",JSON.stringify({...p,name:n,description:d},null,2)+"\n");fs.writeFileSync("server.js",fs.readFileSync("server.js","utf8").replace("App description.",()=>d))' '<name>' <<'DESC' &&
 <the description in one sentence>
 DESC
@@ -74,9 +85,9 @@ element `render` writes into, never on one whose markup is fixed in `index.html`
 
 ## Actions
 
-- **create:** with `runtime: node` (the default), copy `references/trino_js/` (`server.js`,
-  `trino_env.py`, `package.json`) to `./apps/<name>/`, then the skeleton's whole `static/` into
-  it (`cp -r <skeleton>/static apps/<name>/`), so the look, `hops.js`, the chart theme and the
+- **create:** with `runtime: node` (the default), the copy and setup command above copies
+  `references/trino_js/` (`server.js`, `trino_env.py`, `package.json`) to `./apps/<name>/`, then
+  the skeleton's whole `static/` into it, so the look, `hops.js`, the chart theme and the
   vendored Chart.js are the same as every app's. Write the app over it: routes in `server.js`'s
   `routes`, each reading through its `query(sql, params)` (Trino, `?` bound, cached, a 503 in
   words while Hopsworks starts), or for what Trino cannot read through `rows()` (an external
@@ -86,8 +97,8 @@ element `render` writes into, never on one whose markup is fixed in `index.html`
   `load()` and `getJSON()` (Starting up, below), never `fetch` of its own. The setup command
   above writes the description into the comment at the top of `server.js` and package.json's
   `name` and `description`: neither takes an edit of its own. Runtime
-  libraries go in package.json `dependencies`, build tools in `devDependencies`; run
-  `npm install --no-audit --no-fund` for the live run (the deploy installs the same
+  libraries go in package.json `dependencies`, build tools in `devDependencies`; the setup
+  command runs `npm install` for the live run (the deploy installs the same
   `dependencies` into the app's environment and never uploads `node_modules`). The server
   listens on `process.env.PORT` and `process.env.HOST` and serves `/health`; a UI with a build
   runs `npm run build` before each deploy. Deploy, only with `deploy: yes`, with the same

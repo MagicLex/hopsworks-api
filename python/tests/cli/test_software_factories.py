@@ -3097,24 +3097,39 @@ def test_the_setup_command_names_and_describes_a_new_app(tmp_path):
     # on a quoted heredoc, so an apostrophe cannot break the shell's quoting.
     root = Path(__file__).resolve().parents[2]
     text = (root / "hopsworks/cli/templates/hops-app-builder.md").read_text()
-    command = text[text.index("```bash\ncd apps/<name> &&\n") + len("```bash\n") :]
+    command = text[text.index("```bash\nR=$(hops skills info hops-app references/data.md") + len("```bash\n") :]
     command = command[: command.index("```")].splitlines()
-    assert command[0] == "cd apps/<name> &&"
-    assert command[1].startswith("node -e '") and command[1].endswith("'<name>' <<'DESC' &&")
-    assert "replace(\"App description.\",()=>d)" in command[1]
-    assert command[2] == "<the description in one sentence>" and command[3] == "DESC"
-    assert command[4].startswith("cd static && T=")
+    assert command[0].endswith('[ -n "$R" ] && [ ! -e apps/<name> ] &&')
+    assert command[1].startswith("mkdir -p apps/<name> && cp -r")
+    assert command[2] == "cd apps/<name> &&"
+    assert command[3].startswith("npm install")
+    assert command[4].startswith("node -e '") and command[4].endswith("'<name>' <<'DESC' &&")
+    assert "replace(\"App description.\",()=>d)" in command[4]
+    assert command[5] == "<the description in one sentence>" and command[6] == "DESC"
+    assert command[7].startswith("cd static && T=")
     flat = " ".join(text.split())
-    assert "A Python app leaves out the `node -e` line and the two lines after it" in flat
+    assert "leaves out the `npm install` line, the `node -e` line and the two lines after it" in flat
     assert "neither takes an edit of its own" in flat
     start = APP.parent / "trino_js"
     assert "\nApp description.\n" in (start / "server.js").read_text()
     assert json.loads((start / "package.json").read_text())["description"] == "App description."
 
-    # The Python form (the node -e line and its heredoc left out) still sets the theme and the icon.
-    app = tmp_path / "apps" / "churn-lookup"
-    shutil.copytree(APP, app)
-    python_form = "\n".join([command[0]] + command[4:])
+    # The references path comes from a reference read's second line, as `hops skills info` prints it.
+    header = "# hops-app  (dashboards)\n# " + str(APP.parent / "data.md") + "\n\n# Reading"
+    pipe = command[0][command[0].index("| sed -n") + 2 : command[0].index(") &&")]
+    found = subprocess.run(
+        ["bash", "-c", 'printf "%s\\n" "$HEADER" | ' + pipe],
+        capture_output=True, text=True, env={**os.environ, "HEADER": header},
+    )
+    assert found.stdout.strip() == str(APP.parent), found.stderr
+
+    # The Python form (the skeleton copied whole; no npm install, no node -e and its heredoc) runs
+    # from the workspace and sets the theme and the icon.
+    python_form = "\n".join(
+        [f'R="{APP.parent}" && [ ! -e apps/<name> ] &&',
+         'mkdir -p apps/<name> && cp -r "$R/app_skeleton/." apps/<name>/ &&',
+         command[2]] + command[7:]
+    )
     python_form = (
         python_form.replace("<name>", "churn-lookup")
         .replace(
@@ -3128,5 +3143,32 @@ def test_the_setup_command_names_and_describes_a_new_app(tmp_path):
         python_form = python_form.replace("sed -i ", "sed -i '' ")
     run = subprocess.run(["bash", "-c", python_form], cwd=tmp_path, capture_output=True, text=True)
     assert run.returncode == 0, run.stderr
+    app = tmp_path / "apps" / "churn-lookup"
     assert "themes/editorial-serif.css" in (app / "static" / "index.html").read_text()
     assert ">C<" in (app / "static" / "icon.svg").read_text()
+    # An app folder that exists already is never copied over.
+    again = subprocess.run(["bash", "-c", python_form], cwd=tmp_path, capture_output=True, text=True)
+    assert again.returncode != 0
+
+
+def test_the_builder_reads_before_its_first_write_in_one_step_under_the_clip():
+    # The read block was 66.5k characters with the hops-app skill, over the harness's 32,000-character
+    # cut of one tool result (pnpm sim 2026-12-10, run-before.md step 4 read look.md again).
+    root = Path(__file__).resolve().parents[2]
+    text = (root / "hopsworks/cli/templates/hops-app-builder.md").read_text()
+    block = text[text.index("Before the first write, read the parts of **hops-app**") :]
+    block = block[block.index("```bash\n") + 8 :]
+    block = block[: block.index("```")].splitlines()
+    assert [line.split("#")[0].strip() for line in block] == [
+        "hops skills info hops-app references/hops-app-built.md",
+        "hops skills info hops-app references/data.md",
+        "hops skills info hops-app references/look.md",
+        "hops skills info hops-design",
+        "hops fg preview <the source feature group>",
+    ]
+    for ref in ("hops-app-built.md", "data.md", "look.md"):
+        assert len((APP.parent / ref).read_text()) < 32_000
+    assert len((APP.parent.parent.parent / "hops-design" / "SKILL.md").read_text()) < 32_000
+    flat = " ".join(text.split())
+    assert "one command a call" in flat
+    assert "is read before a deploy or a fix, not before the first write" in flat
