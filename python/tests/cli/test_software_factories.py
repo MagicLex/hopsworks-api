@@ -2263,6 +2263,10 @@ def test_the_app_skeleton_has_two_modes_a_first_screen_and_click_motion():
     # Only a page-shaped sheet reserves a page's height; a verdict or a record is as tall as its
     # content, or look reports the reserved space as an empty gap.
     assert "min-height" not in sheet and "min-height" in _css_rule(css, ".sheet.page")
+    # The toolbar's padding shorthand comes after the select rule: without its own right
+    # padding a toolbar select's text runs under the chevron.
+    toolbar = css.index(".toolbar input, .toolbar select, .toolbar button {")
+    assert css.index(".toolbar select { padding-right: var(--s6); }") > toolbar
     # The sheet follows the mode: paper tokens only, no light value of its own. A prod app in dark
     # mode showed a white sheet on its dark page (2026-12-09).
     assert "color-scheme" not in sheet and not re.search(r"#[0-9a-f]{3,6}", sheet)
