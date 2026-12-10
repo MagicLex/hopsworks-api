@@ -30,7 +30,9 @@ Decide in this order, and let the earlier win a conflict:
   width, by what the app is for. The skeleton's `.hero`, `.display`, `.stage` and `.sheet`
   (hops-app `references/look.md`).
 - The headline side is never emptier than the visual beside it: under the figure go its
-  parts (`.split`), the key stats or the chips, never blank page.
+  parts (`.split`), the key stats or the chips, never blank page. The key stats go on the
+  headline side, last, never in a row under the hero: beside a taller stage the skeleton runs
+  them as rows down to the stage's foot.
 - The output is an object, not a description of one: the invoice as a page, the
   prediction as a card, the answer as a message, drawn on a tinted stage. It is the
   visual centre of the first screen.

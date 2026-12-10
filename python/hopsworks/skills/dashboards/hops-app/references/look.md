@@ -86,7 +86,7 @@ a pie turns into bars on their own (`hopsNarrow`).
 | `.badge`, `.badge.accent` | an attribute of a row as a pill |
 | `.share > *` | a row's share of the total (`style="width: <n>%"`) |
 | `tr.clickable`, `aria-selected` | a row that opens something: it gives on a click, the chosen one is a tinted band |
-| `.stats` of `.stat` (`.label`, `.value`) | key figures in one divided row; `.value.accent`, `.value.danger` |
+| `.stats` of `.stat` (`.label`, `.value`) | key figures in one divided row; `.value.accent`, `.value.danger`; as the last part of the hero's headline side, rows down to the stage's foot |
 | `.charts` of `figure` (`figcaption` with `.finding` and `.unit`, `.chart > canvas`, `.numbers`, `.source`) | charts side by side, stacked when narrow, height reserved |
 | `.table-wrap > table`, `td.num`, `td.id` | records; numbers right-aligned, tabular; a slight zebra and a row hover; a shade on the side that scrolls |
 | `.bar` (`.track`, `.fill`, `.fill.mid`, `.fill.high`, `.num`) | a score in a row |
@@ -137,7 +137,9 @@ app listens for `click` on a tab to load its panel.
 A part the skeleton lacks is composed from these tokens and the spacing scale, in `app.css`
 after the skeleton's rules.
 
-The first screen of an app with a result to show:
+The first screen of an app with a result to show. The key stats are the headline side's last
+part, never a row under the hero: beside a taller stage they run as rows down to its foot, and
+look reports blank page under the headline as a large empty gap.
 
 ```html
 <section class="hero">
@@ -146,6 +148,8 @@ The first screen of an app with a result to show:
       <div class="figure"><span class="unit">€</span>810<span class="unit">.77</span></div></div>
     <div class="split" role="img" aria-label="Excl. VAT €692.36, VAT €118.41"><i style="flex: 692.36"></i><i style="flex: 118.41"></i></div>
     <div class="parts"><div><span>Excl. VAT</span><b>€692.36</b></div><div><span>VAT</span><b>€118.41</b></div></div>
+    <div class="stats"><div class="stat"><div class="label">Lines</div><div class="value">14</div></div>
+      <div class="stat"><div class="label">Due</div><div class="value">Dec 31</div></div></div>
   </div>
   <div class="stage"><article class="sheet page swap" id="sheet"></article><div class="thumbs"></div></div>
 </section>
