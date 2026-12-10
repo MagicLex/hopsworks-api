@@ -64,6 +64,34 @@ keeps its chat frame, the conversation and its composer.
   offices or "data".
 - The title names the app once. One line under it at most, eight words or fewer.
 
+### Professional by default
+Every app is a real product for real work, never a toy. Fast and efficient, yes; jolly or toy
+styling, no. A playful look (emoji, large type, loud colour) is built only when the user asks
+for it, and only as far as they ask.
+
+- **Icons, not emoji.** No emoji as an icon, bullet, status or decoration: not in a title, a
+  label, a list or beside a result. An icon is a Lucide glyph (lucide.dev, ISC licence; the
+  skeleton carries none), inline SVG at text size in the muted colour, and only where it helps
+  find or tell apart (an action, a file type); otherwise none. A result is named in words or shown as the object itself.
+- **Display type at a restrained scale.** The display size is for one figure, a number. A
+  result that is a word or a name (a class, a sign, a category) is a heading: from the title
+  size up to twice the body size. A monospace face (the heading face of themes D and I) never
+  sets a word at display size.
+- **Every size comes from the type scale** (Hierarchy and copy), none in between or above.
+- **A label and its value never touch.** At least one spacing step between them, the label
+  muted, above or before its value; the pairs of one row share their baseline and edges
+  (`.stats`).
+- **Focus rings on keyboard focus only** (`:focus-visible`), never at rest, on load or after
+  a click, in the theme's accent.
+
+What reads as amateur, never in the default look:
+- an emoji as an icon, or a large emoji above or beside a result;
+- a word at display size, in any face;
+- a number glued to its label ("Confidence64.7%");
+- a focus ring or a glow on a control at rest;
+- several accent colours, a gradient, a shadow on every card;
+- centred paragraphs, decorative dividers, exclamation marks in copy.
+
 ### Tokens (hopsworks-front)
 
 An app built in Hopsable takes the same token names with the values of one of five themes, picked
@@ -110,7 +138,7 @@ records, an inspector, filters across charts) also follows
   a full outline.
 - Tabs are text on a hairline with the selected tab underlined in the accent, never filled buttons; a question box is a full-width `textarea` with its button in one border. Copy `.tabs` and `form.ask` from the skeleton (hops-app `references/look.md`).
 - A `select` drops the native arrow (`appearance: none`) and draws its own muted chevron with extra right padding; copy the `select` rule from the skeleton's `app.css` so the arrow never sits against the border.
-- No colour gradients, no emoji in titles or labels, no logo badge.
+- No colour gradients, no emoji (Professional by default), no logo badge.
 
 ### Surfaces and nesting
 - No shadow unless it means "floats above the page": a popover, a menu, a sticky
@@ -149,8 +177,8 @@ records, an inspector, filters across charts) also follows
 
 ### Hierarchy and copy
 - Three type sizes per view, plus at most one display figure: titles 16 to 20px,
-  body 15px, labels and metadata 12 to 14px, the display figure 40 to 76px. Nothing under
-  12px. Emphasise by de-emphasising the rest (muted text), not
+  body 15px, labels and metadata 12 to 14px, the display figure 40 to 76px and only for a
+  number. Nothing under 12px. Emphasise by de-emphasising the rest (muted text), not
   by adding sizes or colors.
 - Show, do not tell: no intro paragraph, no "This dashboard shows...", no
   marketing copy. A heading names the thing; the numbers and charts speak.
@@ -203,7 +231,7 @@ records, an inspector, filters across charts) also follows
 
 ### Charts
 A chart tells one finding at a glance and keeps every number readable. Each rule rests on
-the research under "Chart research" below.
+the research in [references/chart-research.md](references/chart-research.md).
 
 - **Library.** A charting library, never hand-drawn SVG: Chart.js in a custom app (the
   hops-app skeleton's `static/vendor/` and `static/chart-theme.js`), Superset's charts in a
@@ -280,47 +308,6 @@ Hopsworks dark card `#171717` and dark muted `#262626`. The closest pair is char
 context under protan vision, ΔE 8.4. Chart focus is a darker step of the accent: the accent itself
 is 2.74:1 on white, under the 3:1 a mark needs, so buttons keep `#1eb182` and marks use
 `#1b7d5e`. The skeleton's `chart-theme.js` holds both columns and recolours drawn charts when the mode changes.
-
-#### Chart research
-- Position on a common scale is read most accurately, then length, then angle and area
-  (Cleveland and McGill, *Graphical Perception*, JASA 79(387), 1984; replicated by Heer and
-  Bostock, *Crowdsourcing Graphical Perception*, CHI 2010). Pie and donut slices are read from
-  arc, angle and area, all less accurate than a shared baseline (Skau and Kosara, *Arcs,
-  Angles, or Areas*, Computer Graphics Forum 35(3), EuroVis 2016). This guides the choice of
-  form; it bans none.
-- A title that states the finding is what readers recall, and it frames how they read the
-  chart (Kong, Liu, Karahalios, *Frames and Slants in Titles of Visualizations on
-  Controversial Topics*, CHI 2018; Borkin et al., *Beyond Memorability*, IEEE TVCG 2015).
-  Readers prefer charts with text annotations and take away what the annotation says
-  (Stokes, Setlur, Cogley, Satyanarayan, Hearst, *Striking a Balance*, IEEE TVCG 29(1), 2023).
-  The annotated chart is the base genre of narrative visualisation (Segel and Heer,
-  *Narrative Visualization*, IEEE TVCG 16(6), 2010).
-- Colour carries meaning only when it is scarce: grey for context, one saturated hue for the
-  focus (Few, *Practical Rules for Using Color in Charts*, Visual Business Intelligence
-  Newsletter, 2008). Small marks need larger colour differences than large ones (Szafir,
-  *Modeling Color Difference for Visualization Design*, IEEE TVCG 24(1), 2018). Palettes are
-  checked under simulated colour vision deficiency (Machado, Oliveira, Fernandes, IEEE TVCG
-  15(6), 2009). Mark contrast: WCAG 2.2, SC 1.4.11; identity not by colour alone: SC 1.4.1.
-- A truncated value axis inflates the perceived effect, even when the truncation is marked
-  (Correll, Bertini, Franconeri, *Truncating the Y-Axis: Threat or Menace?*, CHI 2020).
-- On phones, linear layouts are read faster than radial ones (Brehmer, Lee, Isenberg, Choe,
-  *Visualizing Ranges over Time on Mobile Phones*, IEEE TVCG 26(1), 2019). A small version
-  keeps the message and drops density (Kim, Moritz, Hullman, *Design Patterns and Trade-Offs
-  in Responsive Visualization for Communication*, Computer Graphics Forum 40(3), 2021;
-  Hoffswell, Li, Liu, *Techniques for Flexible Responsive Visualization Design*, CHI 2020).
-- Gridlines and frames are ink that carries no data: keep them light (Tufte, *The Visual
-  Display of Quantitative Information*, data-ink ratio). Every chart's numbers in a table:
-  WCAG 2.2, SC 1.1.1. A fixed chart height keeps the page still (web.dev, Cumulative Layout
-  Shift).
-- Rated beauty raises trust in a chart (Lin and Thornton, *Fooled by beautiful data*,
-  PsyArXiv preprint, 2021, DOI 10.31234/osf.io/dnr9s) and perceived aesthetics go with longer
-  engagement (Cawthon and Vande Moere, *The Effect of Aesthetic on the Usability of Data
-  Visualization*, IEEE IV 2007). Both are correlational or preprint results: they support
-  care in the details, not any number on a page.
-- Practice: the Urban Institute *Data Visualization Style Guide* (left-aligned titles,
-  sentence case, bars from zero, a source line on every figure); the Financial Times *Visual
-  Vocabulary* (form chosen by the relationship shown); Datawrapper, Muth, *What to consider
-  when using text in data visualizations*, 2022 (label directly, two text sizes).
 
 ## Docs
 - Refactoring UI, "use fewer borders": https://www.refactoringui.com/
