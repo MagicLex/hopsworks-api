@@ -50,16 +50,18 @@ purpose, at random when it gives none (hops-design `references/themes.md`), with
 command; an edit keeps all of them. In a Hopsable sandbox the start is staged in the image with its
 packages installed (`$HOPS_APP_START`); elsewhere the command copies it from the references and
 installs. A Python app copies `"$R/app_skeleton/."` into `apps/<name>` in place of the first two
-lines, and leaves out the `node -e` line and the two lines after it (its description is `app.py`'s
-docstring):
+lines. `set_name.py` writes the title and description into the page's head, its heading and the line
+under it, and the description into `package.json` and the top of `server.js` (`app.py`'s docstring),
+so the Preview names the app from the first frame:
 
 ```bash
 R=$(hops skills info hops-app references/data.md | sed -n '2s|^# \(.*\)/data\.md$|\1|p') && [ -n "$R" ] && [ ! -e apps/<name> ] && mkdir -p apps &&
 if [ -d "$HOPS_APP_START" ]; then mkdir apps/<name> && cp -r "$HOPS_APP_START/." apps/<name>/; else mkdir apps/<name> && cp -r "$R/trino_js/." "$R/app_skeleton/static" apps/<name>/ && (cd apps/<name> && npm install --no-audit --no-fund --loglevel=error); fi &&
 cd apps/<name> &&
-node -e 'const fs=require("fs"),n=process.argv[1],d=fs.readFileSync(0,"utf8").trim(),p=JSON.parse(fs.readFileSync("package.json"));fs.writeFileSync("package.json",JSON.stringify({...p,name:n,description:d},null,2)+"\n");fs.writeFileSync("server.js",fs.readFileSync("server.js","utf8").replace("App description.",()=>d))' '<name>' <<'DESC' &&
+python3 "$R/set_name.py" '<name>' <<'APP' &&
+<the app's title, as the user would name it>
 <the description in one sentence>
-DESC
+APP
 cd static && T=<the theme the request fits, else $(shuf -n1 -e warm-stone plex-instrument manrope-soft editorial-serif warm-terminal)> &&
 sed -i "s|themes/warm-stone.css|themes/$T.css|" index.html &&
 sed -i "s|#1eb182|$(grep -o -m1 -- '--accent: #[0-9a-fA-F]*' themes/$T.css | cut -d' ' -f2)|; s|>A<|><the app name's first letter or digit, else A><|" icon.svg &&

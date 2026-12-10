@@ -3124,13 +3124,12 @@ def test_the_setup_command_names_and_describes_a_new_app(tmp_path):
     assert command[1].startswith('if [ -d "$HOPS_APP_START" ]; then mkdir apps/<name> && cp -r "$HOPS_APP_START/." apps/<name>/; else')
     assert "npm install" in command[1] and command[1].endswith("fi &&")
     assert command[2] == "cd apps/<name> &&"
-    assert command[3].startswith("node -e '") and command[3].endswith("'<name>' <<'DESC' &&")
-    assert "replace(\"App description.\",()=>d)" in command[3]
-    assert command[4] == "<the description in one sentence>" and command[5] == "DESC"
-    assert command[6].startswith("cd static && T=")
+    assert command[3] == "python3 \"$R/set_name.py\" '<name>' <<'APP' &&"
+    assert command[4:7] == ["<the app's title, as the user would name it>", "<the description in one sentence>", "APP"]
+    assert command[7].startswith("cd static && T=")
     assert command[-1] == 'echo "theme: $T"'
     flat = " ".join(text.split())
-    assert "leaves out the `node -e` line and the two lines after it" in flat
+    assert "node -e" not in flat
     assert "neither takes an edit of its own" in flat
     start = APP.parent / "trino_js"
     assert "\nApp description.\n" in (start / "server.js").read_text()
@@ -3150,7 +3149,7 @@ def test_the_setup_command_names_and_describes_a_new_app(tmp_path):
     python_form = "\n".join(
         [f'R="{APP.parent}" && [ ! -e apps/<name> ] && mkdir -p apps &&',
          'cp -r "$R/app_skeleton/." apps/<name>/ &&',
-         command[2]] + command[6:]
+         command[2], command[3], "Churn Lookup", "Which customers leave next, and why.", "APP"] + command[7:]
     )
     python_form = (
         python_form.replace("<name>", "churn-lookup")
@@ -3172,7 +3171,98 @@ def test_the_setup_command_names_and_describes_a_new_app(tmp_path):
     # An app folder that exists already is never copied over.
     again = subprocess.run(["bash", "-c", python_form], cwd=tmp_path, capture_output=True, text=True)
     assert again.returncode != 0
+    page = (app / "static" / "index.html").read_text()
+    assert "<title>Churn Lookup</title>" in page and "<hgroup><h1>Churn Lookup</h1>" in page
+    assert '<p class="muted">Which customers leave next, and why.</p></hgroup>' in page
+    assert (app / "app.py").read_text().startswith('# ruff: noqa: INP001\n"""Which customers leave next, and why.\n')
 
+
+def test_the_start_page_names_the_app_and_keeps_the_mark_quiet(tmp_path):
+    # Prod 2026-12-10, Stockholm Flights at Step 3: the setup command named the app in package.json
+    # and server.js only, so the Preview showed the start's "App" under a bordered "Made in Hopsable"
+    # chip, the loudest thing on the page. The page's title, description and head now carry the
+    # app's own words, and the mark is quiet text that the start's page does not show at all.
+    root = Path(__file__).resolve().parents[2]
+    text = (root / "hopsworks/cli/templates/hops-app-builder.md").read_text()
+    command = text[text.index("```bash\nR=$(hops skills info hops-app references/data.md") + len("```bash\n") :]
+    command = command[: command.index("```")]
+    command = f'R="{APP.parent}" && [ -n "$R" ]' + command[command.index(" && [ ! -e apps/<name> ]") :]
+    start = tmp_path / "start"
+    shutil.copytree(TRINO_JS, start)
+    shutil.copytree(APP / "static", start / "static")
+    command = (
+        command.replace("<name>", "stockholm-flights")
+        .replace("<the app's title, as the user would name it>", "Stockholm <Flights> & Co's")
+        .replace("<the description in one sentence>", 'Live "map" of the flights over Stockholm.')
+        .replace(
+            "<the theme the request fits, else $(shuf -n1 -e warm-stone plex-instrument manrope-soft editorial-serif warm-terminal)>",
+            "warm-stone",
+        )
+        .replace("<the app name's first letter or digit, else A>", "S")
+    )
+    if subprocess.run(["sed", "--version"], capture_output=True).returncode != 0:
+        command = command.replace("sed -i ", "sed -i '' ")
+    work = tmp_path / "work"
+    work.mkdir()
+    run = subprocess.run(
+        ["bash", "-c", command], cwd=work, capture_output=True, text=True,
+        env={**os.environ, "HOPS_APP_START": str(start)},
+    )
+    assert run.returncode == 0, run.stderr
+    app = work / "apps" / "stockholm-flights"
+    title = "Stockholm &lt;Flights&gt; &amp; Co&#x27;s"
+    about = "Live &quot;map&quot; of the flights over Stockholm."
+    page = (app / "static" / "index.html").read_text()
+    assert f"<title>{title}</title>" in page
+    assert f'<meta name="description" content="{about}">' in page
+    assert f'<meta property="og:title" content="{title}">' in page
+    assert f'<meta property="og:description" content="{about}">' in page
+    assert f'<hgroup><h1>{title}</h1><p class="muted">{about}</p></hgroup>' in page
+    assert ">App<" not in page and '"App"' not in page
+    package = json.loads((app / "package.json").read_text())
+    assert package["name"] == "stockholm-flights"
+    assert package["description"] == 'Live "map" of the flights over Stockholm.'
+    assert '\nLive "map" of the flights over Stockholm.\n' in (app / "server.js").read_text()
+
+    # The mark: muted text, no border and no accent swatch, on main's edges, and hidden while main
+    # holds only the start's title, description and mode button.
+    css = (APP / "static" / "app.css").read_text()
+    made = re.search(r"\n\.made \{([^}]*)\}", css).group(1)
+    assert "border" not in made and "accent" not in made and "background" not in made
+    assert "color: var(--muted)" in made
+    assert ".made::before" not in css
+    foot = re.search(r"\n\.foot \{([^}]*)\}", css).group(1)
+    assert "max-width: 72rem; margin: 0 auto" in foot
+    assert "\nmain:not(:has(> :not(h1, hgroup, .mode))) + .foot { display: none; }" in css
+    assert "\nhgroup > p { margin: var(--s1) 0 0; }" in css
+    body = page[page.index("<body>") : page.index("</body>")]
+    main = body[body.index("<main>") + 6 : body.index("</main>")]
+    assert re.findall(r"<(\w+)", main) == ["hgroup", "h1", "p", "button"] and 'class="mode"' in main
+    assert re.search(r"</main>\s*<footer class=\"foot\">", body)
+
+
+def test_a_description_never_ends_the_comment_or_docstring_it_is_written_into(tmp_path):
+    # server.js holds the description in a /* */ comment and app.py in a """ docstring: a */, a """
+    # or a backslash (C:\\Users reads as a \\U escape) written as is would stop the app at start.
+    about = 'Reads */ and """quoted""" paths like C:\\Users\\data.'
+    script = APP.parent / "set_name.py"
+    for kind, files, check in (
+        ("js", {"server.js": TRINO_JS / "server.js"}, ["node", "--check", "server.js"]),
+        ("py", {"app.py": APP / "app.py"}, [sys.executable, "-m", "py_compile", "app.py"]),
+    ):
+        work = tmp_path / kind
+        work.mkdir()
+        for name, source in files.items():
+            shutil.copy(source, work / name)
+        done = subprocess.run(
+            [sys.executable, str(script), "paths"], input=f"Paths\n{about}\n", cwd=work, capture_output=True, text=True
+        )
+        assert done.returncode == 0, done.stderr
+        compiled = subprocess.run(check, cwd=work, capture_output=True, text=True)
+        assert compiled.returncode == 0, compiled.stderr
+    namespace: dict = {}
+    exec(compile((tmp_path / "py" / "app.py").read_text().split("from __future__")[0], "app.py", "exec"), namespace)
+    assert namespace["__doc__"].splitlines()[0] == about
 
 def test_the_builder_reads_before_its_first_write_in_one_step_under_the_clip():
     # The read block was 66.5k characters with the hops-app skill, over the harness's 32,000-character

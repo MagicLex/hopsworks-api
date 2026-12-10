@@ -464,12 +464,12 @@ form:has(> .fields) > button { align-self: flex-start; }
 .fields { display: grid; gap: var(--s3) var(--s4); grid-template-columns: repeat(auto-fill, minmax(min(12rem, 100%), 1fr)); }
 .fields label { display: grid; gap: var(--s1); align-content: start; }
 .fields input, .fields select { min-width: 0; width: 100%; color: var(--text); }
-/* The page's foot: the "Made in Hopsable" mark, as text. A page published through Hopsable gets
-   the host's own mark, a link, and app.js then removes this one. */
-.foot { padding: var(--s4) var(--s5); }
-.made {
-  display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px;
-  border: 1px solid var(--line); border-radius: var(--radius);
-  color: var(--muted); font-size: 0.8rem;
-}
-.made::before { content: ""; width: 8px; height: 8px; border-radius: 2px; background: var(--accent); }
+/* The page's foot: the "Made in Hopsable" mark, quiet muted text on main's edges. A page published
+   through Hopsable gets the host's own mark, a link, and app.js then removes this one. */
+.foot { max-width: 72rem; margin: 0 auto; padding: var(--s4) var(--s5); }
+.made { color: var(--muted); font-size: 0.8rem; }
+/* A title and the one line under it. */
+hgroup > p { margin: var(--s1) 0 0; }
+/* The start's page (a main holding only its title, description and mode button) shows no mark:
+   the mark never leads an empty page. It shows once the app writes its own content. */
+main:not(:has(> :not(h1, hgroup, .mode))) + .foot { display: none; }
