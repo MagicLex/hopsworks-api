@@ -32,7 +32,7 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --bg: #3f3f3f;
-    --tint: #4a4a48;
+    --tint: #343432;
     --line: #5a5a56;
     --text: #dcdccc;
     --muted: #bcb9a9;
@@ -52,7 +52,7 @@
 }
 :root[data-theme="dark"] {
   --bg: #3f3f3f;
-  --tint: #4a4a48;
+  --tint: #343432;
   --line: #5a5a56;
   --text: #dcdccc;
   --muted: #bcb9a9;

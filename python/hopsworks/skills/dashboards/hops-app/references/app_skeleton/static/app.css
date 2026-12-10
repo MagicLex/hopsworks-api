@@ -81,6 +81,8 @@ main {
   display: grid; gap: var(--s5); grid-template-columns: minmax(0, 1fr);
 }
 main > section + section { border-top: 1px solid var(--line); padding-top: var(--s5); }
+/* A heading after other content in the same section opens a new group: twice the gap inside one. */
+section > * + h2 { margin-top: var(--s6); }
 
 /* Key figures in one row, divided by hairlines: each stat draws its own left rule, and
    the row, pulled left by one padding, clips the rule of the first stat on every line,
@@ -207,6 +209,9 @@ table { width: 100%; border-collapse: collapse; }
 th { text-align: left; color: var(--muted); font-weight: 500; font-size: 0.8rem; }
 td, th { padding: var(--s2); border-bottom: 1px solid var(--line); }
 th:first-child, td:first-child { padding-left: 0; }
+/* A slight zebra, half the tint, so a long row stays easy to follow; the hover is the full tint.
+   :where() keeps the zebra under a selected row's own background. */
+tbody tr:where(:nth-child(even)) { background: color-mix(in srgb, var(--tint) 50%, transparent); }
 tbody tr:hover { background: var(--tint); }
 /* Quantities right-aligned; ids are labels, left-aligned with tabular digits. */
 td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
@@ -214,7 +219,16 @@ td.id { font-variant-numeric: tabular-nums; }
 /* A table wider than the page scrolls inside this frame. contain: inline-size keeps
    the table's width out of every ancestor's size, so no grid or flex row around it
    grows past the right edge of the page. */
-.table-wrap { overflow-x: auto; contain: inline-size; }
+.table-wrap {
+  overflow-x: auto; contain: inline-size;
+  /* A shade on the side that has more to scroll to: the two ground-coloured covers scroll with the
+     table and hide a shade once its edge is reached. */
+  background:
+    linear-gradient(to right, var(--bg) 30%, transparent) left / 2rem 100% no-repeat local,
+    linear-gradient(to left, var(--bg) 30%, transparent) right / 2rem 100% no-repeat local,
+    radial-gradient(farthest-side at 0 50%, var(--line), transparent) left / 0.75rem 100% no-repeat scroll,
+    radial-gradient(farthest-side at 100% 50%, var(--line), transparent) right / 0.75rem 100% no-repeat scroll;
+}
 
 .bar { display: flex; align-items: center; gap: var(--s2); }
 .bar .track { flex: 1; height: 0.5rem; border-radius: 999px; background: var(--line); overflow: hidden; }
@@ -255,9 +269,11 @@ body[data-starting] .band::after {
 
 /* ---- The first screen (hops-design "The first screen"). ---------------------------------
    A hero: the headline result on one side, the app's output as an object on the other. Below
-   60rem they stack. Its sizes are reserved, so nothing under it moves when its content changes. */
+   60rem they stack. Its sizes are reserved, so nothing under it moves when its content changes.
+   Both sides start at the top: the headline is the first thing under the band, never a figure
+   floating in the middle of the stage's height. */
 .hero {
-  display: grid; gap: var(--s6); align-items: center;
+  display: grid; gap: var(--s6); align-items: start;
   grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
 }
 @media (max-width: 60rem) { .hero { grid-template-columns: minmax(0, 1fr); } }
@@ -297,19 +313,27 @@ body[data-starting] .band::after {
 .drop.over { outline: 2px solid var(--accent); }
 /* The stage holds the app's output as an object: a plain tinted surface, and on it a .sheet
    (a page, a result, a card) that is the one place a shadow is used. The sheet takes the paper
-   tokens, so it follows the mode like the page, and has a reserved height. No texture: a dotted
+   tokens, so it follows the mode like the page. No texture: a dotted
    ground around an empty sheet reads as a placeholder. */
 .stage { min-width: 0; padding: var(--s5); border-radius: 16px; background-color: var(--tint); }
 .sheet {
   --bg: var(--paper); --text: var(--paper-text); --muted: var(--paper-muted); --line: var(--paper-line);
   background: var(--bg); color: var(--text); border-radius: 6px; padding: var(--s5);
-  max-width: 35rem; min-height: 30rem; margin: 0 auto; display: flex; flex-direction: column;
+  max-width: 35rem; margin: 0 auto; display: flex; flex-direction: column;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06), 0 12px 32px rgba(0, 0, 0, 0.1);
 }
 .sheet > .end { margin-top: auto; }
+/* An output shaped as a page (an invoice, a document, a slide) reserves a page's height, so the
+   stage holds still while pages swap; any other sheet is as tall as its content. */
+.sheet.page { min-height: 30rem; }
 /* A chart or a form shown as the object on the stage: the paper look at its own size. */
 .sheet.wide { max-width: none; min-height: 0; }
-@media (max-width: 40rem) { .stage { padding: var(--s3); } .sheet.wide { padding: var(--s4); } }
+/* On a phone the stage gives up its ground and padding: the paper with its shadow is the one box,
+   and the output keeps the width of the page. */
+@media (max-width: 40rem) {
+  .stage { padding: 0; background: none; }
+  .sheet, .sheet.wide { padding: var(--s4); }
+}
 /* A photo as the stage's ground (hops-app references/images.md): it fills the stage behind the
    sheet, and the sheet keeps its paper. Its credit sits in the foot. */
 .stage.photo {
@@ -337,7 +361,7 @@ body[data-starting] .band::after {
 /* An attribute of a row (a rate, a type, a plan): a pill. A state stays a dot and a word. */
 .badge {
   display: inline-block; padding: 1px 7px; border-radius: 999px; font-size: 0.7rem;
-  font-weight: 500; background: var(--tint); color: var(--muted);
+  font-weight: 500; background: var(--tint); color: var(--muted); white-space: nowrap;
 }
 .badge.accent { background: var(--accent-soft); color: var(--chart-focus); }
 /* A row's share of the total, under its number. */
@@ -412,7 +436,7 @@ kbd {
 /* A source line under a chart, a result or a page: muted, small. */
 .source { color: var(--muted); font-size: 0.8rem; }
 /* The key figures under the hero's headline. */
-.hero .stats { margin-top: var(--s5); grid-template-columns: repeat(auto-fit, minmax(min(7rem, 100%), 1fr)); }
+.hero .stats { margin-top: var(--s5); grid-template-columns: repeat(auto-fit, minmax(min(5.5rem, 100%), 1fr)); }
 /* A form of fields: the fields, then its button under them. */
 form:has(> .fields) { flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: var(--s4); }
 form:has(> .fields) > button { align-self: flex-start; }

@@ -2259,7 +2259,10 @@ def test_the_app_skeleton_has_two_modes_a_first_screen_and_click_motion():
     for selector in [".hero", ".display .figure", ".split", ".stage", ".sheet", ".thumb", ".badge", ".share"]:
         assert _css_rule(css, selector), selector
     sheet = _css_rule(css, ".sheet")
-    assert "min-height" in sheet and "box-shadow" in sheet
+    assert "box-shadow" in sheet
+    # Only a page-shaped sheet reserves a page's height; a verdict or a record is as tall as its
+    # content, or look reports the reserved space as an empty gap.
+    assert "min-height" not in sheet and "min-height" in _css_rule(css, ".sheet.page")
     # The sheet follows the mode: paper tokens only, no light value of its own. A prod app in dark
     # mode showed a white sheet on its dark page (2026-12-09).
     assert "color-scheme" not in sheet and not re.search(r"#[0-9a-f]{3,6}", sheet)

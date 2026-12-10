@@ -48,7 +48,8 @@ sed -i "s|#1eb182|$(grep -o -m1 -- '--accent: #[0-9a-fA-F]*' themes/$T.css | cut
 
 The page is written for this app from the tokens and components of `app.css` (look.md), never from
 a copied page. Before the first write read the copy's `static/index.html`, `static/app.js` and
-`static/hops.js` (the helpers the page imports: `el`, `format`, `figure`, `load`, `getJSON`);
+`static/hops.js`: the page imports `el`, `format` and `figure` from `./app.js`, and `load` and
+`getJSON` from `./hops.js`;
 look.md describes `app.css` and `chart-theme.js`, so those two are not read.
 
 Write in an order where every saved state runs, since the Preview reloads after each file: first

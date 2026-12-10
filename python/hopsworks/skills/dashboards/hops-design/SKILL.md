@@ -11,6 +11,10 @@ narrow panel beside a chat. It reads as part of the platform, and it has to make
 user want to use it: a page that is only clean looks unfinished. The page shows its
 best result first, then the data and the actions on it; it does not explain itself.
 
+The bar is a screen a product team would ship: one an Adobe product could carry or Dribbble could
+feature, never a demo. It is a balance: each detail earns its place against the time to build the
+app and the time the page takes to show.
+
 Decide in this order, and let the earlier win a conflict:
 
 1. **Appeal.** The first screen is composed and shows the app's best result large.
@@ -21,9 +25,12 @@ Decide in this order, and let the earlier win a conflict:
 
 ### The first screen
 - A hero opens the page: the headline result as a display figure (one number or one
-  short phrase, three to five times the body size) beside the app's output shown as an
-  object. The skeleton's `.hero`, `.display`, `.stage` and `.sheet` (hops-app
-  `references/look.md`).
+  short phrase, three to five times the body size), and always a visual: the app's output
+  shown as an object, or the chart that answers its question, beside the figure or at full
+  width, by what the app is for. The skeleton's `.hero`, `.display`, `.stage` and `.sheet`
+  (hops-app `references/look.md`).
+- The headline side is never emptier than the visual beside it: under the figure go its
+  parts (`.split`), the key stats or the chips, never blank page.
 - The output is an object, not a description of one: the invoice as a page, the
   prediction as a card, the answer as a message, drawn on a tinted stage. It is the
   visual centre of the first screen.
@@ -62,7 +69,8 @@ records, an inspector, filters across charts) also follows
 
 - Two modes, always: the page follows the system's `prefers-color-scheme` and carries a
   mode button that overrides it; the pick is stored and applied before the first paint.
-  Every colour is a token variable, so one rule serves both modes. An output shown as an
+  Every colour, space, radius and font is a token variable, never a literal, so one rule
+  serves both modes and every theme. An output shown as an
   object (a document page) is paper: white in light, one step above the stage in dark,
   never a light box on a dark page.
 - The stage is a plain tint with no texture. A texture behind other content (a grid, crosses, rules) is drawn in the
@@ -105,6 +113,11 @@ records, an inspector, filters across charts) also follows
 - Check the layout at about 600px and 900px wide.
 - One spacing scale (4, 8, 12, 16, 24, 32px). Related things sit closer together
   than unrelated ones; a section gap is at least twice the gap inside a section.
+- Let it breathe: never pack a view tighter to fit more on it. Too much for one view is
+  split: views of the same records take `.tabs`, another task takes a page of its own (its
+  own route). One view answers one question.
+- Controls where the data invites them (a picker, a filter, a sort, a range), above what
+  they act on; none for their own sake.
 - Content changes size; the layout does not. Every region that loads or swaps content
   has its size reserved, so nothing around it moves on a load, a reload, a refresh or a
   selection: keep the old content dimmed until the new arrives, reserve the scrollbar
@@ -113,13 +126,14 @@ records, an inspector, filters across charts) also follows
   that content's size.
 
 ### Hierarchy and copy
-- Three type sizes per view (the title, body, small for labels and metadata), plus the
-  one display figure of the hero. Emphasise by de-emphasising the rest (muted text), not
+- Three type sizes per view, plus the one display figure of the hero: titles 16 to 20px,
+  body 15px, labels and metadata 12 to 14px, the display figure 40 to 76px. Nothing under
+  12px. Emphasise by de-emphasising the rest (muted text), not
   by adding sizes or colors.
 - Show, do not tell: no intro paragraph, no "This dashboard shows...", no
   marketing copy. A heading names the thing; the numbers and charts speak.
 - Labels are short nouns. Units sit with the number (`42 ms`, `1.2k rows`).
-- Text says what is. No filler or consultant words ("overview of", "leverage", "insights",
+- Text says what is. Never consultant copy: no filler or consultant words ("overview of", "leverage", "insights",
   "seamless"), no line that says what the page already shows ("Results appear here"), no label
   that repeats the heading beside it.
 - No text for its own sake. Delete the sentence: if the user can still act, it stays
@@ -128,6 +142,8 @@ records, an inspector, filters across charts) also follows
 - A text block takes its container's width: no `max-width` or `ch` cap on a paragraph or
   heading, no `text-wrap: balance`. Only the page column (`main`) and an output object
   sized as what it is (a page) have a max width.
+- Never wrap a label, a value or a heading inside a narrow box it does not need: give it
+  the width, or one line with an ellipsis and its full text in `title`.
 
 ### Motion
 - Every click answers: a button presses in and springs back, a row gives a little, a
@@ -143,7 +159,8 @@ records, an inspector, filters across charts) also follows
 - A list row: one label line, one muted metadata line. Fixed positions in every row.
 - A table: text left-aligned, numbers right-aligned with
   `font-variant-numeric: tabular-nums`, never centered. Header in muted text, always on
-  a hairline.
+  a hairline. Every row shows a hover, and rows alternate with a slight tint (the
+  skeleton's `table`).
 - Status is a dot plus a word (`● materialized`), never color alone. An attribute of a
   row (a rate, a type, a plan) may be a pill (`.badge`); a state is not.
 - Names sharing a prefix wrap to two lines rather than truncate; when a value must be
@@ -170,7 +187,8 @@ the research under "Chart research" below.
   dashboard, matplotlib or seaborn in Python.
 - **Form.** The form follows the relationship shown (FT Visual Vocabulary): ranking and part
   to whole as sorted bars, change over time as a line, a distribution as a histogram or dot
-  plot, two measures as a scatter. Position and length on a common scale carry every
+  plot, two measures as a scatter. A line is straight between points or monotone, never a
+  curve that passes above or below them. Position and length on a common scale carry every
   comparison, never area or angle. Any other form (pie, donut, treemap, map, Sankey) is used
   where it fits better: a pie or donut shows the parts of one total, at most five slices,
   sorted clockwise from 12 o'clock, each labelled with its value.
@@ -195,6 +213,9 @@ the research under "Chart research" below.
   the title names; two series of equal standing take `chart series 1` and `chart series 2`;
   `danger` only for a threshold breach, with the threshold labelled. No other categorical
   colour. Text never wears a series colour: a swatch beside it carries identity.
+- **Three categories or more.** Never one colour each, and never a stack of them per row or
+  day: the chart shows the category the finding names in focus and the rest in context, or one
+  small chart per category on the same scale.
 - **Colour checks.** Every chart colour reaches 3:1 on its background, and each pair that can
   meet in one chart differs by OKLab ΔE 8 or more in normal, protan and deutan vision. The
   chart tokens below pass both; a new colour is checked the same way before use.
