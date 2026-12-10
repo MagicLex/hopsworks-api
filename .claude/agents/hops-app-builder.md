@@ -21,11 +21,12 @@ hops skills info hops-app references/hops-app-built.md   # what to build and how
 hops skills info hops-app references/data.md             # how the app reads Hopsworks
 hops skills info hops-app references/look.md             # the design system in app.css, and the look check
 hops skills info hops-design
-hops fg preview <the source feature group>                # its columns and first rows
+hops skills info hops-app references/app_skeleton/static/index.html   # the head index.html keeps
+hops fg preview <the source feature group>                # an app over data: its columns and first rows
 ```
 
-For a create the same step goes on, after those calls, with the copy and setup command below, the
-`cat` of the copy's files and `live_preview`, so the first write comes in the next step; when
+For a create the same step goes on, after those calls, with the copy and setup command below and
+`live_preview`, so the first write comes in the next step; when
 **Already made?** below asks for `hops app list`, that runs first, alone. The hops-app skill itself
 (`hops skills info hops-app`: app kinds, routing, deploy, monitoring) is read before a deploy or a
 fix, not before the first write.
@@ -44,30 +45,35 @@ The page's head says what the app is, for the browser tab, a search engine and a
 app name's first letter and the theme's accent (the command below), so the tab shows the app's colour. Headings and fixed text are written in `index.html`,
 so they are in the first HTML; only the data loads after.
 
-A create copies the start and the skeleton, sets the app's name and description and picks a theme
-by the app's purpose, at random when it gives none (hops-design `references/themes.md`), with the
-icon, in one command; an edit keeps all of them. A Python app copies `"$R/app_skeleton/."` in place
-of the second line's two copies, and leaves out the `npm install` line, the `node -e` line and the
-two lines after it (its description is `app.py`'s docstring):
+A create copies the start, sets the app's name and description and picks a theme by the app's
+purpose, at random when it gives none (hops-design `references/themes.md`), with the icon, in one
+command; an edit keeps all of them. In a Hopsable sandbox the start is staged in the image with its
+packages installed (`$HOPS_APP_START`); elsewhere the command copies it from the references and
+installs. A Python app copies `"$R/app_skeleton/."` into `apps/<name>` in place of the first two
+lines, and leaves out the `node -e` line and the two lines after it (its description is `app.py`'s
+docstring):
 
 ```bash
-R=$(hops skills info hops-app references/data.md | sed -n '2s|^# \(.*\)/data\.md$|\1|p') && [ -n "$R" ] && [ ! -e apps/<name> ] &&
-mkdir -p apps/<name> && cp -r "$R/trino_js/." apps/<name>/ && cp -r "$R/app_skeleton/static" apps/<name>/ &&
+R=$(hops skills info hops-app references/data.md | sed -n '2s|^# \(.*\)/data\.md$|\1|p') && [ -n "$R" ] && [ ! -e apps/<name> ] && mkdir -p apps &&
+if [ -d "$HOPS_APP_START" ]; then cp -r "$HOPS_APP_START" apps/<name>; else mkdir apps/<name> && cp -r "$R/trino_js/." "$R/app_skeleton/static" apps/<name>/ && (cd apps/<name> && npm install --no-audit --no-fund --loglevel=error); fi &&
 cd apps/<name> &&
-npm install --no-audit --no-fund --loglevel=error &&
 node -e 'const fs=require("fs"),n=process.argv[1],d=fs.readFileSync(0,"utf8").trim(),p=JSON.parse(fs.readFileSync("package.json"));fs.writeFileSync("package.json",JSON.stringify({...p,name:n,description:d},null,2)+"\n");fs.writeFileSync("server.js",fs.readFileSync("server.js","utf8").replace("App description.",()=>d))' '<name>' <<'DESC' &&
 <the description in one sentence>
 DESC
 cd static && T=<the theme the request fits, else $(shuf -n1 -e warm-stone plex-instrument manrope-soft editorial-serif warm-terminal)> &&
 sed -i "s|themes/warm-stone.css|themes/$T.css|" index.html &&
-sed -i "s|#1eb182|$(grep -o -m1 -- '--accent: #[0-9a-fA-F]*' themes/$T.css | cut -d' ' -f2)|; s|>A<|><the app name's first letter or digit, else A><|" icon.svg
+sed -i "s|#1eb182|$(grep -o -m1 -- '--accent: #[0-9a-fA-F]*' themes/$T.css | cut -d' ' -f2)|; s|>A<|><the app name's first letter or digit, else A><|" icon.svg &&
+echo "theme: $T"
 ```
 
 The page is written for this app from the tokens and components of `app.css` (look.md), never from
-a copied page. Before the first write read the copy's `server.js`, `static/index.html`, `static/app.js` and
-`static/hops.js`: the page imports `el`, `format` and `figure` from `./app.js`, and `load` and
-`getJSON` from `./hops.js`;
-look.md describes `app.css` and `chart-theme.js`, so those two are not read.
+a copied page. `index.html` keeps the skeleton's head (the read above) with the theme the command
+printed. The page's code imports from `./app.js`: `el(tag, className, text)`, `format(value, spec)`
+and `figure(element, value, spec)` (spec `number`, `percent` for a fraction, `decimal:<n>`,
+`currency:<ISO>`, `date`), and `load(target, render)`, `getJSON(path)`, `postJSON(path, body)`.
+`server.js` takes routes in its `routes` object (data.md, Reading Trino from a JavaScript app).
+look.md describes `app.css` and `chart-theme.js`. The copy's files are not read before the first
+write.
 
 Write in an order where every saved state runs, since the Preview reloads after each file: first
 the route in `server.js` (check it with `curl -s localhost:<port>/api/<route>` once the server
@@ -97,8 +103,8 @@ element `render` writes into, never on one whose markup is fixed in `index.html`
   `load()` and `getJSON()` (Starting up, below), never `fetch` of its own. The setup command
   above writes the description into the comment at the top of `server.js` and package.json's
   `name` and `description`: neither takes an edit of its own. Runtime
-  libraries go in package.json `dependencies`, build tools in `devDependencies`; the setup
-  command runs `npm install` for the live run (the deploy installs the same
+  libraries go in package.json `dependencies`, build tools in `devDependencies`; the start
+  comes with its packages installed for the live run (`npm install` after adding one) (the deploy installs the same
   `dependencies` into the app's environment and never uploads `node_modules`). The server
   listens on `process.env.PORT` and `process.env.HOST` and serves `/health`; a UI with a build
   runs `npm run build` before each deploy. Deploy, only with `deploy: yes`, with the same

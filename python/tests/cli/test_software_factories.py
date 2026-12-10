@@ -3093,22 +3093,24 @@ def test_a_new_app_is_written_route_first_with_no_template_and_its_own_icon_colo
 
 def test_the_setup_command_names_and_describes_a_new_app(tmp_path):
     # The name and description were two model steps of their own (an edit of server.js's comment,
-    # a sed of package.json); the setup command after the copy writes both. The description goes in
-    # on a quoted heredoc, so an apostrophe cannot break the shell's quoting.
+    # a sed of package.json); the setup command writes both, copies the start (staged in a Hopsable
+    # sandbox with its packages, $HOPS_APP_START) and prints the theme it drew. The description goes
+    # in on a quoted heredoc, so an apostrophe cannot break the shell's quoting.
     root = Path(__file__).resolve().parents[2]
     text = (root / "hopsworks/cli/templates/hops-app-builder.md").read_text()
     command = text[text.index("```bash\nR=$(hops skills info hops-app references/data.md") + len("```bash\n") :]
     command = command[: command.index("```")].splitlines()
-    assert command[0].endswith('[ -n "$R" ] && [ ! -e apps/<name> ] &&')
-    assert command[1].startswith("mkdir -p apps/<name> && cp -r")
+    assert command[0].endswith('[ -n "$R" ] && [ ! -e apps/<name> ] && mkdir -p apps &&')
+    assert command[1].startswith('if [ -d "$HOPS_APP_START" ]; then cp -r "$HOPS_APP_START" apps/<name>; else')
+    assert "npm install" in command[1] and command[1].endswith("fi &&")
     assert command[2] == "cd apps/<name> &&"
-    assert command[3].startswith("npm install")
-    assert command[4].startswith("node -e '") and command[4].endswith("'<name>' <<'DESC' &&")
-    assert "replace(\"App description.\",()=>d)" in command[4]
-    assert command[5] == "<the description in one sentence>" and command[6] == "DESC"
-    assert command[7].startswith("cd static && T=")
+    assert command[3].startswith("node -e '") and command[3].endswith("'<name>' <<'DESC' &&")
+    assert "replace(\"App description.\",()=>d)" in command[3]
+    assert command[4] == "<the description in one sentence>" and command[5] == "DESC"
+    assert command[6].startswith("cd static && T=")
+    assert command[-1] == 'echo "theme: $T"'
     flat = " ".join(text.split())
-    assert "leaves out the `npm install` line, the `node -e` line and the two lines after it" in flat
+    assert "leaves out the `node -e` line and the two lines after it" in flat
     assert "neither takes an edit of its own" in flat
     start = APP.parent / "trino_js"
     assert "\nApp description.\n" in (start / "server.js").read_text()
@@ -3123,12 +3125,12 @@ def test_the_setup_command_names_and_describes_a_new_app(tmp_path):
     )
     assert found.stdout.strip() == str(APP.parent), found.stderr
 
-    # The Python form (the skeleton copied whole; no npm install, no node -e and its heredoc) runs
-    # from the workspace and sets the theme and the icon.
+    # The Python form (the skeleton copied whole; no node -e and its heredoc) runs from the
+    # workspace, sets the theme and the icon and prints the theme.
     python_form = "\n".join(
-        [f'R="{APP.parent}" && [ ! -e apps/<name> ] &&',
-         'mkdir -p apps/<name> && cp -r "$R/app_skeleton/." apps/<name>/ &&',
-         command[2]] + command[7:]
+        [f'R="{APP.parent}" && [ ! -e apps/<name> ] && mkdir -p apps &&',
+         'cp -r "$R/app_skeleton/." apps/<name>/ &&',
+         command[2]] + command[6:]
     )
     python_form = (
         python_form.replace("<name>", "churn-lookup")
@@ -3143,6 +3145,7 @@ def test_the_setup_command_names_and_describes_a_new_app(tmp_path):
         python_form = python_form.replace("sed -i ", "sed -i '' ")
     run = subprocess.run(["bash", "-c", python_form], cwd=tmp_path, capture_output=True, text=True)
     assert run.returncode == 0, run.stderr
+    assert run.stdout.strip() == "theme: editorial-serif"
     app = tmp_path / "apps" / "churn-lookup"
     assert "themes/editorial-serif.css" in (app / "static" / "index.html").read_text()
     assert ">C<" in (app / "static" / "icon.svg").read_text()
@@ -3153,7 +3156,8 @@ def test_the_setup_command_names_and_describes_a_new_app(tmp_path):
 
 def test_the_builder_reads_before_its_first_write_in_one_step_under_the_clip():
     # The read block was 66.5k characters with the hops-app skill, over the harness's 32,000-character
-    # cut of one tool result (pnpm sim 2026-12-10, run-before.md step 4 read look.md again).
+    # cut of one tool result (pnpm sim 2026-12-10, run-before.md step 4 read look.md again); the copy's
+    # files were read back after the copy (prod turn 824: a 160-line cat).
     root = Path(__file__).resolve().parents[2]
     text = (root / "hopsworks/cli/templates/hops-app-builder.md").read_text()
     block = text[text.index("Before the first write, read the parts of **hops-app**") :]
@@ -3164,11 +3168,18 @@ def test_the_builder_reads_before_its_first_write_in_one_step_under_the_clip():
         "hops skills info hops-app references/data.md",
         "hops skills info hops-app references/look.md",
         "hops skills info hops-design",
+        "hops skills info hops-app references/app_skeleton/static/index.html",
         "hops fg preview <the source feature group>",
     ]
-    for ref in ("hops-app-built.md", "data.md", "look.md"):
+    for ref in ("hops-app-built.md", "data.md", "look.md", "app_skeleton/static/index.html"):
         assert len((APP.parent / ref).read_text()) < 32_000
     assert len((APP.parent.parent.parent / "hops-design" / "SKILL.md").read_text()) < 32_000
     flat = " ".join(text.split())
     assert "one command a call" in flat
     assert "is read before a deploy or a fix, not before the first write" in flat
+    assert "The copy's files are not read before the first write." in flat
+    # The helpers the playbook names are the skeleton's own exports.
+    page = (APP / "static" / "app.js").read_text()
+    for helper in ("el(tag, className, text)", "format(value, spec", "figure(element, value, spec"):
+        assert "export function " + helper in page
+    assert "export { getJSON, load, postJSON };" in page
