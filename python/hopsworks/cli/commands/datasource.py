@@ -1028,7 +1028,8 @@ _SPECS: dict[str, _Spec] = {
             _Opt(
                 "--dataset",
                 "datasetName",
-                "Dataset the connector reads and writes.",
+                "Dataset name as `hops files list` shows it (Resources, "
+                "<project>_featurestore.db), not a path. Create checks that it exists.",
                 required=True,
             ),
         ),
