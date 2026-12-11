@@ -1182,11 +1182,26 @@ class Deleter:
         return self._environment(asset)
 
     def _data_source(self, asset: Asset) -> str:
+        """Delete the data source unless a feature group is left on it, since Hopsworks deletes every feature group made from it with it."""
+        import click
+        from hopsworks.cli.commands import datasource
         from hopsworks_common.core import rest
 
         # A data source has no description to prove whose it is.
         if asset.owned_by:
             return f"kept {asset}: not created by {asset.owned_by}"
+        try:
+            connector_id = datasource._get_connector(self.fs, asset.name)["id"]
+        except click.ClickException as exc:
+            if _missing(exc.__cause__ or exc):
+                return "gone"
+            raise
+        try:
+            groups = datasource._groups_on(self.fs, connector_id)
+        except click.ClickException as exc:
+            return f"kept {asset}: {exc.message}"
+        if groups:
+            return f"kept {asset}: {', '.join(groups)} use{'s' if len(groups) == 1 else ''} it"
         try:
             with events.tracked("datasource", "delete", name=asset.name):
                 rest._send_request(
@@ -1194,6 +1209,7 @@ class Deleter:
                     rest._project_path(
                         "featurestores", self.fs.id, "storageconnectors", asset.name
                     ),
+                    query_params={"expectedId": connector_id},
                 )
         except Exception as exc:
             if _missing(exc):
