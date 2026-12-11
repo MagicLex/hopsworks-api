@@ -873,8 +873,8 @@ def test_lease_renew_needs_a_token(churn):
 def test_lease_release_with_another_token_leaves_it(churn):
     system_doc.acquire(churn)
     done = invoke("factory", "system", "lease", "release", "churn", "--token", "x")
-    assert done.exit_code == 0
-    assert "No lease held with that token" in done.output
+    assert done.exit_code == 4
+    assert "no build lease of churn is held with that token" in done.output
     assert system_doc.lease(churn) is not None
 
 
