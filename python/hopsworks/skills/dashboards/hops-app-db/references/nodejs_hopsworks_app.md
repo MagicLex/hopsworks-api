@@ -31,6 +31,7 @@ the environment: they are read once over REST with the pod's job JWT.
 ## Secrets
 
 Any private secret of the starting user, for example a third-party API key
+stored with `hopsworks.get_secrets_api().create_secret(name, value)` or
 created in the Hopsworks UI under Account settings → Secrets:
 
 ```js
