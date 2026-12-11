@@ -67,7 +67,7 @@ a pie turns into bars on their own (`hopsNarrow`).
 | `form`, `label`, `input`, `select`, `textarea`, `button` | one primary button per view |
 | `.tabs` of `button.tab`, each with a `[role="tabpanel"]` | views of one page; the selected tab is underlined in the accent |
 | `form.ask` with a `textarea` and a `button` | a question box the width of its container; grows from two lines to a cap |
-| `.loading`, `.empty`, `.error` | first load, no data, a failure in words |
+| `.loading`, `.empty`, `.error` | first load, no data, a failure in words; `load()` from `hops.js` places them and adds `.retry` |
 | `[aria-busy="true"]` | a list being reloaded, kept and dimmed |
 | `.card` | the one boxed level, for content that must stand apart |
 
