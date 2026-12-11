@@ -8,6 +8,8 @@ stdin line, {"id", "op", "args"}, and one JSON answer per stdout line, {"id", "o
 
 rows reads an external feature group, which has no Trino table, through the Query Service:
 all of it, kept ROWS_TTL_S seconds per group, filtered, grouped and aggregated here.
+online reads the online store of a live group (hops-fg references/live.md) the same way, kept
+ONLINE_TTL_S seconds, so every tab of the app shares one read per period.
 """
 
 import json
@@ -25,6 +27,8 @@ import pandas as pd
 ROWS_BOUND = 100_000  # rows an external group may have to be read per page view
 ROWS_TTL_S = 600  # the Query Service serves one read at a time per replica: one read per group per 10 min per app
 MAX_ROWS = 1000  # rows one answer returns
+ONLINE_BOUND = 10_000  # rows a live group may hold to be read whole per period
+ONLINE_TTL_S = 2  # one online read per group every 2 s, however many tabs poll it
 
 _project = None  # logged in by main(), before the first request
 _fs = None
@@ -138,6 +142,38 @@ def rows(group, version=1, **query):
     return query_rows(_load(group, version), **query)
 
 
+def _load_online(group, version):
+    """The online rows of a live group, read again after ONLINE_TTL_S; past ONLINE_BOUND rows refused.
+
+    A refusal is kept for ROWS_TTL_S, so a group past the bound is read once per period. The client
+    applies `limit` after the online query returns (its SQL carries no LIMIT), so the refusal is the bound.
+    """
+    table = f"online:{group}_{version}"
+    with _handles_lock:
+        lock = _rows_locks.setdefault(table, threading.Lock())
+    with lock:
+        kept = _rows.get(table)
+        if kept and time.monotonic() - kept[0] < (ROWS_TTL_S if isinstance(kept[1], str) else ONLINE_TTL_S):
+            if isinstance(kept[1], str):
+                raise ValueError(kept[1])
+            return kept[1]
+        fg = _handle("feature group", group, version, lambda: _fs.get_feature_group(group, version=version))
+        rows = fg.read(online=True, dataframe_type="pandas", limit=ONLINE_BOUND + 1)
+        if len(rows) > ONLINE_BOUND:
+            refusal = (
+                f"{group}_{version} holds more than {ONLINE_BOUND:,} online rows, more than a page reads at once: "
+                f"read it by key with vector() through a feature view."
+            )
+            _rows[table] = (time.monotonic(), refusal)
+            raise ValueError(refusal)
+        _rows[table] = (time.monotonic(), rows)
+        return rows
+
+
+def online(group, version=1, **query):
+    return query_rows(_load_online(group, version), **query)
+
+
 def vector(view, entry, version=1):
     fv = _handle("feature view", view, version, lambda: _fs.get_feature_view(view, version=version))
     found = _records(fv.get_feature_vector(entry, return_type="pandas"))
@@ -157,7 +193,7 @@ def chat(agent, text, conversation_id=None):
     return {"text": reply.text, "conversation_id": reply.conversation_id}
 
 
-OPERATIONS = {"rows": rows, "vector": vector, "predict": predict, "chat": chat}
+OPERATIONS = {"rows": rows, "online": online, "vector": vector, "predict": predict, "chat": chat}
 
 
 def _send(message):

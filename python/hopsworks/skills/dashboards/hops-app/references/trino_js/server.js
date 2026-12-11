@@ -146,7 +146,8 @@ export async function query(sql, params = [], { catalog = "delta", missingOk = f
 /*
 The Hopsworks SDK, for what Trino cannot read: sdk.py, one child process started on first use and
 kept. rows() reads an external feature group (a source read in place, which has no Trino table),
-vector() an online feature vector, predict() a deployment's predictions, chat() an agent's reply.
+online() the online rows of a live group, vector() an online feature vector, predict() a deployment's
+predictions, chat() an agent's reply.
 A child that exits fails its pending calls and is started again by the next one; it exits with
 this server, since its stdin closes. A call that passes SDK_TIMEOUT_MS kills the child, since the
 request still holds one of its threads (a predictor that never answers would hold them all).
@@ -216,7 +217,7 @@ async function sdkCall(op, args, what) {
       bridge.child.stdin.write(`${JSON.stringify({ id, op, args })}\n`);
     });
   } catch (error) {
-    throw unavailable(error.message.includes("rows and is read in place") ? error.message : what, error);
+    throw unavailable(/rows and is read in place|online rows, more than/.test(error.message) ? error.message : what, error);
   } finally {
     inFlight -= 1;
   }
@@ -232,6 +233,12 @@ filters take ==, !=, >, >=, <, <=, in; metrics count, sum, avg, min, max, count_
 */
 export function rows(group, version = 1, { columns, filters, group_by, metrics, order_by, limit } = {}) {
   return sdkCall("rows", { group, version, columns, filters, group_by, metrics, order_by, limit }, "The data is not ready yet.");
+}
+
+// The online rows of a live group (hops-fg references/live.md), the same parts as rows(), read at most every 2 s:
+// online("stockholm_aircraft", 1, { order_by: [{ column: "seen_at", descending: true }], limit: 500 }).
+export function online(group, version = 1, { columns, filters, group_by, metrics, order_by, limit } = {}) {
+  return sdkCall("online", { group, version, columns, filters, group_by, metrics, order_by, limit }, "The live data is not ready yet.");
 }
 
 // One row of a feature view's online features, as an object: vector("customers", { customer_id: 7 }).
