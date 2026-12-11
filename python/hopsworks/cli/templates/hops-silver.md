@@ -97,6 +97,7 @@ The start time is the time that job's backfill run started, not rounded: the fir
 The command prints the next run, which with a start in the past is a missed window being replayed; record the first window, in `outputs.jobs`.
 With `quality.alert_on_failure`, create a failure alert on each job (`hops job alert create <slug>-<cadence> --receiver <receiver> --status failed --severity critical`; `hops alert receiver list` for the receiver, asking which one when there are several, and recording it).
 Tag every silver and rejects feature group `analytics_table` with `{"layer": "silver", "lifecycle": "<layer.lifecycle>"}` (`hops fg tag add <name> analytics_table --value '...'`).
+When the cluster has no `analytics_table` tag schema (HTTP 404, error 370000), leave the tables untagged, record it in `decisions`, and say once that an admin installs it (hops-analytics, The analytics_table tag).
 
 ### verify
 
