@@ -9,7 +9,7 @@ from unittest import mock
 import pytest
 import click
 from click.testing import CliRunner
-from hopsworks.cli import session, waits
+from hopsworks.cli import output, session, waits
 from hopsworks.cli.commands import job as job_cmd
 from hopsworks.cli.main import cli
 from hopsworks_common import client
@@ -1012,7 +1012,11 @@ def test_a_wait_on_a_named_execution_still_reports_an_ended_run(mock_project):
     awaited.assert_called_once()
 
 
-def _refused(code: int, retry_after: str | None) -> RestAPIError:
+def _refused(
+    code: int,
+    retry_after: str | None,
+    message: str = "Platform class parse is starting jobs at its maximum rate; job pptx_pages_parse was not started",
+) -> RestAPIError:
     import json
 
     import requests
@@ -1025,7 +1029,7 @@ def _refused(code: int, retry_after: str | None) -> RestAPIError:
     response._content = json.dumps(
         {
             "errorCode": code,
-            "errorMsg": "Platform class parse is starting jobs at its maximum rate; job pptx_pages_parse was not started",
+            "errorMsg": message,
         }
     ).encode()
     return RestAPIError("http://hopsworks/jobs/pptx_pages_parse/executions", response)
@@ -1100,3 +1104,62 @@ def test_a_start_stops_resending_at_its_budget():
     with pytest.raises(click.ClickException, match="maximum rate"):
         job_cmd._run(job, "j", False, "run", sleep=slept.append, jitter=lambda: 0)
     assert slept == [1] * (embed.START_SENDS - 1)
+
+
+@pytest.mark.parametrize(
+    ("code", "retry_after", "message", "said"),
+    [
+        (
+            130111,
+            "31",
+            "Platform class parse is starting jobs at its maximum rate; job pptx_pages_parse was not started",
+            "Platform class parse is starting jobs at its maximum rate; job pptx_pages_parse was not started; "
+            "nothing was started; run it again after 31 s",
+        ),
+        (
+            130112,
+            "60",
+            "Platform class parse has 8 executions in flight, its maximum is 8",
+            "Platform class parse has 8 executions in flight, its maximum is 8; "
+            "nothing was started; run it again once one of them ends (about 60 s)",
+        ),
+        (
+            130113,
+            None,
+            "The creator of job pptx_pages_parse has 2 executions of platform class parse in flight, the maximum is 2",
+            "The creator of job pptx_pages_parse has 2 executions of platform class parse in flight, the maximum is 2; "
+            "nothing was started; run it again once one of them ends",
+        ),
+        (
+            150138,
+            "5",
+            "The project is starting another workload. Retry in a moment.",
+            "The project is starting another workload. Retry in a moment; nothing was started; run it again after 5 s",
+        ),
+    ],
+)
+def test_a_start_the_cli_gives_up_on_names_its_cause_and_when_to_run_again(
+    code, retry_after, message, said
+):
+    # Papercut 22: a bare refusal led the agent to tell the user to ask an administrator.
+    job = _answering([_refused(code, retry_after, message)])
+    with pytest.raises(click.ClickException) as refused:
+        job_cmd._run(job, "pptx_pages_parse", False, "run", sleep=lambda s: None)
+    assert refused.value.message == said
+    assert "admin" not in refused.value.message.lower()
+
+
+def test_a_resend_says_the_platform_s_own_cause(monkeypatch):
+    said = []
+    monkeypatch.setattr(job_cmd, "_report_run", lambda *a, **k: None)
+    monkeypatch.setattr(output, "info", lambda fmt, *args: said.append(fmt % args))
+    job = _answering(
+        [
+            _refused(130111, "1", "Platform class parse could not take its start slot"),
+            "execution",
+        ]
+    )
+    job_cmd._run(
+        job, "pptx_pages_parse", False, "run", sleep=lambda s: None, jitter=lambda: 0
+    )
+    assert said == ["Platform class parse could not take its start slot; waiting 1 s"]

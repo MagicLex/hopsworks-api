@@ -645,7 +645,7 @@ def _send(
     kind: str,
     sleep: Any = time.sleep,
     jitter: Any = random.random,
-    busy: str | None = None,
+    busy: Any = None,
 ) -> Any:
     """What start() returns, sent again after a capacity refusal with a short Retry-After.
 
@@ -665,8 +665,9 @@ def _send(
                 or waited + wait > START_WAIT_BUDGET_S
             ):
                 raise
+            said = busy(exc) if callable(busy) else busy
             output.info(
-                "%s; waiting %d s", busy or f"{kind} jobs are at capacity", wait
+                "%s; waiting %d s", said or f"{kind} jobs are at capacity", wait
             )
             waited += wait
             sleep(wait + jitter())
