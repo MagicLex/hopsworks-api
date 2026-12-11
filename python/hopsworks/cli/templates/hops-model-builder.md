@@ -36,6 +36,9 @@ sandbox may run a newer one, and an argument that works here can fail there. Pri
    yet (`hops fv info <view>` fails), create it first from the prompt's feature groups and label:
    `hops fv create <view> --feature-group <fg>:<v> --except <key>,<event time> --join ... --labels
    <label>` (**hops-fv**): the view serves model inputs only, and lookups by the key still work.
+   Every other column the model will not use (a date such as `signup_date`, a free-text or id
+   column) goes in `--except` too: a column left in the view and dropped in training is still
+   a feature the deployment must be sent.
 2. **Split once, in memory, by entity.** A view often holds several rows per entity (a deal's
    daily snapshots): a random row split puts the same entity in train and test and inflates the
    score. `train.py` reads the view once with its keys and splits with `split_by_key` of

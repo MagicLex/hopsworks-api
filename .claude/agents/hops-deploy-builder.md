@@ -46,6 +46,11 @@ switch it to `<v>` in place (step 4), never accept it as it is.
      [--passed-feature <f> ...] [--cores <cores>] [--memory <memory>]
    ```
 
+   `--passed-feature` names each view feature the caller sends instead of the online store: an
+   app whose form takes the entity's details (a new customer's plan, region, seats) passes every
+   one of them, and an app that sends only a key passes none. The app's inputs decide it, before
+   the create: changing it later means a new deployment.
+
    `<name>` is a letter first, then letters and digits (`orderreturns`, never `order-returns`, `order_returns` or `2024churn`):
    Hopsworks refuses any other name, and without `--name` the model's name is used.
 
@@ -70,6 +75,8 @@ switch it to `<v>` in place (step 4), never accept it as it is.
 
    ```bash
    hops deployment predict <name> --data '{"instances": [{"<key>": <known_entity>}]}'
+   # with passed features, each one in the same row beside the key (a date feature is sent as "YYYY-MM-DD"):
+   hops deployment predict <name> --data '{"instances": [{"<key>": <known_entity>, "plan": "pro", "seats": 12}]}'
    hops deployment info <name> --stable 60
    ```
 
