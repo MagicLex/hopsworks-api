@@ -93,7 +93,7 @@ Every judge check and the analysis job take the same keys:
 - `headers`: extra headers as a dict; a value `$NAME` is replaced from the environment at call time (for gateway tokens).
 - `reasoning_effort`: for models that take one.
 
-On the project's LLM gateway, set `base_url="$HOPSWORKS_LLM_ANTHROPIC_BASE_URL"` (`provider="anthropic"`) or `"$HOPSWORKS_LLM_OPENAI_BASE_URL"` (`provider="openai"`), `model` from `hops llm gateway status`, and `api_key_env="SERVING_API_KEY"`: no provider key. Hopsworks sets these variables in the project's jobs while its LLM gateway access is on. Never store the base URL `hops llm gateway status` shows: it is a cluster address. Without `api_key_env` the provider's conventional variable is read (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, ...); set it for a job by adding it to your account's environment variables.
+On the project's LLM gateway, use `provider="hopsworks"`: no provider key, and no `model`, `base_url`, `api_key_env` or `headers` (the spec is refused with any of them). It picks its model as `llm` (`references/monitoring.md`, the judge on the gateway). Without `api_key_env` the provider's conventional variable is read (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, ...); set it for a job by adding it to your account's environment variables.
 An `anthropic` judge with no key runs on the Claude Code login the user connected (`CLAUDE_CODE_OAUTH_TOKEN`, handed to the job by the platform), unless it names `api_key_env`, `base_url` or `headers`: Claude Code calls its own endpoint, so a routed judge needs a key.
 
 ## Built-in judge templates

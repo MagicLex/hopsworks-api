@@ -43,10 +43,7 @@ agent = agents.get_agent("refundsagent")     # the deployment these are written 
 suite = agents.suites.create(
     "Refunds",
     checks=[
-        check("llm_judge", "quality", provider="anthropic",
-              model="<model>",                  # from `hops llm gateway status` (External models, or default), or HOPSWORKS_LLM_MODEL
-              base_url="$HOPSWORKS_LLM_ANTHROPIC_BASE_URL",  # read where the judge runs
-              api_key_env="SERVING_API_KEY",    # the project's API key, where Hopsworks injects it
+        check("llm_judge", "quality", provider="hopsworks",   # the project's LLM gateway: no key, no model or base_url
               criteria=["Answers the question", "Uses the customer key the user gave"]),
         check("tool_call"),                 # each task names the tool it expects
         check("no_tool_error"),
