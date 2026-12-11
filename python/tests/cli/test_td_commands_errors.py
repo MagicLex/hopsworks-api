@@ -72,7 +72,7 @@ def test_split_parquet_export_keeps_flight_map_units_and_pandas_label_dtype(
     client._get_flight_info.return_value.endpoints = [SimpleNamespace(ticket=b"test")]
     dtype = pa.map_(pa.string(), pa.timestamp("ns"))
     table = pa.table({"clocks": pa.array([None, []], dtype)})
-    client._connection.do_get.return_value = table.to_reader()
+    client._connection_for_read.return_value.do_get.return_value = table.to_reader()
     labels = pd.DataFrame({"label": pd.Series([1, None], dtype="Int64")})
 
     def read(*args, **kwargs):
