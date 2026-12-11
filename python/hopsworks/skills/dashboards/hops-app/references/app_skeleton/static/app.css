@@ -313,6 +313,15 @@ body[data-starting] .band::after {
 /* A chart or a form shown as the object on the stage: the paper look at its own size. */
 .sheet.wide { max-width: none; min-height: 0; }
 @media (max-width: 40rem) { .stage { padding: var(--s3); } .sheet.wide { padding: var(--s4); } }
+/* A photo as the stage's ground (hops-app references/images.md): it fills the stage behind the
+   sheet, and the sheet keeps its paper. Its credit sits in the foot. */
+.stage.photo {
+  padding: var(--s6); background-color: var(--tint);
+  background-image: url("img/cover.jpg"); background-size: cover; background-position: center;
+}
+@media (max-width: 40rem) { .stage.photo { padding: var(--s4); } }
+.credit { margin-left: var(--s4); color: var(--muted); font-size: 0.8rem; }
+.credit a { color: inherit; }
 /* A value marked on the sheet: a tint of its series colour, the full text kept. */
 .mark-1, .mark-2, .mark-3 { border-radius: 4px; padding: 1px 5px; font-weight: 600; }
 .mark-1 { background: rgba(27, 125, 94, 0.3); }
