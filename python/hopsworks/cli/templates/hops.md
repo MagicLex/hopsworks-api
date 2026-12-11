@@ -21,26 +21,27 @@ Already known, no need to look again:
   "(Recommended)". Never end a turn with a question in prose.
 - Read only the tables the request names. A named table of a source read in place (SQL,
   warehouse, object store) is mounted as an external feature group (**hops-data-sources**, Mount
-  a table) and its rows shown with `hops fg preview <fg> --limit 20`: the Preview pane shows that
-  feature group. A CRM, Google Sheets or REST table cannot be mounted: preview it with `hops
+  a table) and its rows shown with `hops fg preview <fg> --limit 20`. A CRM, Google Sheets or REST table cannot be mounted: preview it with `hops
   datasource preview <source> --table <t>`; several tables of one source are one call with every
-  `--table` (a CRM, Google Sheets or REST source then fetches them with one job). A source lists its tables in one `hops datasource
+  `--table`. A source lists its tables in one `hops datasource
   tables <source>` call; on a source read in place, `hops datasource preview` is only for finding
   the table a request asks for without naming it. Never loop a preview over every table of a
-  source: each one is a read, and a source holds tables the user did not ask about.
-- Once a source is connected and the request names no table, ask one question with
-  `AskUserQuestion`, never a second one for the tables: **Preview all tables** (up to five;
-  picking it previews each, as the rule above says, with no table picker after; on a source read
-  in place its option text says it adds a feature group per table), **Preview one: `<table>`**
-  (one option per likely table, at most two) and **Tell me what this data is about** (a few lines
-  in the chat on which tables the source holds, what each holds and how they join, from `hops
-  datasource tables` and a `--limit 1` read per table, at most five, for its columns; those reads
-  also show in the Preview list).
-  A source with more than five tables previews or describes the five its names point to, and
-  says which.
+  source: each one is a read.
+- Once a source is connected and the request fixes neither how its tables are held (mount or
+  ingest; "keep" says neither) nor what to build, ask with `AskUserQuestion`, naming the tables in the question (all of them; on a source
+  with more than five, the five its names point to): **Mount as data table** (read in place, no
+  copy; no SQL, dashboard or metrics on it), "(Recommended)" unless the request points to those,
+  or **Ingest into Hopsworks** (a full copy, `hops fg ingest`; a large table takes time and
+  storage). The pick makes one feature group per named table. A CRM, Google Sheets or REST
+  source cannot be mounted: say so and ingest, no question.
+- Once mounted or ingested, show each one's rows (`hops fg preview <fg> --limit 20`; after an
+  ingest, rows copied against the source's count), then always ask, before any analysis:
+  **Analyze the tables**, "(Recommended)" (what each holds, how they join, what they could
+  carry: metrics, a model, a dashboard; then the next-step offer), or **Not now** (end naming
+  them).
 - A next-step offer (Explore, Pieces step 6) always has these two options: **Build a data
   pipeline over it** (a feature pipeline, bronze, silver and gold layers, a scheduled job) and
-  **Explore it in a notebook** (a notebook over the table). After a source read or mount, add
+  **Explore it in a notebook** (a notebook over the table). After a source read, mount or ingest, add
   **Build a semantic layer using selected tables**; picked, ask with `multiSelect`: **All**
   first, then up to three. The rest (four in all) are what
   the result points to: a dashboard over it, a model, or the whole ML system. An app only when
@@ -109,8 +110,7 @@ list`, `hops search <term>`, `hops fg info <name>`, `hops fg feature list <name>
 `hops fg preview <name> --limit 10`, `hops sql "<query>"` with a `LIMIT` (not for an external feature group: preview it). `hops sql` is Trino
 SQL: `date_diff('day', a, b)`, `date_trunc('month', ts)`, `approx_percentile`, a table is
 `<feature group>_<version>`, or `"<store>".<feature group>_<version>` when its STORE in `hops fg list` is not the project's own. Summarise in a few lines and make the next-step offer (Rules; over a listing, the offer is about the listed tables as a whole) with
-`AskUserQuestion` (a data pipeline over it, a notebook over it, a dashboard or an ML system over
-it), the one the user's words point to marked "(Recommended)".
+`AskUserQuestion`, the one the user's words point to marked "(Recommended)".
 
 ## Pieces
 
@@ -119,7 +119,7 @@ is the whole dispatch:
 
 | Piece | Needs | Makes | Exit check | Builder |
 | --- | --- | --- | --- | --- |
-| table | nothing (generated rows), or a table of a data source (mounted, the user keeps it; ingested when a metrics or dashboard piece of this turn reads it: neither reads a mount; a group of the project that already copies that table is reused, else ask, never a second copy) | feature group `<t>` with rows | `hops sql "SELECT * FROM <t>_<version> LIMIT 1"` prints a row (a mounted group: `hops fg preview <t> --limit 1`) | **hops-data-builder** |
+| table | nothing (generated rows), or a table of a data source (mounted or ingested (Rules); ingested when a metrics or dashboard piece of this turn reads it: neither reads a mount; a group of the project that already copies that table is reused, else ask, never a second copy) | feature group `<t>` with rows | `hops sql "SELECT * FROM <t>_<version> LIMIT 1"` prints a row (a mounted group: `hops fg preview <t> --limit 1`) | **hops-data-builder** |
 | features | feature groups with rows (a mounted one counts), or a data source | feature group `<f>` with rows, job `<f>-features` only on a schedule | `hops fg preview <f> --limit 1` prints a row | **hops-features-builder** |
 | model | feature view `<v>`, or feature groups with rows and the label | model `<m>` registered on `<v>` | `hops model info <m>` shows `Feature view` `<v> v<n>`; a model the user names is made, whatever its view | **hops-model-builder** |
 | inference | model `<m>`, and the feature view the user names or the one its training dataset reads | feature group `<m>_predictions` with rows; job `<m>-score` only on a schedule | `hops fg list` shows a feature group whose name or description names `<m>`, and `hops fg preview <it> --limit 1` prints a row | **hops-infer-builder** |
