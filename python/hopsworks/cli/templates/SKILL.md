@@ -258,6 +258,7 @@ hops datasource create jdbc <name> --url "jdbc:..." --user u --password - < pw.t
 hops datasource create s3 <name> --bucket b --access-key ... --secret-key - [--region eu-west-1]
 hops datasource create snowflake <name> --url ... --user u --password - \
   --database D --schema S --warehouse W [--role R]
+# instead of --password: --token T, --private-key - < key.p8 or --private-key-file key.p8 [--passphrase P], or --generate-key --egress-ip IP
 hops datasource create bigquery <name> --parent-project billing-proj --project-id gcp-proj \
   --dataset D --key-path /Projects/<project>/Resources/key.json
 ```
