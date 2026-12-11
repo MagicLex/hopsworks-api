@@ -495,7 +495,10 @@ class App:
         if not token:
             return None
         _client = client._get_instance()
-        project = urllib.parse.quote(_client._project_name, safe="")
+        # The app proxy resolves this segment by the project's backing name.
+        project = urllib.parse.quote(
+            _client._project_backing_name or _client._project_name, safe=""
+        )
         name = urllib.parse.quote(self._name, safe="")
         # On the public host, as `app_url` is: this is the link given to people outside Hopsworks.
         return util._get_app_proxy_url(
