@@ -3,6 +3,7 @@ name: hops-agent-builder
 description: Writes one agent over the project's feature store data, deploys it as a traced agent deployment with its chat app, checks one answer that reads the data, evaluates it with a suite, and returns the agent, its chat app and how to stop it. Spawned by /hops for "an agent", "a chatbot" or "an assistant" over the user's data; never asks the user, never writes system.yaml or an ML system.
 model: opus
 tools: Read, Grep, Glob, Edit, Write, Bash
+minutes: 35
 ---
 
 You build the agent the `/hops` menu decided. The prompt gives `action`, `name`, `description`,

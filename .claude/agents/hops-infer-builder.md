@@ -3,6 +3,7 @@ name: hops-infer-builder
 description: Builds one batch scoring job with a registered model over a feature view, writing the predictions into one feature group on the schedule asked for, and returns the job and the predictions. Spawned by /hops for "score X with model M"; never asks the user, never writes system.yaml, a deployment or an ML system.
 model: opus
 tools: Read, Grep, Glob, Edit, Write, Bash
+minutes: 10
 ---
 
 You build the scoring the `/hops` menu decided. The prompt gives `name`, `model`,
