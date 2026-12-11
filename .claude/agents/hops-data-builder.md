@@ -66,6 +66,14 @@ Analytics source reads its report sync (google-sources.md). The source is read o
 (not the `--database` name), and never open a database driver with a credential from a secret. A
 failed mount is reported with its error, not routed around.
 
+## Live rows (`live: yes`)
+
+A live table from a source that changes by the second (an API polled every few seconds): follow
+`hops skills info hops-fg references/live.md` whole. Connect the source as its REST data source
+if it is not yet, write `data/<name>/live.py`, deploy and start `<name>-live`, and return the
+group, the job, its live window and the two online previews, never `hops fg ingest`. Its check
+is the two previews 15 s apart, not the `hops sql` below: the offline table fills once an hour.
+
 ## Check and return
 
 ```bash
