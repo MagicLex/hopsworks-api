@@ -286,8 +286,6 @@ def _deploying(tmp_path, layer):
     """The layer's deploy.sh uploading under tmp_path, with a hops that records its calls."""
     uploads = tmp_path / "resources"
     script = layer / "deploy.sh"
-    text = script.read_text(encoding="utf-8")
-    script.write_text(text.replace("/hopsfs/Resources", str(uploads)), encoding="utf-8")
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     hops = bin_dir / "hops"
@@ -298,7 +296,11 @@ def _deploying(tmp_path, layer):
     python3 = bin_dir / "python3"
     python3.write_text(f'#!/bin/bash\nexec "{sys.executable}" "$@"\n')
     python3.chmod(0o755)
-    return uploads, script, {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"}
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"}
+    # /hopsfs is the mount's root: here a directory under tmp_path, so Resources/<slug> lands in uploads.
+    (tmp_path / "hopsfs").mkdir()
+    env["HOPSFS_ROOT"] = str(tmp_path / "hopsfs")
+    return tmp_path / "hopsfs" / "Resources", script, env
 
 
 def test_a_gold_layer_starts_with_the_runner_and_its_first_marts_dbt_project(
@@ -352,7 +354,10 @@ def test_the_gold_deploy_script_deploys_each_marts_jobs(tmp_path):
     subprocess.run([str(script), "returns"], env=env, check=True)
     calls = (tmp_path / "calls").read_text().splitlines()
     assert [c.split()[2] for c in calls] == ["shop-gold-returns-weekly"]
-    assert "--args --mart returns --cadence weekly --code-dir" in calls[0]
+    assert (
+        "--args --mart returns --cadence weekly --code-dir /hopsfs/Resources/shop-gold"
+        in calls[0]
+    )
     uploaded = _files(uploads / "shop-gold")
     assert {
         "run_layer.py",
@@ -377,7 +382,8 @@ def test_the_silver_deploy_script_deploys_the_jobs_the_record_lists(tmp_path):
     subprocess.run([str(script)], env=env, check=True)
     calls = (tmp_path / "calls").read_text().splitlines()
     assert [c.split()[2] for c in calls] == ["shop-silver-hourly", "shop-silver-daily"]
-    assert f"--args --cadence hourly --code-dir {uploads}/shop-silver" in calls[0]
+    # The job reads the layer where its container mounts HopsFS, whatever the upload went through.
+    assert "--args --cadence hourly --code-dir /hopsfs/Resources/shop-silver" in calls[0]
     uploaded = _files(uploads / "shop-silver")
     assert {"run_layer.py", "system.yaml", "dbt/macros/analytics.sql"} <= uploaded
     assert not (uploads / "shop-silver" / "dbt" / "target").exists()
@@ -385,6 +391,45 @@ def test_the_silver_deploy_script_deploys_the_jobs_the_record_lists(tmp_path):
     (tmp_path / "calls").unlink()
     subprocess.run([str(script), "daily"], env=env, check=True)
     assert (tmp_path / "calls").read_text().split()[2] == "shop-silver-daily"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="deploy.sh is a bash script")
+def test_the_deploy_script_takes_its_destination_from_the_mount(tmp_path):
+    layer = tmp_path / "shop-silver"
+    shutil.copytree(analytics.DBT_LAYER, layer)
+    sandbox = tmp_path / "Projects" / "demo"
+    sandbox.mkdir(parents=True)
+    status = tmp_path / "status.json"
+    status.write_text(json.dumps({"state": "mounted", "mountpoint": str(sandbox)}))
+
+    def choice(**env):
+        done = subprocess.run(
+            [str(layer / "deploy.sh")],
+            env={
+                **os.environ,
+                "DEPLOY_DEST_ONLY": "1",
+                "HOPSFS_MOUNT_STATUS": str(status),
+                "HOPSFS_ROOT": str(tmp_path / "no-hopsfs"),
+                **env,
+            },
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return done.stdout.strip()
+
+    # A sandbox has no /hopsfs: the destination is its mount of the project.
+    assert choice() == f"{sandbox}/Resources/shop-silver"
+    # /hopsfs wins where it is there.
+    (tmp_path / "hopsfs").mkdir()
+    assert choice(HOPSFS_ROOT=str(tmp_path / "hopsfs")) == (
+        f"{tmp_path}/hopsfs/Resources/shop-silver"
+    )
+    # No /hopsfs and no mount of the project: the layer goes up with `hops files upload`.
+    status.write_text(json.dumps({"state": "unmounted", "mountpoint": str(sandbox)}))
+    assert choice() == "upload Resources/shop-silver"
+    status.unlink()
+    assert choice() == "upload Resources/shop-silver"
 
 
 def test_silver_settings_not_answered_are_the_factory_forms_defaults(
