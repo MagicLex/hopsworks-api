@@ -155,11 +155,25 @@ def test_logs_of_a_running_app_in_json_mode_point_at_the_ui(apps):
     ("args", "message"),
     [
         (
-            ["--git-url", "https://git.invalid/r.git", "--entrypoint-script", "a.py"],
+            [
+                "--app-kind",
+                "streamlit",
+                "--git-url",
+                "https://git.invalid/r.git",
+                "--entrypoint-script",
+                "a.py",
+            ],
             "Streamlit Git repository apps require --git-provider.",
         ),
         (
-            ["--path", "Resources/a.py", "--entrypoint-script", "a.py"],
+            [
+                "--app-kind",
+                "streamlit",
+                "--path",
+                "Resources/a.py",
+                "--entrypoint-script",
+                "a.py",
+            ],
             "--entrypoint-script is only supported for Git repository apps.",
         ),
         (
@@ -204,6 +218,8 @@ def test_create_forwards_git_auto_redeploy(apps):
     result = _invoke(
         "create",
         "dash",
+        "--app-kind",
+        "streamlit",
         "--git-url",
         "https://git.invalid/r.git",
         "--git-provider",
@@ -219,7 +235,9 @@ def test_create_forwards_git_auto_redeploy(apps):
 
 def test_create_reports_a_failure(apps):
     apps.create_app.side_effect = RuntimeError("name taken")
-    result = _invoke("create", "dash", "--path", "Resources/a.py")
+    result = _invoke(
+        "create", "dash", "--app-kind", "streamlit", "--path", "Resources/a.py"
+    )
     assert result.exit_code == 1
     assert "Could not create app: name taken" in result.output
 
@@ -228,7 +246,16 @@ def test_create_passes_every_option_when_the_signature_cannot_be_read(apps):
     create = mock.Mock(return_value=_app())
     create.__signature__ = "unreadable"
     apps.create_app = create
-    result = _invoke("create", "dash", "--path", "Resources/a.py", "--app-port", "80")
+    result = _invoke(
+        "create",
+        "dash",
+        "--app-kind",
+        "streamlit",
+        "--path",
+        "Resources/a.py",
+        "--app-port",
+        "80",
+    )
     assert result.exit_code == 0, result.output
     assert create.call_args.kwargs["app_port"] == 80
 
