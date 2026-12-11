@@ -8,7 +8,7 @@ External feature groups are read through the remote cluster's Hopsworks Query Se
 
 ```python
 ds = fs.get_data_source("my_remote_cluster")
-table = [t for t in ds.get_tables("sales_featurestore") if t.table == "transactions_1"][0]
+table = [t for t in ds.get_tables() if t.table == "transactions_1"][0]
 ext_fg = fs.create_external_feature_group(
     name="remote_transactions", version=1, data_source=table, primary_key=["id"]
 )
