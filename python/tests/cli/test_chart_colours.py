@@ -78,7 +78,7 @@ def test_design_table_lists_every_chart_colour():
 
 
 @pytest.mark.parametrize(
-    ("column", "background"), [(0, "#ffffff"), (0, "#f5f5f5"), (1, "#171717"), (1, "#262626")]
+    ("column", "background"), [(0, "#ffffff"), (0, "#f5f5f5"), (1, "#171717"), (1, "#262626"), (1, "#0b0d10"), (1, "#14171b")]
 )
 def test_chart_colours_reach_3_to_1(column, background):
     for name, values in _design_table().items():

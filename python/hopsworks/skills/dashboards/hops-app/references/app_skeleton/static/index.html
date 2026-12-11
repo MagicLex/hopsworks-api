@@ -10,6 +10,10 @@
     // Relative URLs resolve against the proxy mount only with a trailing slash.
     if (!location.pathname.endsWith("/")) location.replace(location.pathname + "/" + location.search);
   </script>
+  <script>
+    // The mode the user picked, set before the first paint so a reload never flashes.
+    try { const t = localStorage.getItem("hops-theme"); if (t) document.documentElement.dataset.theme = t; } catch {}
+  </script>
   <link rel="stylesheet" href="static/app.css">
   <script src="static/vendor/chart.umd.min.js"></script>
   <script src="static/chart-theme.js"></script>
@@ -20,6 +24,7 @@
 <body>
   <header class="band">
     <h1>App</h1>
+    <button class="mode" id="mode" type="button">Dark</button>
   </header>
 </body>
 </html>

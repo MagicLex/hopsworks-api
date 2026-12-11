@@ -4,9 +4,10 @@
 // (references/look.md, Charts).
 (() => {
   const { Chart } = window;
-  // hops-design "Chart colours", light column: each at 3:1 or more on white, each pair
-  // OKLab ΔE 8 or more in normal, protan and deutan vision.
-  const tokens = {
+  // hops-design "Chart colours": each at 3:1 or more on its mode's page and tint, each pair
+  // OKLab ΔE 8 or more in normal, protan and deutan vision. `tokens` holds the current mode's
+  // values; `theme(dark)` swaps them and recolours the charts already drawn.
+  const LIGHT = {
     focus: "#1b7d5e",
     focusFill: "rgba(27, 125, 94, 0.12)",
     context: "#8a8a8a",
@@ -18,6 +19,19 @@
     text: "#252525",
     bg: "#ffffff",
   };
+  const DARK = {
+    focus: "#1eb182",
+    focusFill: "rgba(30, 177, 130, 0.12)",
+    context: "#7a7a7a",
+    contextFill: "rgba(122, 122, 122, 0.12)",
+    series: ["#41b7dc", "#9b51e0"],
+    danger: "#e7000b",
+    muted: "#9a9fa6",
+    grid: "#262a30",
+    text: "#ececec",
+    bg: "#0b0d10",
+  };
+  const tokens = { ...LIGHT, series: [...LIGHT.series] };
   const font = 'Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
   const NARROW = 600;
   const LABEL_GAP = 18;
@@ -25,8 +39,6 @@
 
   Chart.defaults.font.family = font;
   Chart.defaults.font.size = 12;
-  Chart.defaults.color = tokens.muted;
-  Chart.defaults.borderColor = tokens.grid;
   // The chart fills its container, which sets the height (`.chart` in app.css).
   Chart.defaults.responsive = true;
   Chart.defaults.maintainAspectRatio = false;
@@ -37,32 +49,45 @@
   if (reduceMotion) Chart.defaults.animation = false;
   else Chart.defaults.animation.duration = 400;
 
-  Chart.defaults.elements.line.borderColor = tokens.focus;
-  Chart.defaults.elements.line.backgroundColor = tokens.focusFill;
   Chart.defaults.elements.line.borderWidth = 2;
   Chart.defaults.elements.line.tension = 0.25;
   Chart.defaults.elements.point.radius = 0;
   Chart.defaults.elements.point.hoverRadius = 4;
-  Chart.defaults.elements.point.backgroundColor = tokens.focus;
-  Chart.defaults.elements.bar.backgroundColor = tokens.focus;
   Chart.defaults.elements.bar.borderRadius = 2;
-  Chart.defaults.elements.arc.borderColor = tokens.bg;
   Chart.defaults.datasets.bar.maxBarThickness = 40;
 
   for (const type of ["category", "linear", "logarithmic", "time", "timeseries"]) {
     const scale = Chart.defaults.scales[type];
     if (!scale) continue;
     scale.border = { display: false };
-    scale.grid = { color: tokens.grid, drawTicks: false };
+    scale.grid = { drawTicks: false };
     scale.ticks = { ...scale.ticks, padding: 8, autoSkip: true, autoSkipPadding: 12, maxRotation: 0 };
-    scale.title = { ...scale.title, color: tokens.muted, font: { size: 12 } };
+    scale.title = { ...scale.title, font: { size: 12 } };
   }
   // Bars start at zero; a line that should not sets `beginAtZero: false` and says so in its unit line.
   Chart.defaults.scales.linear.beginAtZero = true;
   // Light gridlines on the value axis only.
   Chart.defaults.scales.category.grid = { display: false };
 
-  Chart.defaults.plugins.tooltip.backgroundColor = tokens.text;
+  // The defaults that carry a colour, set from the current mode's tokens.
+  function colourDefaults() {
+    Chart.defaults.color = tokens.muted;
+    Chart.defaults.borderColor = tokens.grid;
+    Chart.defaults.elements.line.borderColor = tokens.focus;
+    Chart.defaults.elements.line.backgroundColor = tokens.focusFill;
+    Chart.defaults.elements.point.backgroundColor = tokens.focus;
+    Chart.defaults.elements.bar.backgroundColor = tokens.focus;
+    Chart.defaults.elements.arc.borderColor = tokens.bg;
+    for (const type of ["category", "linear", "logarithmic", "time", "timeseries"]) {
+      const scale = Chart.defaults.scales[type];
+      if (!scale) continue;
+      scale.grid.color = tokens.grid;
+      scale.title.color = tokens.muted;
+    }
+    Chart.defaults.plugins.tooltip.backgroundColor = tokens.text;
+    Chart.defaults.plugins.tooltip.titleColor = tokens.bg;
+    Chart.defaults.plugins.tooltip.bodyColor = tokens.bg;
+  }
   Chart.defaults.plugins.tooltip.padding = 8;
   Chart.defaults.plugins.tooltip.cornerRadius = 8;
   Chart.defaults.plugins.tooltip.displayColors = false;
@@ -280,5 +305,32 @@
   // `series` for two equal series, `danger` for a breach. `colours(labels, focusLabel)` colours bars.
   const colours = (labels, focusLabel) => labels.map((l) => (l === focusLabel ? tokens.focus : tokens.context));
 
-  window.hopsChart = { ...tokens, tokens, draw, table, colours };
+  // Switch every chart to a mode: the tokens, the defaults, and each drawn chart's own colours
+  // (a dataset colour that is one mode's token becomes the other mode's).
+  function theme(dark) {
+    const from = dark ? LIGHT : DARK, to = dark ? DARK : LIGHT;
+    const pairs = new Map();
+    for (const key of ["focus", "focusFill", "context", "contextFill", "muted", "grid", "text", "bg"]) pairs.set(from[key], to[key]);
+    from.series.forEach((c, i) => pairs.set(c, to.series[i]));
+    const swap = (c) => (Array.isArray(c) ? c.map(swap) : pairs.get(c) ?? c);
+    Object.assign(tokens, to, { series: [...to.series] });
+    Object.assign(window.hopsChart, tokens);
+    colourDefaults();
+    for (const chart of charts.values()) {
+      for (const dataset of chart.data.datasets) {
+        for (const key of ["backgroundColor", "borderColor", "pointBackgroundColor"]) {
+          if (dataset[key] !== undefined) dataset[key] = swap(dataset[key]);
+        }
+      }
+      // A drawn chart holds its own resolved scale colours.
+      for (const scale of Object.values(chart.options.scales ?? {})) {
+        if (scale.grid) scale.grid.color = tokens.grid;
+        if (scale.ticks) scale.ticks.color = tokens.muted;
+      }
+      chart.update("none");
+    }
+  }
+
+  window.hopsChart = { ...tokens, tokens, draw, table, colours, theme };
+  colourDefaults();
 })();
