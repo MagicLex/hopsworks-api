@@ -85,7 +85,7 @@ class TestAppApiCreate:
             return_value="/Projects/demo/Resources/app.py",
         )
 
-        api.create_app("my_app", app_path="Resources/app.py")
+        api.create_app("my_app", app_path="Resources/app.py", app_kind="STREAMLIT")
 
         headers = mock_client._send_request.call_args.kwargs["headers"]
         assert headers["If-None-Match"] == "*"
@@ -98,7 +98,12 @@ class TestAppApiCreate:
             return_value="/Projects/demo/Resources/app.py",
         )
 
-        api.create_app("my_app", app_path="Resources/app.py", overwrite=True)
+        api.create_app(
+            "my_app",
+            app_path="Resources/app.py",
+            app_kind="STREAMLIT",
+            overwrite=True,
+        )
 
         headers = mock_client._send_request.call_args.kwargs["headers"]
         assert "If-None-Match" not in headers

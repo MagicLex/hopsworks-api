@@ -1,9 +1,9 @@
 {
-  "name": "trino-js-app",
+  "name": "app",
   "private": true,
   "type": "module",
   "main": "server.js",
-  "description": "A feature group's offline table through Trino.",
+  "description": "App description.",
   "dependencies": {
     "trino-client": "0.2.9"
   }

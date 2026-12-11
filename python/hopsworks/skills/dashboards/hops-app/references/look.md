@@ -85,7 +85,7 @@ a pie turns into bars on their own (`hopsNarrow`).
 | `.table-wrap > table`, `td.num`, `td.id` | records; numbers right-aligned, tabular |
 | `.bar` (`.track`, `.fill`, `.fill.mid`, `.fill.high`, `.num`) | a score in a row |
 | `.status`, `.status.high` | a dot and a word |
-| `form`, `label`, `input`, `select`, `textarea`, `button` | one primary button per view |
+| `form`, `label`, `input`, `select`, `textarea`, `button`, `button.secondary` | one primary `button` per view, every other action `button.secondary`; each labelled with what it does |
 | `.tabs` of `button.tab`, each with a `[role="tabpanel"]` | views of one page; the selected tab is underlined in the accent |
 | `form.ask` with a `textarea` and a `button` | a question box the width of its container; grows from two lines to a cap |
 | `.loading`, `.empty`, `.error` | first load, no data, a failure in words; `load()` from `hops.js` places them and adds `.retry` |
