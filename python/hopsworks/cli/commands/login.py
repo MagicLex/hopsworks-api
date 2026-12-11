@@ -65,6 +65,7 @@ def login_cmd(
         cfg.use_host(host_flag)
     if api_key_flag is not None:
         cfg.api_key = api_key_flag
+        cfg.api_key_source = "--api-key"
     if project_flag is not None:
         cfg.project = project_flag
     if verify_flag is not None:
@@ -85,6 +86,7 @@ def login_cmd(
 
     host = cfg.host or click.prompt("Hopsworks host", default=config.DEFAULT_HOST)
     host = auth.normalize_host(host)
+    source = cfg.api_key_source
     api_key = cfg.api_key or click.prompt("API key", hide_input=True)
     project = cfg.project
 
@@ -96,9 +98,7 @@ def login_cmd(
             hostname_verification=cfg.hostname_verification,
         )
     except Exception as exc:  # noqa: BLE001
-        raise click.ClickException(
-            f"Could not log in: {auth.login_failure(exc)}"
-        ) from exc
+        auth.login_failed(exc, source)
 
     project_name = getattr(project_obj, "name", project or None)
 
