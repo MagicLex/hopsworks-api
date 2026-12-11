@@ -98,7 +98,7 @@ def get_project(ctx: click.Context) -> Project:
         if not _certificates_refused(exc):
             if cfg.project_id and "Could not find project with id" in str(exc):
                 raise click.ClickException(
-                    f"Login failed: the saved project id {cfg.project_id} is not found "
+                    f"Could not log in: the saved project id {cfg.project_id} is not found "
                     f"(deleted, or no longer a member). Run `hops project use <name>`."
                 ) from exc
             auth.login_failed(exc, cfg.api_key_source)
