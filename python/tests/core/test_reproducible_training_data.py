@@ -600,6 +600,7 @@ class TestQueryServiceSnapshots:
         client = object.__new__(arrow_flight_client.ArrowFlightClient)
         client._client = SimpleNamespace(_project_name="p")
         client._timeout = 10
+        client._max_connection_age = 0
         client._server_version = None
         client._connection = mock.Mock()
         missing = training_snapshot._missing(_fg(), 7, 0)
