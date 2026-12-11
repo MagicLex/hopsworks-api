@@ -128,6 +128,8 @@ dev-no-opt = [
     # The Confluence sync job converts page bodies with it; the python-feature-pipeline image pins the same version.
     # Not a dependency of any hopsworks extra, and imported only inside the job's functions.
     "markdownify==1.2.4",
+    "jupyter_server>=2",
+    "ipykernel>=6",
 ]
 dev-pandas1 = [
     "hopsworks[python,trino,terminal]",
@@ -155,6 +157,8 @@ dev-pandas1 = [
     "delta-spark==4.3.1",
     # The Confluence sync job tests convert page bodies with it, as in dev-no-opt.
     "markdownify==1.2.4",
+    "jupyter_server>=2",
+    "ipykernel>=6",
 ]
 dev = [
     "hopsworks[dev-no-opt,great-expectations,polars,python,mcp,trino]",
