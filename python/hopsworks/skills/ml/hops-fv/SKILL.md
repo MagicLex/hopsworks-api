@@ -43,7 +43,7 @@ hops td list <fv>                                               # TD version aut
 
 `hops fv create --feature-group` takes `name[:version]`; `--transform` and `--join`
 are repeatable. `--except` leaves base feature group columns out of the view (the
-primary key and event time are no model inputs); lookups by the key still work, and
+primary key, event time and dropped columns are no model inputs); lookups by the key still work, and
 `training_data(primary_key=True)` returns it prefixed (`<project>_<fg>_<version>_<pk>`).
 `hops td compute` takes the FV version as a required positional: the training-dataset version it writes auto-increments, so read it from `hops td list`
 rather than assuming `1`.

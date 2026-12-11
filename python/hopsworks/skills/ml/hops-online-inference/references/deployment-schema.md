@@ -17,6 +17,7 @@ schema.to_openapi(deployment.name, url=deployment.get_inference_url())
 ```
 
 Fields come in four groups, in this order, which is also the order of array rows: serving keys of the view, passed features named in `passed_features=`, request parameters of on-demand transformations, and the view's extra logging columns.
+Values by type: a date is a `"YYYY-MM-DD"` string or days since epoch, a timestamp an RFC 3339 string (`"2025-03-11T00:00:00Z"`), a decimal a string; another form answers 400 `SCHEMA_VALIDATION` naming the field. From the CLI, each passed feature sits in the row beside the key: `hops deployment predict <name> --data '{"instances": [{"cc_num": 4473593503484549, "amount": 12.5}]}'`.
 Request parameter types come from the transformation function's argument annotations, so annotate them (`def amount_ratio(amount: float, budget: float)`); an unannotated argument is unresolved and accepts any value.
 Refine a schema with `schema=` on `deploy()` to pin types and descriptions; the field set itself cannot change.
 
