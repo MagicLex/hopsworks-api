@@ -30,7 +30,8 @@ Then, in this order:
 2. The routes the template names, in `server.js`'s `routes` (or `app.py` under `/api`), answering
    the shape at the top of `view.js` from the user's data. The server computes each finding with
    its number ("Revenue rose 24% over 30 days"), never the page.
-3. Look at the page once it shows real data (look.md, The look check).
+3. A photo, when the app's subject is a thing a photo shows: `images.md`, one command.
+4. Look at the page once it shows real data (look.md, The look check).
 
 `view.js` imports from `./app.js` (the mode button, the tabs, `format` and `figure`, the motion)
 and loads every region with `load()` and `getJSON()`. A part the template lacks is added to the
