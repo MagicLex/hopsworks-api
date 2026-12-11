@@ -28,7 +28,7 @@
   color-scheme: light;
 }
 /* The dark mode (hops-design "Tokens", dark column): the system's choice unless the user
-   picked one with the band's mode button, which sets data-theme on <html> (app.js). */
+   picked one with the mode button, which sets data-theme on <html> (app.js). */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --accent-soft: #12261f; --bg: #0b0d10; --tint: #14171b; --text: #ececec; --muted: #9a9fa6;
@@ -61,18 +61,12 @@ h1, h2, h3 { line-height: 1.25; margin: 0; font-family: var(--font-head); }
 h1 { font-size: 1.15rem; font-weight: 600; }
 h2 { font-size: 1rem; font-weight: 600; margin-bottom: var(--s3); }
 
-.band {
-  padding: var(--s4) var(--s5); border-bottom: 1px solid var(--line);
-  display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s4);
-}
-.band h1 { margin-right: auto; }
-.band .sub { color: var(--muted); font-size: 0.85rem; flex-basis: 100%; }
-/* The mode button: quiet, in the band of every app. */
-.band .mode {
+/* The mode button: quiet, in every app, wherever its layout puts it. */
+.mode {
   background: none; color: var(--muted); font-weight: 500; font-size: 0.85rem;
-  border: 1px solid var(--line); padding: var(--s1) var(--s3);
+  border: 1px solid var(--line); padding: var(--s1) var(--s3); justify-self: start;
 }
-.band .mode:hover { color: var(--text); filter: none; }
+.mode:hover { color: var(--text); filter: none; }
 
 /* Sections are grouped by spacing and a hairline between them: no box per section. */
 main {
@@ -249,8 +243,10 @@ td.id { font-variant-numeric: tabular-nums; }
 }
 .empty .retry:hover, .error .retry:hover { filter: none; text-decoration: underline; }
 /* Set by getJSON while a request waits for the app's login or a model to start. */
-body[data-starting] .band::after {
-  content: "Starting…"; display: block; color: var(--muted); font-size: 0.85rem;
+body[data-starting]::before {
+  content: "Starting…"; position: fixed; top: var(--s3); right: var(--s3); z-index: 10;
+  padding: var(--s1) var(--s3); border-radius: var(--radius);
+  background: var(--tint); color: var(--muted); font-size: 0.85rem;
 }
 .loading {
   height: 1rem; border-radius: 6px; margin: var(--s2) 0;
@@ -262,17 +258,16 @@ body[data-starting] .band::after {
 [aria-busy="true"] { opacity: 0.55; transition: opacity 0.15s; }
 
 @media (max-width: 40rem) {
-  .band { padding: var(--s3) var(--s4); }
   main { padding: var(--s4); }
   /* A field keeps room for its value: the buttons beside it wrap to the next line first. */
   input, select { min-width: 0; flex: 1 1 10rem; }
 }
 
-/* ---- The first screen (hops-design "The first screen"). ---------------------------------
-   A hero: the headline result on one side, the app's output as an object on the other. Below
-   60rem they stack. Its sizes are reserved, so nothing under it moves when its content changes.
-   Both sides start at the top: the headline is the first thing under the band, never a figure
-   floating in the middle of the stage's height. */
+/* ---- Two sides: .hero, .display, .stage, .sheet. ------------------------------------------
+   Primitives, not a page frame (hops-design "Layout: qualities, not a frame"). A .hero holds a
+   headline on one side and an object on the other; below 60rem they stack. Its sizes are
+   reserved, so nothing under it moves when its content changes. Both sides start at the top,
+   never a figure floating in the middle of the stage's height. */
 .hero {
   display: grid; gap: var(--s6); align-items: start;
   grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);

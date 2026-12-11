@@ -197,17 +197,20 @@ page hold as they are. In a Python app:
   `missing_ok=True` reads a table the app has not created yet as no rows. Never put exception
   text in a response.
 - The page loads data with `load(target, render)` and `getJSON` from `static/hops.js`: skeleton
-  lines on the first load, retries with growing waits on 502, 503 and 504 while the band says
+  lines on the first load, retries with growing waits on 502, 503 and 504 while the page says
   `Starting…`, and a short error with Retry only after the retries. A write goes through
   `postJSON`, sent once.
 
 ## Look
 
 The UI is what the user sees of the whole system, so it has to look finished. Start from the
-skeleton's `static/app.css` and keep its tokens and components (the header band with its mode button, the hero with its
-display figure and the stage that shows the output as an object, the stats row,
-charts, tables with score bars, status dots, underline tabs, the question box, loading and empty states); add to it rather than
-restyling. The first screen is the hero: the app's best result large, beside its output as an object; a space to fill takes a design element computed from the data, never a sentence. The page's header is the band of the skeleton's `app.css` (`<header class="band">`, as in the example), with the title and the controls in it, never a header of its own. Every view shows a loading state, an empty state and an error in words, numbers are
+skeleton's `static/app.css` and keep its tokens and components (the mode button, the display figure, the stage that
+shows an output as an object, the stats row, charts, tables with score bars, status dots, underline tabs, the question box,
+loading and empty states); add to it rather than restyling. They are primitives, not a page frame: compose the layout
+from what this app does (hops-design "Layout: qualities, not a frame"), so a camera app, a document tool, a record viewer and a
+dashboard each get their own, with no fixed title band and no hero beside a stage by default. The first screen shows what the
+app is for at once, its lead visual fitted to its use; a space to fill takes a design element computed from the data, never
+a sentence. Every view shows a loading state, an empty state and an error in words, numbers are
 formatted (percentages, thousands separators, dates), and the layout works from a phone width up.
 Nothing moves when the user interacts: a list or panel that reloads keeps its current content,
 dimmed with `aria-busy`, until the new content replaces it (placeholders only on the first load),
