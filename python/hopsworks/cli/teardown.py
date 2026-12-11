@@ -60,6 +60,8 @@ from urllib.parse import urlsplit
 from hopsworks.cli import system_doc
 from hopsworks_common.core import ontology_api
 
+from hopsworks_common import events
+
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
@@ -1592,7 +1594,8 @@ class Deleter:
                 f"kept {asset}: could not read the data source of {', '.join(unread)}"
             )
         try:
-            rest._send_request("DELETE", path)
+            with events.tracked("datasource", "delete", name=asset.name):
+                rest._send_request("DELETE", path)
         except Exception as exc:
             if _missing(exc):
                 return "gone"
