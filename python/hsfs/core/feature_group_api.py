@@ -303,7 +303,8 @@ class FeatureGroupApi:
         res = _client._send_request("GET", path_params, query_params)
 
         fgs = []
-        for fg_json in res.get("items", [res] if "type" in res else []):
+        # An empty store answers {"type": ...} with no items and no name, which is not a group.
+        for fg_json in res.get("items", [res] if "name" in res else []):
             if self._group_class(fg_json) is None:
                 _logger.warning(
                     "Skipping feature group %s of unknown type %s.",
