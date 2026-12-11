@@ -3,8 +3,8 @@
 `model: ref('x')` resolves to a feature group, in this order: `config.meta.hopsworks.feature_group` and `version` on the semantic model, then the feature group named `x` at its latest version.
 
 Use the `meta` override whenever the dbt model and the feature group have different names, or to pin a version so a new FG version does not silently change the metric.
-A feature group in another project's feature store, shared with this one, also needs `feature_store: <project>_featurestore` in that `meta`.
-In MetricFlow's native format, `node_relation` names the FG table as `<project>_featurestore.<fg>_<version>`.
+A feature group in another project's feature store, shared with this one, also needs `feature_store: <store>` in that `meta`, `<store>` as the STORE column of `hops fg list` shows it.
+In MetricFlow's native format, `node_relation` names the FG table as `<backing name>_featurestore.<fg>_<version>` (the STORE column of `hops fg list`).
 Cached and stream feature groups of the project, or shared with it, resolve through their offline table.
 An external feature group over a table of a data source resolves through a catalog Trino has loaded from that data source: one of the project's own (`sc.create_trino_catalog()` on the data source, by a Data Owner, then a Trino restart), or one another project shares with this one while the share is active.
 A private catalog never resolves, and a data source whose members provide their own credentials (`credentials_mode="PROVIDED"`) yields only private catalogs, so its external feature groups do not resolve.
