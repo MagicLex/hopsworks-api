@@ -50,6 +50,7 @@ _LAZY_SUBCOMMANDS: dict[str, str] = {
     "alert": "hopsworks.cli.commands.alert:alert_group",
     "app": "hopsworks.cli.commands.app:app_group",
     "notebook": "hopsworks.cli.commands.notebook:notebook_group",
+    "workload": "hopsworks.cli.commands.workload:workload_group",
     "agent": "hopsworks.cli.commands.agent:agent_group",
     "transformation": "hopsworks.cli.commands.transformation:transformation_group",
     "superset": "hopsworks.cli.commands.superset:superset_group",
