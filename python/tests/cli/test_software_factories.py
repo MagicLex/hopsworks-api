@@ -2443,7 +2443,7 @@ def test_an_app_splits_its_views_and_sets_no_card_on_a_tinted_panel():
     assert "never inside a tinted panel" in design
     assert "The stage is a plain tint" not in design
     assert "plain tinted stage" not in look and "`.hero` of two children" not in look
-    assert "never inside a tinted `.stage`" in look
+    assert "a `.stage` around it has no fill" in look
     assert "hero's headline side" not in look
     # Dense or stacked bars carry no value labels; the Numbers table holds them.
     assert "carry no value labels (`hopsLabels: false`)" in design
@@ -3456,3 +3456,11 @@ def test_the_first_result_delegation_shows_the_build_steps():
     command = " ".join((root.parent / ".claude/commands/hops-piece-first-result.md").read_text().split())
     assert playbook == command
     assert "The message that delegates the Draft to the builder also calls `set_plan` with the build's steps" in playbook
+
+
+def test_a_plain_stage_paints_no_fill_behind_its_sheet():
+    """hops-design: no card on a tinted panel; only a photo gives the stage a ground."""
+    css = (APP / "static" / "app.css").read_text(encoding="utf-8")
+    plain = _css_rule(css, ".stage")
+    assert "background" not in plain and "padding" not in plain
+    assert "background-image" in _css_rule(css, ".stage.photo")

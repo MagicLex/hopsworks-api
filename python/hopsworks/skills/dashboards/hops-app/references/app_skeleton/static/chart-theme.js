@@ -104,11 +104,13 @@
 
   const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
   const format = (chart, value) => (chart.options.plugins.hopsLabels?.format || number.format)(value);
+  // A segment of a stacked bar: its end is not its value, so it carries no value label.
+  const stacked = (meta) => Boolean(meta.vScale?.options.stacked);
 
   // Direct labels: each bar's value at its end, each line's name and last value just right of
   // its last point, 18px apart at least; a label that would collide with one already drawn is
-  // dropped. The plot gives up the room on the right that the widest end label needs, so none
-  // is cut at the edge. Off with `options.plugins.hopsLabels: false`.
+  // dropped, and stacked segments carry none. The plot gives up the room on the right that the
+  // widest end label needs, so none is cut at the edge. Off with `options.plugins.hopsLabels: false`.
   Chart.register({
     id: "hopsLabels",
     // `format` is a function to call per value, not a scriptable option for Chart.js to resolve.
@@ -122,7 +124,7 @@
       let room = 0;
       chart.data.datasets.forEach((dataset, i) => {
         const type = dataset.type || chart.config.type;
-        if (type === "bar" && horizontal) {
+        if (type === "bar" && horizontal && !stacked(chart.getDatasetMeta(i))) {
           for (const value of dataset.data) if (value != null) room = Math.max(room, ctx.measureText(format(chart, value)).width + 8);
         } else if (type === "line") {
           const value = dataset.data[dataset.data.length - 1];
@@ -146,38 +148,57 @@
       ctx.save();
       ctx.font = `12px ${font}`;
       ctx.fillStyle = tokens.text;
+      // Each label is a box: its left and right edges and the y of its middle line. A label is
+      // drawn only when it is LABEL_GAP from every box already drawn, or clear of it sideways.
       const placed = [];
-      const free = (x, y) => placed.every((p) => Math.abs(p.y - y) >= LABEL_GAP || Math.abs(p.x - x) >= LABEL_GAP * 3);
+      const free = (box) =>
+        placed.every((p) => Math.abs(p.y - box.y) >= LABEL_GAP || box.left >= p.right + 4 || box.right <= p.left - 4);
+      const bars = [];
       chart.data.datasets.forEach((dataset, i) => {
         const meta = chart.getDatasetMeta(i);
-        if (meta.hidden || !meta.data.length) return;
-        if (meta.type === "bar") {
-          meta.data.forEach((bar, j) => {
-            const value = dataset.data[j];
-            if (value == null) return;
-            const text = format(chart, value);
-            if (horizontal) {
-              ctx.textAlign = "left";
-              ctx.textBaseline = "middle";
-              ctx.fillText(text, bar.x + 4, bar.y);
-            } else {
-              ctx.textAlign = "center";
-              ctx.textBaseline = "bottom";
-              ctx.fillText(text, bar.x, bar.y - 4);
-            }
-          });
-        } else if (meta.type === "line") {
-          const last = meta.data.length - 1;
-          const point = meta.data[last];
-          const value = dataset.data[last];
-          if (value == null || !free(point.x, point.y)) return;
-          const several = chart.data.datasets.length > 1;
-          const text = several && dataset.label ? `${dataset.label} ${format(chart, value)}` : format(chart, value);
+        if (meta.hidden || !meta.data.length || meta.type !== "bar" || stacked(meta)) return;
+        meta.data.forEach((bar, j) => {
+          const value = dataset.data[j];
+          if (value == null) return;
+          const text = format(chart, value);
+          const width = ctx.measureText(text).width;
+          const box = horizontal
+            ? { left: bar.x + 4, right: bar.x + 4 + width, y: bar.y }
+            : { left: bar.x - width / 2, right: bar.x + width / 2, y: bar.y - 10 };
+          bars.push({ value, text, bar, box });
+        });
+      });
+      // The larger value is the more important label: it is placed first, and a smaller one that
+      // would collide with it drops.
+      bars.sort((a, b) => Math.abs(b.value) - Math.abs(a.value));
+      for (const { text, bar, box } of bars) {
+        if (!free(box)) continue;
+        if (horizontal) {
           ctx.textAlign = "left";
           ctx.textBaseline = "middle";
-          ctx.fillText(text, point.x + 6, point.y);
-          placed.push({ x: point.x, y: point.y });
+          ctx.fillText(text, bar.x + 4, bar.y);
+        } else {
+          ctx.textAlign = "center";
+          ctx.textBaseline = "bottom";
+          ctx.fillText(text, bar.x, bar.y - 4);
         }
+        placed.push(box);
+      }
+      chart.data.datasets.forEach((dataset, i) => {
+        const meta = chart.getDatasetMeta(i);
+        if (meta.hidden || !meta.data.length || meta.type !== "line") return;
+        const last = meta.data.length - 1;
+        const point = meta.data[last];
+        const value = dataset.data[last];
+        if (value == null) return;
+        const several = chart.data.datasets.length > 1;
+        const text = several && dataset.label ? `${dataset.label} ${format(chart, value)}` : format(chart, value);
+        const box = { left: point.x + 6, right: point.x + 6 + ctx.measureText(text).width, y: point.y };
+        if (!free(box)) return;
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+        ctx.fillText(text, point.x + 6, point.y);
+        placed.push(box);
       });
       ctx.restore();
     },
@@ -205,7 +226,8 @@
       // A vertical bar carries its value label above its end (hopsLabels): the leader starts
       // above that label, so the two never cross.
       const meta = chart.getDatasetMeta(opts.dataset || 0);
-      const labelled = meta.type === "bar" && chart.options.indexAxis !== "y" && chart.options.plugins.hopsLabels !== false;
+      const labelled =
+        meta.type === "bar" && !stacked(meta) && chart.options.indexAxis !== "y" && chart.options.plugins.hopsLabels !== false;
       const clear = labelled ? 20 : 4;
       const top = mark.y - clear - 24 > 8;
       const y = top ? mark.y - clear - 24 : mark.y + 28;
