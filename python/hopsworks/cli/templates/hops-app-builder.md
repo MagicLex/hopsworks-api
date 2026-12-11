@@ -66,7 +66,7 @@ so they are in the first HTML; only the data loads after.
   `<name>-app-env` when `app-requirements.txt` exists, creates or redeploys the app, and returns
   once the new execution serves `/health`, the URL on the last line. A non-zero exit names the
   next step. `hops app info <name>` must show `Routing: root`: in the compatibility prefix mode the proxy forwards
-  `/hopsworks-api/pythonapp/<project>/<name>/...` unchanged, so an app written for `/` answers 404
+  `/hopsworks-api/pythonapp/<backing name>/<name>/...` unchanged, so an app written for `/` answers 404
   to every browser request while `/health` and a port-forward still pass. In a Hopsworks terminal,
   smoke-test the pod through `kubectl port-forward`: the page and one call of each API route the
   description implies (the proxy URL needs a browser session).
