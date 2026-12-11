@@ -1362,3 +1362,33 @@ def test_preview_uses_the_connectors_saved_selection(data_source):
     result = invoke("datasource", "preview", "sf")
     assert result.exit_code == 1
     assert "no table configured" in result.output
+
+
+@pytest.mark.parametrize("kind", ["REST", "CRM", "GOOGLE_SHEETS"])
+def test_preview_without_a_table_is_refused_where_the_sdk_needs_one(data_source, kind):
+    data_source.storage_connector.type = kind
+    data_source.table = data_source.query = data_source.path = None
+    result = invoke("datasource", "preview", "src")
+    assert result.exit_code == 2
+    assert (
+        "Connector 'src' needs a table to preview: pass --table (and --database where the type "
+        "needs it). List them with `hops datasource tables src`."
+    ) in result.output
+    data_source.get_data.assert_not_called()
+
+
+def test_a_failed_preview_without_a_table_says_how_to_name_one(data_source):
+    data_source.table = data_source.query = data_source.path = None
+    data_source.get_data.side_effect = RuntimeError("no table configured")
+    message = (
+        "Could not preview data source 'sf': no table configured. To preview one table, "
+        "pass --table (and --database where the type needs it). "
+        "List them with `hops datasource tables sf`."
+    )
+    result = invoke("datasource", "preview", "sf")
+    assert result.exit_code == 1
+    assert message in result.output
+
+    result = invoke("--json", "datasource", "preview", "sf")
+    assert result.exit_code == 1
+    assert json.loads(result.stdout) == {"error": message, "cause": None}

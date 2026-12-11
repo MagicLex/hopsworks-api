@@ -11,6 +11,7 @@ from unittest import mock
 import pandas as pd
 import pytest
 from click.testing import CliRunner
+from hopsworks.cli import causes
 from hopsworks.cli.commands.datasource import _preview_rows, _read_target
 from hopsworks.cli.main import cli
 from hopsworks_common.client.exceptions import FeatureStoreException
@@ -766,6 +767,241 @@ def test_datasource_preview_reads_google_analytics_tables_one_by_one(mock_projec
         "pages",
     ]
     assert "sessions-1" in result.output and "pages-1" in result.output
+
+
+RLS_TEXT = (
+    "Schema fetch failed for table 'users' on data source 'ga':\ninfinite "
+    'recursion detected in policy for relation "users". Detail: Failed'
+)
+
+
+def _failing_tables(mock_project, failures):
+    """A source read one by one whose tables in ``failures`` raise their text."""
+    connector = _crm_source(mock_project, CRMSource.GOOGLE_ANALYTICS)
+
+    def read(d, *a, **k):
+        if d.table in failures:
+            raise RuntimeError(failures[d.table])
+        return _crm_preview(d.table)
+
+    connector.get_data.side_effect = read
+    return connector
+
+
+def test_a_failing_table_keeps_the_others_in_the_json_and_exits_1(
+    mock_project, tmp_path, monkeypatch
+):
+    events_file = tmp_path / "events.jsonl"
+    monkeypatch.setenv("HOPS_EVENTS_FILE", str(events_file))
+    _failing_tables(mock_project, {"users": RLS_TEXT})
+
+    result = CliRunner().invoke(
+        cli,
+        ["--json", "datasource", "preview", "ga"]
+        + ["--table", "accounts", "--table", "users", "--table", "credits"],
+    )
+
+    assert result.exit_code == 1
+    shown = json.loads(result.stdout)
+    assert shown["accounts"]["preview"] == [{"id": "accounts-1"}]
+    assert shown["credits"]["preview"] == [{"id": "credits-1"}]
+    assert shown["users"] == {
+        "error": RLS_TEXT,
+        "cause": causes.cause(RLS_TEXT),
+    }
+    assert shown["users"]["cause"] is not None
+    assert "1 of 3 tables of 'ga' failed: users" in result.stderr
+    # The host gets the tables that were read, and nothing for the failed one.
+    lines = [json.loads(x) for x in events_file.read_text().splitlines()]
+    assert [line["detail"]["table"] for line in lines] == ["accounts", "credits"]
+
+
+def test_a_failing_table_prints_its_error_and_cause_between_the_others(
+    mock_project,
+):
+    _failing_tables(mock_project, {"users": RLS_TEXT})
+
+    result = CliRunner().invoke(
+        cli,
+        ["datasource", "preview", "ga"]
+        + ["--table", "accounts", "--table", "users", "--table", "credits"],
+    )
+
+    assert result.exit_code == 1
+    out = result.stdout
+    assert "accounts-1" in out and "credits-1" in out
+    assert "\nusers\nError: " + RLS_TEXT in out
+    assert "Cause: " + causes.cause(RLS_TEXT) in out
+
+
+def test_the_same_error_on_two_tables_stops_the_reads(mock_project):
+    refused = "HTTP 401: login refused"
+    connector = _failing_tables(
+        mock_project, {"a": refused, "b": refused, "c": refused}
+    )
+
+    result = CliRunner().invoke(
+        cli,
+        ["--json", "datasource", "preview", "ga"]
+        + ["--table", "a", "--table", "b", "--table", "c", "--table", "d"],
+    )
+
+    assert result.exit_code == 1
+    assert [c.args[0].table for c in connector.get_data.call_args_list] == ["a", "b"]
+    shown = json.loads(result.stdout)
+    assert shown["a"]["error"] == refused and shown["b"]["error"] == refused
+    for table in ("c", "d"):
+        assert shown[table]["error"] == (
+            "Not read: two tables before it failed with: " + refused
+        )
+    assert "4 of 4 tables of 'ga' failed" in result.stderr
+
+
+def test_one_failing_table_with_json_prints_an_error_object(mock_project):
+    _failing_tables(mock_project, {"users": RLS_TEXT})
+
+    result = CliRunner().invoke(
+        cli, ["--json", "datasource", "preview", "ga", "--table", "users"]
+    )
+
+    assert result.exit_code == 1
+    shown = json.loads(result.stdout)
+    assert shown["error"].startswith("Could not preview data source 'ga': ")
+    assert RLS_TEXT in shown["error"]
+    assert shown["cause"] == causes.cause(RLS_TEXT)
+    assert "Cause: " + causes.cause(RLS_TEXT) in result.stderr
+
+
+def test_a_failing_batch_with_json_prints_one_error_object(mock_project):
+    connector = _crm_source(mock_project, CRMSource.SALESFORCE)
+    connector.get_data_batch.side_effect = RuntimeError("schema fetch job FAILED")
+
+    result = CliRunner().invoke(
+        cli,
+        ["--json", "datasource", "preview", "sf", "--table", "a", "--table", "b"],
+    )
+
+    assert result.exit_code == 1
+    assert json.loads(result.stdout) == {
+        "error": "Could not preview data source 'sf': schema fetch job FAILED",
+        "cause": None,
+    }
+
+
+def _postgres_source(mock_project, **columns):
+    """A Postgres source that lists one table per keyword, each with one row of the named columns."""
+    connector = mock.MagicMock()
+    connector.type = "SQL"
+    source = DataSource(storage_connector=connector)
+    listed = [
+        DataSource(storage_connector=connector, table=table, group="public")
+        for table in columns
+    ]
+    source.get_tables = mock.MagicMock(return_value=listed)
+    connector.get_data.side_effect = lambda d, *a, **k: types.SimpleNamespace(
+        features=[
+            types.SimpleNamespace(name=c, type="string") for c in columns[d.table]
+        ],
+        preview={
+            "preview": [
+                {
+                    "values": [
+                        {"value0": c, "value1": f"{d.table}-{i}"}
+                        for i, c in enumerate(columns[d.table], 1)
+                    ]
+                }
+            ]
+        },
+    )
+    mock_project.get_feature_store.return_value.get_data_source.return_value = source
+    return source
+
+
+def _preview_tables(*flags, tables):
+    argv = [*flags, "datasource", "preview", "pg"]
+    for table in tables:
+        argv += ["--table", table]
+    return CliRunner().invoke(cli, argv)
+
+
+def test_an_unlisted_table_is_its_own_error_and_the_others_are_read(mock_project):
+    _postgres_source(mock_project, orders=["id"])
+    error = (
+        "Table 'typo' not found in connector 'pg'. "
+        "It lists no table 'typo'; its tables: public.orders."
+    )
+
+    result = _preview_tables("--json", tables=["typo", "orders"])
+    assert result.exit_code == 1
+    shown = json.loads(result.stdout)
+    assert shown["typo"] == {"error": error, "cause": None}
+    assert shown["orders"]["preview"] == [{"id": "orders-1"}]
+    assert "1 of 2 tables of 'pg' failed: typo" in result.stderr
+
+    result = _preview_tables(tables=["typo", "orders"])
+    assert result.exit_code == 1
+    assert f"\ntypo\nError: {error}\n" in result.stdout
+    assert "orders-1" in result.stdout
+    assert "1 of 2 tables of 'pg' failed: typo" in result.stderr
+
+
+def test_a_table_json_cannot_hold_is_its_own_error_and_the_others_are_read(
+    mock_project,
+):
+    _postgres_source(mock_project, people=["id", "ID"], orders=["id"])
+
+    result = _preview_tables("--json", tables=["people", "orders"])
+    assert result.exit_code == 1
+    shown = json.loads(result.stdout)
+    assert shown["people"] == {
+        "error": "Columns 'id' and 'ID' have the same name in JSON rows; "
+        "preview without --json to see each.",
+        "cause": None,
+    }
+    assert shown["orders"]["preview"] == [{"id": "orders-1"}]
+    assert "1 of 2 tables of 'pg' failed: people" in result.stderr
+
+    # Text shows both columns, so no table fails.
+    result = _preview_tables(tables=["people", "orders"])
+    assert result.exit_code == 0, result.output
+    assert "people-1" in result.stdout and "people-2" in result.stdout
+    assert "orders-1" in result.stdout
+
+
+def test_one_refused_table_prints_its_error_object_in_json(mock_project):
+    _postgres_source(mock_project, people=["id", "ID"], orders=["id"])
+
+    result = _preview_tables("--json", tables=["typo"])
+    assert result.exit_code == 1
+    assert json.loads(result.stdout) == {
+        "error": "Table 'typo' not found in connector 'pg'. "
+        "It lists no table 'typo'; its tables: public.orders, public.people.",
+        "cause": None,
+    }
+
+    result = _preview_tables("--json", tables=["people"])
+    assert result.exit_code == 1
+    assert json.loads(result.stdout) == {
+        "error": "Columns 'id' and 'ID' have the same name in JSON rows; "
+        "preview without --json to see each.",
+        "cause": None,
+    }
+
+
+def test_a_listing_that_fails_twice_stops_the_reads(mock_project):
+    source = _postgres_source(mock_project, a=["id"], b=["id"], c=["id"])
+    source.get_tables.side_effect = RuntimeError("login refused")
+
+    result = _preview_tables("--json", tables=["a", "b", "c"])
+    assert result.exit_code == 1
+    assert source.get_tables.call_count == 2
+    refused = "Could not list tables: login refused"
+    assert {t: e["error"] for t, e in json.loads(result.stdout).items()} == {
+        "a": refused,
+        "b": refused,
+        "c": f"Not read: two tables before it failed with: {refused}",
+    }
+    assert "3 of 3 tables of 'pg' failed" in result.stderr
 
 
 def test_datasource_preview_of_one_crm_table_keeps_the_single_read(mock_project):
