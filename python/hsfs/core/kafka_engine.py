@@ -41,12 +41,6 @@ from hsfs.core import online_ingestion, online_ingestion_api, storage_connector_
 from tqdm import tqdm
 
 
-if HAS_NUMPY:
-    import numpy as np
-
-if HAS_PANDAS:
-    import pandas as pd
-
 if HAS_CONFLUENT_KAFKA:
     from confluent_kafka import (
         Consumer,
@@ -67,6 +61,7 @@ elif HAS_AVRO:
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
+    import pandas as pd
     import polars as pl
     import pyarrow as pa
     from hopsworks_common import _native as hopsworks_native
@@ -491,6 +486,12 @@ def _get_encoder_func(writer_schema: str) -> callable:
 
 
 def _encode_row(complex_feature_writers, writer, row):
+    if HAS_NUMPY:
+        import numpy as np
+
+    if HAS_PANDAS:
+        import pandas as pd
+
     if isinstance(row, dict):
         for key, value in row.items():
             if value is None or type(value) in (int, float, str, bool, bytes):
@@ -637,6 +638,9 @@ def _produce_native_rows(
     A row `online_flags` marks false gets `offline_row_headers`, or is left out when they are `None`.
     Returns once the rows are queued; `_flush_producer` waits for their delivery.
     """
+    if HAS_NUMPY:
+        import numpy as np
+
     online_rows = (
         None if online_flags is None else np.asarray(online_flags, dtype=bool).tobytes()
     )
@@ -673,6 +677,12 @@ def _dataframe_to_arrow(
 
     Returns `None` when pyarrow cannot convert a column, or when `PythonEngine._iter_dataframe_rows` would hand the rows over under other column names.
     """
+    if HAS_NUMPY:
+        import numpy as np
+
+    if HAS_PANDAS:
+        import pandas as pd
+
     import pyarrow as pa
 
     fields = {
@@ -786,6 +796,9 @@ def _dataframe_to_arrow(
 
 
 def _pandas_column_to_arrow(series: pd.Series, avro_type: Any) -> pa.Array:
+    import numpy as np
+    import pandas as pd
+
     import pyarrow as pa
 
     # pandas 1.5 added ArrowDtype.
