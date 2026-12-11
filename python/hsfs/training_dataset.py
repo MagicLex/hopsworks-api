@@ -78,6 +78,7 @@ class TrainingDatasetBase:
         test_start=None,
         test_end=None,
         seed=None,
+        split_method=None,
         created=None,
         creator=None,
         features=None,
@@ -96,6 +97,7 @@ class TrainingDatasetBase:
         self._name = name
         self._version = version
         self._description = description
+        self._created = created
         self._spine_anchored = bool(spine_anchored)
         self._data_format = data_format
         self._validation_size = validation_size
@@ -108,6 +110,7 @@ class TrainingDatasetBase:
         self._test_end = test_end
         self._coalesce = coalesce
         self._seed = seed
+        self._split_method = split_method
         self._location = location
         self._train_split = train_split
         self._missing_mandatory_tags = missing_mandatory_tags or []
@@ -258,6 +261,7 @@ class TrainingDatasetBase:
             "trainingDatasetType": self._training_dataset_type,
             "splits": self._splits,
             "seed": self._seed,
+            "splitMethod": self._split_method,
             "statisticsConfig": self._statistics_config,
             "trainSplit": self._train_split,
             "eventStartTime": self._start_time,
@@ -295,6 +299,11 @@ class TrainingDatasetBase:
     @description.setter
     def description(self, description: str | None) -> None:
         self._description = description
+
+    @property
+    def created(self) -> str | None:
+        """When the training dataset was created, as Hopsworks returns it (ISO-8601, UTC); None before it is saved."""
+        return self._created
 
     @property
     def missing_mandatory_tags(self) -> list[dict[str, Any]]:
@@ -421,6 +430,15 @@ class TrainingDatasetBase:
     @seed.setter
     def seed(self, seed: int | None):
         self._seed = seed
+
+    @property
+    def split_method(self) -> str | None:
+        """How random splits assign rows: `"hash"`, or None for a training dataset created before split methods."""
+        return self._split_method
+
+    @split_method.setter
+    def split_method(self, split_method: str | None):
+        self._split_method = split_method
 
     @property
     def statistics_config(self):
@@ -589,6 +607,7 @@ class TrainingDataset(TrainingDatasetBase):
         test_start=None,
         test_end=None,
         seed=None,
+        split_method=None,
         created=None,
         creator=None,
         features=None,
@@ -629,6 +648,7 @@ class TrainingDataset(TrainingDatasetBase):
             test_start=test_start,
             test_end=test_end,
             seed=seed,
+            split_method=split_method,
             created=created,
             creator=creator,
             features=features,
@@ -993,7 +1013,7 @@ class TrainingDataset(TrainingDatasetBase):
     def _rewrite_location(cls, td_json):
         _client = client._get_instance()
         if "location" in td_json and td_json["location"].endswith(
-            f"/Projects/{_client._project_name}/{_client._project_name}_Training_Datasets"
+            f"/Projects/{_client._project_backing_name or _client._project_name}/{_client._project_name}_Training_Datasets"
         ):
             td_json["location"] = (
                 f"{td_json['location']}/{td_json['name']}_{td_json['version']}"
@@ -1013,6 +1033,7 @@ class TrainingDataset(TrainingDatasetBase):
             "features": self._features,
             "splits": self._splits,
             "seed": self._seed,
+            "splitMethod": self._split_method,
             "queryDTO": self._querydto.to_dict() if self._querydto else None,
             "statisticsConfig": self._statistics_config,
             "trainSplit": self._train_split,
