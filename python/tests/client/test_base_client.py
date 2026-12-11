@@ -323,7 +323,9 @@ class TestBaseClient:
         refused.close.assert_called_once()
 
     @pytest.mark.parametrize(
-        "error_code", [150138, 130106, 100087, 240080, 510032], ids=lambda c: str(c)
+        "error_code",
+        [150138, 130106, 130125, 100087, 100092, 240080, 240118, 510032],
+        ids=lambda c: str(c),
     )
     def test_compute_busy_request_waits_and_retries(self, mocker, error_code):
         client = self._init_test_client()

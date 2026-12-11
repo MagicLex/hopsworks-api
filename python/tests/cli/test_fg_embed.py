@@ -282,7 +282,9 @@ def test_a_platform_class_429_keeps_the_capacity_wording():
         )
 
 
-@pytest.mark.parametrize("code", [150138, 130106, 100087, 240080, 510032])
+@pytest.mark.parametrize(
+    "code", [150138, 130106, 130125, 100087, 100092, 240080, 240118, 510032]
+)
 def test_a_quota_busy_429_shows_the_server_message_and_is_not_resent(code):
     from hopsworks.cli.commands.embed import short_wait, start_refusal
 

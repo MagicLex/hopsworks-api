@@ -173,7 +173,10 @@ class Client:
     # GenericErrorCode.TOO_MANY_REQUESTS: the backend's rate limiter refused the request before any resource ran, so it is safe to resend.
     RATE_LIMITED_ERROR_CODE = 120015
     # PROJECT_COMPUTE_BUSY of the Project, Job, Service, Serving and Kube error families (family range + code): the project's workload start is refused while another start or an ending workload holds its compute quota. Nothing was started, so it is safe to resend.
-    COMPUTE_BUSY_ERROR_CODES = frozenset({150138, 130106, 100087, 240080, 510032})
+    # Job, Service and Serving have two codes each, before and after upstream took the first (130106, 100087, 240080); upstream's errors on those are never a 429, the only status read here.
+    COMPUTE_BUSY_ERROR_CODES = frozenset(
+        {150138, 130106, 130125, 100087, 100092, 240080, 240118, 510032}
+    )
     RATE_LIMITED_RETRY_BUDGET_SECONDS = 60
 
     APIKEY_FILE = "api.key"
