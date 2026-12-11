@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import os
 import shlex
+import time
 from pathlib import Path
 
 import click
@@ -298,6 +299,8 @@ OPENCODE_CONFIG = "opencode.json"
 # it, and so `hops setup`'s manifest never sees these paths as files it has
 # stopped shipping.
 SKILLS_MANIFEST = ".hops-skills.json"
+# Seconds the saved skills' login and read may take: they are extras, and the shipped skills install without them.
+SAVED_SKILLS_READ_SECONDS = 5
 
 
 @skills_group.command("install")
@@ -450,15 +453,19 @@ def _read_saved(ctx: click.Context, shipped: set[str]) -> dict[str, str]:
     """
     if not session.get_config(ctx).is_authenticated():
         return {}
+    from hopsworks_common.client.base import request_deadline  # noqa: PLC0415
+
     payload: dict[str, str] = {}
     try:
-        project = session.get_project(ctx)
-        api, base = project.get_dataset_api(), saved_skills.root(project)
-        for skill in saved_skills.listing(api, base):
-            if skill["name"] in shipped:
-                continue
-            for rel, body in saved_skills.files(api, base, skill["name"]).items():
-                payload[f"{skill['name']}/{rel}"] = body
+        # Without a deadline an unreachable host holds the install for the client's whole retry window.
+        with request_deadline(time.monotonic() + SAVED_SKILLS_READ_SECONDS):
+            project = session.get_project(ctx)
+            api, base = project.get_dataset_api(), saved_skills.root(project)
+            for skill in saved_skills.listing(api, base):
+                if skill["name"] in shipped:
+                    continue
+                for rel, body in saved_skills.files(api, base, skill["name"]).items():
+                    payload[f"{skill['name']}/{rel}"] = body
     except Exception as exc:  # noqa: BLE001 - the shipped skills install without them
         output.info(
             "Your saved skills are not installed: %s",

@@ -236,12 +236,10 @@ def unschedulable():
     return execution("get_python_queued")["kubeMonitor"]
 
 
-@pytest.fixture
-def tmp_home(tmp_path, monkeypatch):
-    """Redirect HOME and env vars so config operations are hermetic."""
-    monkeypatch.setenv("HOME", str(tmp_path))
-    monkeypatch.setattr(config, "CONFIG_PATH", tmp_path / ".hops.toml")
-    monkeypatch.setattr(config, "LEGACY_YAML_PATH", tmp_path / ".hops" / "config")
+def _isolate_home(home, monkeypatch):
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr(config, "CONFIG_PATH", home / ".hops.toml")
+    monkeypatch.setattr(config, "LEGACY_YAML_PATH", home / ".hops" / "config")
     for key in (
         "HOPSWORKS_HOST",
         "HOPSWORKS_API_KEY",
@@ -254,6 +252,18 @@ def tmp_home(tmp_path, monkeypatch):
         "SECRETS_DIR",
     ):
         monkeypatch.delenv(key, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def hermetic_home(tmp_path_factory, monkeypatch):
+    """No test reads the developer's own config: a saved login there sends its key to a real host."""
+    _isolate_home(tmp_path_factory.mktemp("home"), monkeypatch)
+
+
+@pytest.fixture
+def tmp_home(tmp_path, monkeypatch):
+    """Redirect HOME and env vars so config operations are hermetic."""
+    _isolate_home(tmp_path, monkeypatch)
     return tmp_path
 
 
