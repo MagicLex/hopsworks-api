@@ -2843,6 +2843,7 @@ class TestPython:
             arrow_flight_client.ArrowFlightClient
         )
         afs._connection = flight.connect(server.location)
+        afs._max_connection_age = 0
         afs._server_version = None
         afs.timeout = afs.health_check_timeout = 10
         mocker.patch.object(arrow_flight_client, "_get_instance", return_value=afs)
