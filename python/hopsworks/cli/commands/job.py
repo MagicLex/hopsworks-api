@@ -1240,6 +1240,8 @@ def job_logs(
             raise click.ClickException(f"Could not read logs: {exc}") from exc
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
+        if stdout_path is None and stderr_path is None:
+            raise click.ClickException(_no_logs_yet(name, target))
         if not to_stdout:
             if output.JSON_MODE:
                 output.print_json({"stderr": err})
@@ -1259,6 +1261,8 @@ def job_logs(
         stdout_path, stderr_path = target.download_logs(path=_log_dir(log_dir))
     except Exception as exc:  # noqa: BLE001
         raise click.ClickException(f"Could not download logs: {exc}") from exc
+    if stdout_path is None and stderr_path is None:
+        raise click.ClickException(_no_logs_yet(name, target))
 
     if output.JSON_MODE:
         output.print_json({"stdout": stdout_path, "stderr": stderr_path})
@@ -1269,6 +1273,20 @@ def job_logs(
         output.info(
             "(downloaded to the working directory; use --stdout to print instead)"
         )
+
+
+def _no_logs_yet(name: str, execution: Any) -> str:
+    """Why an execution has no log files: it has not ended, or it ended without writing any."""
+    from hopsworks_common.constants import JOBS  # noqa: PLC0415 - SDK loaded on use
+
+    state = getattr(execution, "state", None) or "unknown state"
+    ident = getattr(execution, "id", "?")
+    if state in JOBS.FINAL_STATES:
+        return f"Execution #{ident} of '{name}' ({state}) wrote no logs. See `hops job history {name}`."
+    return (
+        f"No logs yet for execution #{ident} of '{name}' ({state}): it has not ended yet. "
+        f"Check `hops job history {name}`, then read them."
+    )
 
 
 @job_group.command("history")

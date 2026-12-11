@@ -406,6 +406,14 @@ class TestExecutionAttemptLogs:
 
         engine._execution_api._get.assert_not_called()
 
+    def test_no_log_files_yet_leaves_no_directory(self, tmp_path):
+        ex = self._execution()
+        ex._job.name = "j"
+        engine = self._engine(fresh=ex, existing=set())
+
+        assert engine._download_logs(ex, str(tmp_path)) == (None, None)
+        assert list(tmp_path.iterdir()) == []
+
     def test_earlier_attempt_with_no_files_is_an_error(self, tmp_path):
         ex = self._execution()
         ex._job.name = "j"
