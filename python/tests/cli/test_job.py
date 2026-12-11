@@ -1006,5 +1006,26 @@ def test_logs_of_an_execution_with_no_log_files_yet_say_so_and_fail(
     monkeypatch.chdir(tmp_path)
     done = CliRunner().invoke(cli, ["job", "logs", "probe", *args])
     assert done.exit_code == 1, done.output
-    assert "No logs yet for execution #14363 of 'probe' (RUNNING)" in done.output
+    assert "No logs yet for execution #14363 of 'probe' (RUNNING): it has not ended yet." in done.output
     assert "downloaded" not in done.output and "(empty)" not in done.output
+
+
+def test_logs_of_an_ended_execution_with_no_log_files_say_it_wrote_none(
+    monkeypatch, tmp_path
+):
+    execution = SimpleNamespace(
+        id=9, state="FAILED", download_logs=lambda path=None: (None, None)
+    )
+    job = SimpleNamespace(get_executions=lambda: [execution])
+    monkeypatch.setattr(
+        session,
+        "get_project",
+        lambda ctx: SimpleNamespace(
+            get_job_api=lambda: SimpleNamespace(get_job=lambda name: job)
+        ),
+    )
+    monkeypatch.chdir(tmp_path)
+    done = CliRunner().invoke(cli, ["job", "logs", "probe"])
+    assert done.exit_code == 1, done.output
+    assert "Execution #9 of 'probe' (FAILED) wrote no logs." in done.output
+    assert "not ended" not in done.output

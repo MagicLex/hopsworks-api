@@ -1206,11 +1206,16 @@ def job_logs(
 
 
 def _no_logs_yet(name: str, execution: Any) -> str:
-    """Why an execution has no log files: a job writes them as it ends."""
+    """Why an execution has no log files: it has not ended, or it ended without writing any."""
+    from hopsworks_common.constants import JOBS  # noqa: PLC0415 - SDK loaded on use
+
     state = getattr(execution, "state", None) or "unknown state"
+    ident = getattr(execution, "id", "?")
+    if state in JOBS.FINAL_STATES:
+        return f"Execution #{ident} of '{name}' ({state}) wrote no logs. See `hops job history {name}`."
     return (
-        f"No logs yet for execution #{getattr(execution, 'id', '?')} of '{name}' ({state}): "
-        f"a job writes them when it ends. Check `hops job history {name}`, then read them."
+        f"No logs yet for execution #{ident} of '{name}' ({state}): it has not ended yet. "
+        f"Check `hops job history {name}`, then read them."
     )
 
 

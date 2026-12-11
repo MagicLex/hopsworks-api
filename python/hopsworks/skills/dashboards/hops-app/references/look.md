@@ -73,7 +73,8 @@ a pie turns into bars on their own (`hopsNarrow`).
 
 A map (Leaflet, MapLibre, Mapbox, OpenLayers, Google Maps) keeps its library's controls, tiles and
 attribution in the library's own styles: the look checks the map's box and never reports what the
-library draws inside it, so leave those styles as they are.
+library draws inside it, so leave those styles as they are. A control the app adds inside the map (a custom
+Leaflet control) is not checked either: style it with the app's tokens by hand.
 
 ## Components
 
