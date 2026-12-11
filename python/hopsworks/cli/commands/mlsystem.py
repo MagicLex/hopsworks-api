@@ -937,6 +937,7 @@ def system_delete(
         else:
             deleter = teardown.Deleter(project, others)
             planned, kept = teardown.plan(doc, slug, others)
+            planned = deleter.expand(planned)
             notes = _authored(project, planned)
             if teardown.held_back(doc, slug, others):
                 waiting_on = teardown.unread(others)

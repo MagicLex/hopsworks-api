@@ -105,6 +105,7 @@ def test_a_system_whose_system_yaml_cannot_be_read_keeps_what_it_may_use():
     assert [str(a) for a in planned] == [
         "app sales-app",
         "jobs sales-* (any not named above)",
+        "environments sales-app-app-env-* (each user's copy)",
         "directory Resources/sales",
     ]
     assert kept == [
