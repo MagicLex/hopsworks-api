@@ -559,7 +559,7 @@ class TestExecution:
         )
 
         # Act + Assert
-        assert ex.app_url == "https://myhost:443/hopsworks-api/pythonapp/proj/myapp/"
+        assert ex.app_url == "https://myhost/hopsworks-api/pythonapp/proj/myapp/"
 
     def test_app_url_without_monitoring(self, mocker):
         # Arrange

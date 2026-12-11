@@ -127,7 +127,7 @@ class TestApp:
             app_url="pythonapp/proj/my_app/",
         )
 
-        assert app.app_url == "https://myhost:443/hopsworks-api/pythonapp/proj/my_app/"
+        assert app.app_url == "https://myhost/hopsworks-api/pythonapp/proj/my_app/"
 
     def test_app_url_when_serving_with_prefixed_path(self, mocker):
         mock_client = mocker.patch("hopsworks_common.client._get_instance")
@@ -141,7 +141,7 @@ class TestApp:
             app_url="/hopsworks-api/pythonapp/proj/my_app/",
         )
 
-        assert app.app_url == "https://myhost:443/hopsworks-api/pythonapp/proj/my_app/"
+        assert app.app_url == "https://myhost/hopsworks-api/pythonapp/proj/my_app/"
 
     def test_app_url_when_not_serving(self, mocker):
         mocker.patch("hopsworks_common.client._get_instance")
@@ -470,7 +470,7 @@ class TestApp:
 
         # base_url + project + app + token, with project/app/token URL-encoded.
         assert app.public_url == (
-            "https://myhost:443/hopsworks-api/pythonapp/proj/my%20app"
+            "https://myhost/hopsworks-api/pythonapp/proj/my%20app"
             "/__public?t=tok%20en%2F%2B"
         )
 
@@ -491,7 +491,7 @@ class TestApp:
         assert app.public_access is True
         assert (
             url
-            == "https://myhost:443/hopsworks-api/pythonapp/proj/my_app/__public?t=tok"
+            == "https://myhost/hopsworks-api/pythonapp/proj/my_app/__public?t=tok"
         )
 
     def test_make_private_clears_state(self, mocker):

@@ -78,7 +78,7 @@ class TestExecution:
             job=mock.Mock(),
         )
 
-        assert ex.app_url == "https://myhost:443/hopsworks-api/pythonapp/proj/my_app/"
+        assert ex.app_url == "https://myhost/hopsworks-api/pythonapp/proj/my_app/"
 
     def test_app_url_of_an_execution_read_from_the_backend(self, mocker):
         # `monitoring` keeps the backend's keys through from_response_json.
@@ -115,7 +115,7 @@ class TestExecution:
             job=mock.Mock(),
         )
 
-        assert ex.app_url == "https://myhost:443/hopsworks-api/pythonapp/proj/my_app/"
+        assert ex.app_url == "https://myhost/hopsworks-api/pythonapp/proj/my_app/"
 
     def test_app_url_none_when_not_running(self, mocker):
         mocker.patch("hopsworks_common.client._get_instance")
@@ -155,7 +155,7 @@ class TestExecution:
             job=mock.Mock(),
         )
 
-        assert ex.app_url == "https://myhost:443/hopsworks-api/pythonapp/proj/my_app/"
+        assert ex.app_url == "https://myhost/hopsworks-api/pythonapp/proj/my_app/"
 
 
 class TestExecutionPerTable:
