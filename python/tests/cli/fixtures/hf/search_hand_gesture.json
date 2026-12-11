@@ -1,0 +1,32 @@
+[
+ {
+  "_id": "67ed2a67419273423d5a16f8",
+  "id": "prithivMLmods/Hand-Gesture-19",
+  "likes": 3,
+  "private": false,
+  "downloads": 2717,
+  "tags": [
+   "transformers",
+   "safetensors",
+   "siglip",
+   "image-classification",
+   "Gesture",
+   "Classification",
+   "SigLIP2",
+   "19:Styles",
+   "Vision-Encoder",
+   "en",
+   "dataset:cj-mills/hagrid-classification-512p-no-gesture-150k",
+   "base_model:google/siglip2-so400m-patch14-384",
+   "base_model:finetune:google/siglip2-so400m-patch14-384",
+   "doi:10.57967/hf/5285",
+   "license:apache-2.0",
+   "endpoints_compatible",
+   "region:us"
+  ],
+  "pipeline_tag": "image-classification",
+  "library_name": "transformers",
+  "createdAt": "2025-04-02T12:15:35.000Z",
+  "modelId": "prithivMLmods/Hand-Gesture-19"
+ }
+]
