@@ -3,6 +3,3 @@
 # The same sentence-transformers as agent-requirements.txt, so documents and
 # queries are embedded by the same library version.
 sentence-transformers==6.1.0
-pypdf==6.19.0
-python-docx==1.2.0
-odfpy==1.4.1
