@@ -62,13 +62,10 @@ switch it to `<v>` in place (step 4), never accept it as it is.
    `create` serves a Python or scikit-learn model with a feature view by the default predictor.
    `pandas-inference-pipeline` runs scikit-learn 1.8.0, the version the sandbox and the training
    jobs run, so a model trained there loads.
-4. **Another version already deployed**, in place:
+4. **Another version already deployed**, in place, never deleted and created again:
 
-   ```python
-   dep = project.get_model_serving().get_deployment("<name>")
-   model = project.get_model_registry().get_model("<m>", version=<v>)
-   dep.model_version, dep.model_path = model.version, model.model_path
-   dep.save(await_update=900)
+   ```bash
+   hops deployment update <name> --model-version <v> --timeout 900
    ```
 
 5. **Exit check.** One prediction for the known entity returns a value, then the deployment stays
