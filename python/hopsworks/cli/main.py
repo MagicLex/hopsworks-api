@@ -447,6 +447,36 @@ class LazyGroup(click.Group):
             args = deprecations.rewrite(args, subcommands)
         return super().parse_args(ctx, args)
 
+    def resolve_command(
+        self, ctx: click.Context, args: list[str]
+    ) -> tuple[str | None, click.Command | None, list[str]]:
+        """Name every top-level command when the first word is not one.
+
+        A guessed name (`hops fs list`) then costs one call: the error line holds
+        the right one. Click alone suggests only a close spelling.
+
+        Args:
+            ctx: Click context.
+            args: The command name and its arguments.
+
+        Returns:
+            The command's name, the command and its arguments.
+
+        Raises:
+            click.UsageError: The name is no command; the message lists them.
+        """
+        try:
+            return super().resolve_command(ctx, args)
+        except click.UsageError as exc:
+            if ctx.parent is None and args and self.get_command(ctx, args[0]) is None:
+                names = [
+                    n
+                    for n in self.list_commands(ctx)
+                    if not getattr(self.get_command(ctx, n), "hidden", True)
+                ]
+                exc.message = f"{exc.message} Commands: {', '.join(names)}."
+            raise
+
     def list_commands(self, ctx: click.Context) -> Iterable[str]:
         return sorted({*self.commands.keys(), *self.lazy_subcommands.keys()})
 
