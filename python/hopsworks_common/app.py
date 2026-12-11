@@ -101,6 +101,9 @@ class App:
         agent_chat_app=None,
         llm: dict[str, str] | None = None,
         sign_identity=None,
+        app_files_sha256=None,
+        draft_at=None,
+        update_available=None,
         **kwargs,
     ):
         self._job_id = job_id
@@ -151,6 +154,9 @@ class App:
         # The backend's field arrives through kwargs, which keeps the constructor's signature unchanged.
         self._monitoring_config = kwargs.get("monitoring_config")
         self._sign_identity = bool(sign_identity)
+        self._app_files_sha256 = app_files_sha256
+        self._draft_at = draft_at
+        self._update_available = bool(update_available)
         # Runtime env-var override; set by AppApi.create_app() and applied on run().
         # Not part of the persisted app config — the backend has no field for it.
         self._env_vars: dict[str, str] | None = None
@@ -480,6 +486,44 @@ class App:
         An app that reaches an agent is signed whatever this says.
         """
         return self._sign_identity
+
+    @public
+    @property
+    def app_files_sha256(self) -> str | None:
+        """The hash of the deployed files, as `hops app deploy` computes it over the app's folder."""
+        return self._app_files_sha256
+
+    @public
+    @property
+    def draft_at(self) -> int | None:
+        """When the app's files were last recorded as edited outside Hopsworks (`set_draft`), in epoch milliseconds; None without a draft."""
+        return self._draft_at
+
+    @public
+    @property
+    def update_available(self) -> bool:
+        """Whether the recorded draft differs from the deployed files: changes not published yet."""
+        return self._update_available
+
+    @public
+    @usage._method_logger
+    def set_draft(self, files_sha256: str | None) -> App:
+        """Record the hash of the app's files as last edited outside Hopsworks.
+
+        The app shows that an update is available until a deploy of files with the same hash.
+        Only the app's creator or a Data owner can record a draft.
+
+        Parameters:
+            files_sha256: The hash of the edited folder, 64 lowercase hex characters, as `hops app deploy` computes it; `None` clears the draft.
+
+        Returns:
+            Self, with `app_files_sha256`, `draft_at` and `update_available` as Hopsworks stored them.
+        """
+        updated = self._app_api._set_draft(self._name, files_sha256)
+        self._app_files_sha256 = updated._app_files_sha256
+        self._draft_at = updated._draft_at
+        self._update_available = updated._update_available
+        return self
 
     @public
     @property
@@ -837,6 +881,9 @@ class App:
         self._agent_deployment_id = updated._agent_deployment_id
         self._agent_chat_app = updated._agent_chat_app
         self._sign_identity = updated._sign_identity
+        self._app_files_sha256 = updated._app_files_sha256
+        self._draft_at = updated._draft_at
+        self._update_available = updated._update_available
         return self
 
     def _wait_for_serving(self) -> App:
