@@ -147,18 +147,18 @@ hops job run <job printed above>      # copy again later
 
 Copy only new rows on later runs: pick the strategy by the cursor column's type, `incremental-id` (an increasing number), `incremental-timestamp` (a timestamp) or `incremental-date` (a date). Each run reads from where the last one stopped; `--start` sets where the first run begins: an id for `incremental-id`; for `incremental-timestamp` epoch milliseconds or an ISO time or dashed date (`2026-11-01`), read as UTC when it names no zone; for `incremental-date` a date (`2026-11-01` or `20261101`) or an ISO time. The cursor must be a field the source returns: it is read before any transform script runs, so a column the transform adds (a collection time) is never there and the run fails with `IncrementalCursorPathMissing`. A REST cursor is also sent as a query parameter, so the API must filter on it.
 
-The default `--strategy full` replaces the group with the whole table on each run: earlier rows are gone. To keep history from a source that returns a snapshot (a live REST API with no filter parameter), use `--strategy append`: each run adds every row the source returns. Give the group a primary key that includes a column that differs per run (a collection time the transform adds), or rows of the same key are replaced.
+The default `--strategy full` replaces the group with the whole table on each run: earlier rows are gone. To keep history from a source that returns a snapshot (a live REST API with no filter parameter), use `--strategy append`: each run adds every row the source returns, and a row whose primary key is already in the group replaces it. `hops fg ingest` takes no transform, so its primary key is made of source columns whose values differ per run, such as the source's own record id plus its event time. A key column the source lacks fails the create with `Provided primary key(s) ... doesn't exist in feature dataframe`. A history of every poll, keyed on a column the ingestion adds (`polled_at`), goes through the SDK with a transform script (references/ingest-sdk.md).
 
 ```bash
 hops fg ingest orders --connector pg --table orders --primary-key id \
   --strategy incremental-id --cursor id --start 0
 hops fg ingest events --connector pg --table events --primary-key id \
   --strategy incremental-timestamp --cursor updated_at --start 2026-11-01T00:00:00Z
-hops fg ingest departures --connector sl --endpoint sites/9001/departures \
-  --primary-key journey_id,polled_at --strategy append
+hops fg ingest readings --connector api --endpoint v1/readings \
+  --primary-key reading_id,measured_at --strategy append
 ```
 
-The per-feature-group `sink_job` (`hops fg ingest`, or the SDK form in references/ingest-sdk.md) is for ingesting a **single** table. Without `features`, `save()` reads the schema from the data source, as `hops datasource preview` shows it. When ingesting more than one table from the same connector, default to one multi-table job for all of them — see "Ingest many tables with one job" in references/ingest-sdk.md — instead of looping this pattern.
+The per-feature-group `sink_job` (`hops fg ingest`, or the SDK form in references/ingest-sdk.md) is for ingesting a **single** table. Without `features`, `save()` reads the schema from the data source, as `hops datasource preview` shows it. When ingesting more than one table from the same connector, default to one multi-table job for all of them ("Ingest many tables with one job" in references/ingest-sdk.md) instead of looping this pattern.
 
 A SQL source (the SQL databases, Snowflake, Redshift, BigQuery and SAP HANA) is ingested from a table or from a SQL query, never both.
 For a table, give the feature group a `DataSource` with its `database` and `table`, such as one from `get_tables()`.

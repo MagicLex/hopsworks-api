@@ -4,7 +4,30 @@
 
 In the SDK the same settings sit inside `loading_config`: `SinkJobConfiguration(loading_config=LoadingConfig(loading_strategy="INCREMENTAL_ID", source_cursor_field="id", initial_value="0"))` (`from hopsworks.core import LoadingConfig, SinkJobConfiguration`). A dict passed as `sink_job_conf` takes the response shape: `{"loading_config": {"loading_strategy": "INCREMENTAL_ID", "incremental_loading_config": {"source_cursor_field": "id", "initial_value": "0"}}}`; loading keys at its top level are refused.
 
-`write_mode="APPEND"` does not keep earlier runs: a full load (the default `LoadingConfig`) replaces the group at the start of each run. To keep history, `LoadingConfig(loading_strategy="FULL_LOAD", append=True)` (`--strategy append` in the CLI), with a primary key that includes a column that differs per run. An incremental `source_cursor_field` must be a field the source returns; a column the transform below adds is not there when the cursor is read.
+`write_mode="APPEND"` does not keep earlier runs: a full load (the default `LoadingConfig`) replaces the group at the start of each run. To keep history, `LoadingConfig(loading_strategy="FULL_LOAD", append=True)` (`--strategy append` in the CLI), with a primary key that differs per run. The CLI takes no transform, so there the key is made of source columns. A history of every poll keyed on a column the transform adds needs this SDK form, with `features` given in full: the schema read from the source lacks the added column, and the key check fails without it.
+
+```python
+from hsfs.feature import Feature
+from hopsworks.core import LoadingConfig, SinkJobConfiguration
+from hopsworks.core.rest_endpoint import RestEndpointConfig
+
+fg = fs.create_feature_group(
+    name="departures",
+    version=1,
+    primary_key=["journey_id", "polled_at"],
+    features=[Feature("journey_id", "bigint"), Feature("destination", "string"), Feature("polled_at", "timestamp")],
+    data_source=fs.get_data_source("sl"),
+    sink_enabled=True,
+    sink_job_conf=SinkJobConfiguration(
+        loading_config=LoadingConfig(loading_strategy="FULL_LOAD", append=True),
+        endpoint_config=RestEndpointConfig(relative_url="sites/9001/departures"),
+        transform_script_path="Resources/ingest/add_polled_at.py",  # sets df["polled_at"] = pd.Timestamp.now(tz="UTC")
+    ),
+)
+fg.save()
+```
+
+The transform script is a `HopsIngestionTransformer` (below) whose `transform` sets the column. An incremental `source_cursor_field` must be a field the source returns; a column the transform adds is not there when the cursor is read.
 
 ```python
 import hopsworks
