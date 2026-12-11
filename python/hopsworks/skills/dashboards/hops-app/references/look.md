@@ -112,7 +112,7 @@ layout needs it.
 | `.sheet.wide` | a chart or a form as the stage's object, at its own size |
 | `.source` | the muted source line under a chart, a result or a page |
 | `.stage.photo` (`static/img/cover.jpg`), `.foot > .credit` | a photo as the stage's ground, its credit in the foot (images.md) |
-| `footer.foot > span.made` | the "Made in Hopsable" mark; a page published through Hopsable carries the host's mark and drops this one |
+| `footer.foot > span.made` | the "Made in Hopsable" mark, quiet muted text right after `main`; hidden while `main` holds only the start's title, description and mode button; a page published through Hopsable carries the host's mark and drops this one |
 
 Tabs and the question box are copied as they are, never rebuilt from buttons or a bare
 `textarea`: a filled button is an action, not a tab.
