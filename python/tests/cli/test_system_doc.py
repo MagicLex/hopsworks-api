@@ -396,10 +396,11 @@ def test_a_systems_own_assets_are_deleted():
         "inference": {"deployment": "customerchurn"},
     }
     assets, kept = teardown.plan(doc, "customer-churn", {"other": {}})
-    # The environment pattern alone needs proof: its name does not say who cloned an environment.
+    # The environment patterns alone need proof: their names do not say who cloned an environment.
     proven = [a for a in assets if a.owned_by and a.kind != "feature group"]
     assert not kept and [str(a) for a in proven] == [
-        "environments customer-churn-*-env (any not named above)"
+        "environments customer-churn-app-app-env-* (each user's copy)",
+        "environments customer-churn-*-env (any not named above)",
     ]
     assert {str(a) for a in assets} >= {
         "app customer-churn-app",

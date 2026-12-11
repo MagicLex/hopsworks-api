@@ -948,6 +948,7 @@ def system_delete(
         else:
             deleter = teardown.Deleter(project, others)
             planned, kept = teardown.plan(doc, slug, others)
+            planned = deleter.expand(planned)
             notes = _authored(project, planned)
             if any(a.kind == "data source" and not a.owned_by for a in planned):
                 notes.append("a data source is kept if other feature groups use it")
