@@ -213,6 +213,27 @@ def test_app_deploy_waits_for_the_users_yes():
         assert "spawn **hops-app-builder** with `action: deploy`" in text, d
 
 
+# Hopsable prod turn 334, 2026-12-02: an app scored with a model's coefficients copied into its code.
+def test_app_predicts_through_a_deployment_and_embeds_a_model_only_through_its_feature_view():
+    app = SKILLS_ROOT / "dashboards" / "hops-app"
+    data = " ".join((app / "references" / "data.md").read_text("utf-8").split())
+    assert "**A model's predictions** come from its deployment by default" in data
+    assert (
+        "Embed the model only where it has no deployment (a batch system's what-if score) "
+        "or the user asks, and only through its feature view" in data
+    )
+    assert (
+        "Never copy a model's coefficients or weights into the app's code, "
+        "and never keep a model file in the app's folder." in data
+    )
+    skill = " ".join((app / "SKILL.md").read_text("utf-8").split())
+    assert "embeds a downloaded model to predict locally" not in skill
+    assert (
+        "predicts through the model's deployment (an embedded model only through its feature view)"
+        in skill
+    )
+
+
 # An agent reads a skill file or a playbook whole, in one tool call. Agent hosts cut long tool
 # output (Hopsable keeps the first 8,000 and the last 24,000 characters), so each file stays at
 # 24,000 characters or less, which leaves room for another command's output in the same call.
