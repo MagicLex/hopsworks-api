@@ -15,7 +15,7 @@ import re
 import shutil
 import tempfile
 import time
-from datetime import timezone
+from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
 import click
@@ -1056,7 +1056,7 @@ def job_backfill(
     "--execution",
     "execution_id",
     type=int,
-    help="Specific execution ID; defaults to the most recent.",
+    help="Specific execution ID; defaults to the last one submitted.",
 )
 @click.option(
     "--timeout",
@@ -1134,7 +1134,7 @@ def _no_run_in_progress(name: str, job: Any, executions: list[Any]) -> str:
 @click.argument("name")
 @click.pass_context
 def job_stop(ctx: click.Context, name: str) -> None:
-    """Stop the latest execution of a job.
+    """Stop the last submitted execution of a job.
 
     \f
     Args:
@@ -1166,7 +1166,7 @@ def _log_dir(path: str | None) -> str | None:
     "--execution",
     "execution_id",
     type=int,
-    help="Specific execution ID; defaults to the most recent.",
+    help="Specific execution ID; defaults to the last one submitted.",
 )
 @click.option(
     "--stdout",
@@ -1261,9 +1261,10 @@ def job_logs(
 @click.argument("name")
 @click.pass_context
 def job_history(ctx: click.Context, name: str) -> None:
-    """List past executions of a job, newest first.
+    """List past executions of a job, last submitted first.
 
-    List past executions of a job (newest first), with how long each ran.
+    List past executions of a job by submission time, last submitted first, with how
+    long each ran. Execution ids are not in time order.
 
     \f
     Args:
@@ -1696,8 +1697,32 @@ def _executions(job: Any) -> list[Any]:
         execs = list(job.get_executions() or [])
     except Exception as exc:  # noqa: BLE001
         raise click.ClickException(f"Could not list executions: {exc}") from exc
-    execs.sort(key=lambda e: getattr(e, "id", 0), reverse=True)
+    # Newest submitted first. Ids are not in time order: RonDB hands each MySQL server
+    # its own range of auto-increment ids, so a later run can get a lower id.
+    # Runs with no submission time keep the SDK's order of ids.
+    execs.sort(key=lambda e: (_submitted(e), _id_of(e)), reverse=True)
     return execs
+
+
+def _id_of(execution: Any) -> int:
+    value = getattr(execution, "id", 0)
+    return value if isinstance(value, int) else 0
+
+
+def _submitted(execution: Any) -> datetime:
+    """The execution's submission time in UTC; the earliest time when it is missing or unreadable."""
+    value = getattr(execution, "submission_time", None)
+    when = None
+    if isinstance(value, datetime):
+        when = value
+    elif isinstance(value, (int, float)) and not isinstance(value, bool):
+        when = datetime.fromtimestamp(value / 1000, tz=timezone.utc)
+    elif isinstance(value, str):
+        with contextlib.suppress(ValueError):
+            when = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if when is None:
+        return datetime.min.replace(tzinfo=timezone.utc)
+    return when if when.tzinfo else when.replace(tzinfo=timezone.utc)
 
 
 def _execution_to_dict(execution: Any) -> dict[str, Any]:
