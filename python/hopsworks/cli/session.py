@@ -186,6 +186,17 @@ def get_model_serving(ctx: click.Context) -> Any:
     return ms
 
 
+def no_models_dataset(exc: BaseException) -> bool:
+    """Whether the SDK refused a model registry or serving handle because the project has no Models dataset.
+
+    A project made without the Serving service has no Models dataset, and no models, deployments or
+    agents either: a listing there is empty.
+    """
+    from hopsworks_common.client.exceptions import ModelRegistryException  # noqa: PLC0415
+
+    return isinstance(exc, ModelRegistryException) and "No Models dataset exists" in str(exc)
+
+
 def get_feature_store(ctx: click.Context) -> Any:
     """Return the project's feature store; cached alongside the project.
 
