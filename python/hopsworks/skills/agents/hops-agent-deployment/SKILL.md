@@ -58,16 +58,11 @@ That keeps one switch for it: the deployment form, `deploy_agent(memory=Deployme
 `hops agent create` has no memory option (its `--memory` is the pod's memory limit in MB): use the SDK or the form to name a summarizer or switch memory off.
 A store built in code wins over all three, so `memory=False` would not stop it recording; build one only for an option the policy has no field for (a custom embedder or vector store, state caps), and then `memory=None` on `AgentApp` is what makes it stateless.
 
-**Name the summarizer when the agent's model is not the provider's public API.**
-The default folds with the provider the code uses (`openai_agents` and `claude_agents` their own, otherwise the single one of OpenAI and Anthropic the source imports), with none for a harness in a kept session (`ctx.claude_session()`), which carries the conversation itself, and with none when the code points its client at an endpoint of its own (`base_url`, Azure, Bedrock, Vertex) or comes from git: a summary carries the conversation, and must go where the agent's own calls go.
-Then pass it, for example `memory=DeploymentMemoryConfig(summarize={"provider": "openai", "base_url": "http://vllm:8000/v1", "model": "llama-3.1-8b"})` or `{"provider": "hopsworks", "deployment": "my-llm"}` for an LLM served in the project, or `{"provider": "gateway"}` for an agent that answers with its model of the project's LLM gateway (`deploy_agent(llm=...)`): the summary then goes to that same model on the pod's own key.
+Naming the summarizer when the agent's model is not the provider's public API: `hops skills info hops-agent-deployment references/memory-summarizer.md`.
 
 **The handler still reads it.** Write the three reads in the table: the summary in the system prompt, the history in the messages, the memory tools in the tool list.
 Memory switched on records turns; only the handler can put them in a prompt, and a store that is never read remembers nothing.
 The smallest agent with every hook in place, to copy from, is [references/minimal-memory-agent.md](references/minimal-memory-agent.md).
-
-**A framework that keeps its own history** (a LangGraph checkpointer, a LlamaIndex chat store) keeps it in the process, and a restart or a scale to zero loses it.
-Read the conversation from `ctx.history` instead, and do not also give the framework a thread id it has history for, or the model reads every turn twice.
 
 **A harness** (`claude_agents`) manages its own context inside a run: it holds the tool calls and compacts when the window fills.
 Between turns it keeps the conversation as well, in a session kept on HopsFS (`Resources/agent_sessions/<deployment id>/`): spread `ctx.claude_session().options` into the `ClaudeAgentOptions` of the `query()` that answers the user, and it resumes the conversation's session after a restart or a scale to zero too.
@@ -129,58 +124,13 @@ if __name__ == "__main__":
     uvicorn.run(agent_app, host="0.0.0.0", port=8080)
 ```
 
-What matters in the handler:
-- `request.conversation_id` is always set; history is server-side, the request carries only the new message. `request.text` is the plain text; `request.to_framework_messages()` gives `[{"role", "content"}]`.
-- In an `async def` handler read memory with the awaited forms (`ctx.ahistory()`, `ctx.asystem_context()`, `ctx.aremember(...)`); `ctx.history` and `ctx.system_context()` are for a `def` handler, since each is a database round trip that would block the event loop.
-- A `@chat` handler returning a `str` (or `AgentResponse.text(...)`) is enough when you do not stream. Only `@stream` gives token deltas in the panel.
-- **Tracing is automatic** when enabled on the deployment. Every LLM call, tool call and retrieval becomes a span; these traces are what evaluation, feedback and failure analysis read. An agent without tracing cannot be debugged or improved, so enable it.
-- **Memory** comes from the deployment's policy, injected as `AGENT_MEMORY_CONFIG` and applied by `AgentApp` when the code passes no `memory=` (see **Every agent has memory**); `capabilities.custom.hopsworks.memory.source` says `deployment` or `code`. Read and write your own facts with `ctx.recall(key)` / `ctx.remember(key, value, scope="user"|"session")` / `ctx.forget(key)`, which key each scope the way `ctx.state(scope)` reads it (`app` scope is agent-wide and not a turn's to write). A store built in code, `ManagedMemoryService(summarize=..., long_term=True, ...)`, is for options the policy lacks; its summarizers are `openai_summarizer(model, base_url=...)`, `anthropic_summarizer()` (through Claude Code on a deployment that holds the Claude login and no key), `hopsworks_summarizer("<deployment name>")`, or any `(previous_summary, turns) -> str` callable.
-- **Embedding models never download in a pod.** Register once where there is internet with `register_sentence_transformer("all-MiniLM-L6-v2")` (a notebook or the feature pipeline that embeds the data) and load with `load_sentence_transformer("all-MiniLM-L6-v2")` in the agent; `sentence_transformer_embedder()` does the same for memory search. An unregistered model falls back to the hub with a warning; `fallback=False` forbids it.
-- **Documents.** `python-agent-pipeline` ships pypdf, pypdfium2, python-docx, openpyxl and python-pptx for PDF, Word, Excel and PowerPoint files, and poppler-utils: from bash, `pdftotext -l 2 <file>.pdf - | head -c 4000` reads a PDF's first pages, for example to classify a document before adding it.
-- **Evaluation-safe writes:** an agent that writes (refunds, tickets) checks `hopsworks_agents.protocol.evaluation.in_evaluation()` in its tools and skips the real write, so a sandboxed suite can run against the production deployment (`eval_per_request=True` on the app). A deployment that exists only to be evaluated sets `EVAL_MODE=true` instead.
+What matters in the handler (the request, the awaited memory reads, `@chat` and `@stream`, tracing, memory, embedding models, documents, evaluation-safe writes): `hops skills info hops-agent-deployment references/handler.md`.
 
 ## Ask a person before acting
 
 For an action that needs a person's approval (a refund, a deletion, sending an email), call `answer = ctx.interrupt("Refund 40 EUR?", key="refund-42", response_schema={...})` before the action. The run pauses with an AG-UI interrupt; the chat panel shows the question and the person's answer resumes the turn, which runs again from the start and gets `answer` (`answer.cancelled`, `answer.payload`). Everything before the call runs twice, so it must not act. In evaluation, the task context's `interrupt_answers` (question id to payload) answers on the trial's behalf; unanswered questions are cancelled. See the protocol README's human-in-the-loop section.
 
-## Who long-term memory belongs to
-
-`user`-scope memory is keyed by the request's **subject**, and the subject is whatever the client asserted — `agent.chat(..., subject="marcus@example.com")`, the chat panel's signed-in user, or your own application calling `ctx.rebind_subject(key)` after it has verified the person. That is what makes a second conversation start knowing them.
-
-**Asking the user who they are does not do this.** The `identify` tool (from `identity_tools`) calls `ctx.record_subject(..., source="model")`, which *labels* the conversation for traces and failure analysis and nothing more. It deliberately does not rebind: rebinding decides whose durable memory a conversation may read, and the caller there is a model acting on text a user typed, so an agent could be talked into reading someone else's facts. With `identify` alone, every `remember(..., scope="user")` is owned by the conversation id, and the next conversation — same email, same person — knows nothing.
-
-So, when you design an agent with long-term memory:
-
-- a real deployment has a login: the app asserts `subject` per request and nobody is asked anything;
-- a demo without one either passes `subject=` from the client, or calls `ctx.rebind_subject` in app code after the email is given — and should say in its own README why that is acceptable only for a demo;
-- `ctx.has_subject` is true exactly when the turn has a real identity, and `ctx.subject_source` says how it was known: `"client"` (asserted on the request), `"app"` (bound this turn with `rebind_subject`) or `"conversation"` (bound on an earlier turn of this conversation and read back by the SDK — what every turn after the binding reports). The per-conversation fallback is the one case with `has_subject` false. Check `has_subject`, not a list of sources: an agent that only trusted `"client"`/`"app"` never told the model it was identified on turn three, and the model called `identify` again.
-- a trace's `subject_source` (the traces table) can also read `"model"`: a label from `identify` on a conversation nobody bound. A model's label never replaces a binding, and `identify` on a bound conversation answers that it is already identified.
-- the traces table's subject is the **conversation's**, as it stands now, on every row of it — the first turn of a conversation shows the address given on the second. Which turn identified the person is not readable there; the `identify` call in that turn's `trace.tool_calls` is.
-- an **evaluation trial** with a subject reads that person's memory and never writes it: `remember`/`forget` under `user` scope land under the trial's own conversation, and its messages stay out of the person's history. That is what lets a regression replay a customer's turn as them (see **hops-agent-evals**) without the suite changing what is stored about them.
-
-**Reading back what an agent remembers.** From its memory feature groups, so the agent need not be running:
-
-```python
-agent.memory_conversations(subject="dana@example.com")   # what it stored, newest first
-agent.memory_transcript(conversation_id)                  # messages, summary, and whose it is
-agent.memory_facts("dana@example.com")                    # the person's user-scope facts
-```
-
-**Searching earlier conversations by meaning.** `agent.memory_search("what do they eat?", subject=..., conversation_id=..., k=5)` runs a similarity search on the deployment's memory feature group, `agent_memory_<deployment id>`, with the filters the agent's own `search` tool uses; the agent need not be running. The query must be embedded by the model that embedded the messages: it is read off the feature group's description and loaded with sentence-transformers by default (install it), or pass `embedder=` for another model, which is refused when its `model_id` differs. Without semantic search the agent has no such feature group and the result is `[]`.
-
-Those read the groups below for you. Reading them by hand:
-
-```python
-fs = project.get_feature_store()
-facts = fs.get_feature_group("agent_memory_facts", 1).read(online=True)
-facts[facts.deployment_id.astype(str) == str(agent.id)][["owner", "scope", "state_key", "value"]]
-```
-
-`deployment_id` is **text** in the memory groups (`agent_memory_facts`, `_messages`, `_conversations`) and a number in the others: the memory store runs outside Hopsworks too, where a deployment id is any name, so compare it as a string — `== agent.id` silently matches nothing.
-
-Online, not offline: the offline Delta table has no commits until a materialisation runs, so `hops sql` / Trino answers `DELTA_LAKE_INVALID_SCHEMA ... has no commits`. `owner` is the subject for `user` scope — an email where the client asserted one, a conversation id where it did not, which is the quickest way to see whether the paragraph above is biting. The other columns are `id, source_ref, written_by, updated_at, expires_at` (`fg.columns`; `fg.features` is deprecated). An evaluation trial's `user`-scope facts have the **trial's** conversation id as `owner` (`<run>/<task>/…`), never the person's — that is how to confirm a replay did not write into a real user's memory.
-
-Streaming, multimodal content, memory tiers, progress events and the structure graph are in the protocol README: `python/hopsworks_agents/protocol/README.md`.
+Long-term memory and whose it is (the request's subject, `rebind_subject`, why `identify` does not bind, `has_subject`), reading back what an agent remembers and searching its memory: `hops skills info hops-agent-deployment references/memory.md`. Streaming, multimodal content, progress events and the structure graph: the protocol README, `python/hopsworks_agents/protocol/README.md`.
 
 ## Deploy — CLI (preferred for local sources)
 
@@ -221,55 +171,13 @@ agents.deploy_agent(
 )
 ```
 
-**Read the model out of the agent before you pick the numbers.** It is not always where you expect:
+Reading the model out of the agent before you pick the numbers, and the list prices the CLI knows: `hops skills info hops-agent-deployment references/pricing.md`.
 
-- the model is usually a constant or an environment variable near the top of the entry script — `MODEL = os.environ.get("AGENT_MODEL", "claude-sonnet-5-5")`;
-- a framework default counts: an `Agent(...)` built with no `model=` runs the SDK's own default, which is a different price from the one in the README;
-- an agent with several models — a cheap router and an expensive writer, or a judge of its own — bills at whichever one runs, so price the one that does the volume and say so in a comment;
-- a provider-prefixed name (`anthropic/claude-sonnet-5-5`) is LiteLLM routing to that provider, and the price is that provider's.
+Checking the price against the model a real trace shows, and where the cost shows on a trace, a run and a window: `hops skills info hops-agent-deployment references/pricing.md`.
 
-**Then check against a real trace, because the source can be wrong.** The spans say which model actually answered, and a framework default beats anything the README claims:
+A trace is not readable the instant the reply is: read it with `agent.trace(reply.trace_id, wait=10)`; why, in `hops skills info hops-agent-deployment references/chat-client.md`.
 
-```python
-from collections import Counter
-trace = agent.trace(agent.traces(limit=1)[0].trace_id)
-print(Counter(s["attributes"].get("llm.model_name") for s in trace.spans
-               if s["attributes"].get("openinference.span.kind") == "LLM"))
-```
-
-One chat after deploying settles it in a second, and it is the only way to catch an agent priced for the model its docstring names while the SDK runs its own default.
-
-List prices the CLI knows, USD per million tokens as of 2026-11-04 (`hops agent init` writes them into the script and its deploy hint):
-
-| Model | Input | Output |
-|---|---|---|
-| `claude-sonnet-5-5` | 2.00 | 10.00 |
-| `claude-sonnet-4-5` | 3.00 | 15.00 |
-
-Prices change, so write them where the model is chosen and say when they were taken. A deployment whose model changed and whose prices did not is worse than an unpriced one: it reports a number that is confidently wrong.
-
-**Where the cost shows.** A trace: `trace.total_input_tokens` / `total_output_tokens` and `trace.total_input_cost` / `total_output_cost` (there is no `total_cost` or `estimated_cost` on a trace). The totals are the sum over the trace's **model calls** — `llm.token_count.prompt` / `completion` on each LLM span, the turn's own figure only when no model call was traced — and cached prompt tokens are counted and priced at the full input price, so the cost is an upper bound for a provider that discounts cache reads. A run: `estimated_cost` and `costed_trial_rate` on its metrics, suite runs and monitor samples alike. A window: `agent.llm_metrics()` → `estimated_cost_usd` per model.
-
-The two keys are per deployment, so two agents on different models each cost correctly, and re-deploying with new prices is what changes them — they are read per turn, not baked into old traces. Re-reading an old window after a price change does not re-cost it.
-
-**A trace is not readable the instant the reply is.** The spans are exported after the answer and land over a second or two, so a read straight after `chat()` either raises `AgentServingError: Trace not found` or — worse — returns the trace **without its model calls**: no LLM span, zero tokens, zero cost, a turn that reads as free. Ask it to wait for the turn to close:
-
-```python
-trace = agent.trace(reply.trace_id, wait=10)   # until the turn span has landed, or 10 s
-```
-
-It polls until the turn span carries its response id, which the agent SDK stamps last. An agent not built on the Hopsworks agent SDK never stamps it, so `wait` costs it the full time.
-
-**When every chat fails.** A running agent whose handler raises answers `/v1/chat` with a 500 whose body says why (`detail.code` `agent_error`, the exception in `detail.message`), and the traceback is in `hops agent logs`; an agent built on an older image returns a bare `500 Internal Server Error`, and then the log is the only place the reason is. A frequent cause after changing the model is a setting the new model refuses: gpt-6 and the o-series fix their own sampling and reject `temperature`, so leave it out for them.
-
-**When a start takes too long, or says nothing.** A first start on a node that has not pulled the agent image can take ten minutes or more, and `start(await_running=...)` giving up does **not** stop the deployment — it usually comes up shortly after. When `hops agent info` shows an empty status and `hops agent logs` prints only `[failed to read pod logs]`, the container never started, so there are no logs to read: look at the pod instead.
-
-```bash
-kubectl get pods | grep <name>-predictor    # ImagePullBackOff, Pending, OOMKilled
-kubectl describe pod <pod>                  # Events says which
-```
-
-A terminal's `kubectl` is pinned to the project's namespace, so pass no `-n`; see **hops-kubectl-debug**. `Pending` with no events is usually resources; `ImagePullBackOff` on a first deploy is the image still being pulled or missing from the cluster's registry.
+Every chat answers 500, or a start takes long or prints no logs: `hops skills info hops-agent-deployment references/troubleshooting.md`.
 
 **Confirm before deleting.** `hops agent delete` tears down the served agent irreversibly; confirm the exact name with the user, and never tear down an agent you created as a side effect (temp or test ones included) unless they asked. From Python it is `agent.delete(force=True)`, or `agent.stop()` and then `agent.delete()` — a plain `delete()` on a running agent raises `ModelServingException: Deployment not stopped`.
 
@@ -315,34 +223,11 @@ On a redeploy that omits them, the framework is the code's literal when it has o
 So a framework changed in the UI is replaced on the next bare redeploy when the code names a different one: change it in the code, or pass `framework=`.
 Check with `hops agent info myagent` (the **Framework** and **Chat contract** rows) or `agent.deployment.predictor.agent_framework` / `.chat_config`.
 
-### A2A discovery: hostname, public card, gRPC
-
-Where the administrator set up agent hostnames, an agent is reached at `https://<deployment>-<serving id>.<domain>` and its card at `/.well-known/agent-card.json` there; the manifest's `a2a.hostname` names it, or `a2a.hostname_off` says why there is none.
-`deploy_agent(..., public_card=True)` (CLI `--public-card`) lets anyone read that card without a credential, when the cluster allows public cards; every other request still needs the API key, and a redeploy that omits it keeps the setting.
-A Standard-mode agent on such a cluster also serves A2A over gRPC at `<host>:443`, listed on the card; nothing to do in the agent code.
+A2A discovery (the agent's hostname, a public card, gRPC) and calling another agent with `remote_agent`: `hops skills info hops-agent-deployment references/a2a.md`.
 
 `deploy_agent` here is model serving's call (`project.get_model_serving().deploy_agent(...)` takes the same arguments) returning an `Agent`. `agent.deployment` is the `hsml` deployment for resources, scaling and describe.
 
 An agent scales like a model deployment: pass `scaling_configuration=PredictorScalingConfig(...)` to `deploy_agent` (instances, the metric and its target; `min_instances=0` rests at zero when idle and wakes on the first request, the SDK's default minimum being 1). The choices and their rules are in [hops-autoscaling](../../scaling/hops-autoscaling/SKILL.md).
-
-### Calling another agent
-
-An agent calls another agent of the project by its deployment name, or any A2A agent by URL, and can hand it to the model as a tool:
-
-```python
-from hopsworks_agents.protocol import remote_agent
-
-pricing = remote_agent("pricing-assistant")  # or "https://host/..." with headers={...}
-
-quote = await pricing.ask("Price 3 units of SKU-42")  # inside a handler
-tools = [pricing.as_tool("langgraph", description="Quote a price. Give items and quantities.")]
-```
-
-Use `ask` (or the tool) in a handler: the remote task is recorded, so a turn replayed after `ctx.interrupt` follows the task it opened instead of asking again, and a question the remote agent asks pauses this agent's turn with the same question.
-A failed remote task raises `RemoteAgentError`; the tool returns a sentence instead.
-`headers=` go only to the address named (add `credential_hosts=[...]` for an agent whose API is on another host).
-The tool has a second argument, `earlier`, that the model sets only when the tool's reply asks which earlier request a reworded call repeats.
-`A2AConfig(delegation_timeout=...)` bounds how long a call waits (an hour by default).
 
 ### Let the deployed agent use Hopsworks skills
 
@@ -351,25 +236,7 @@ The tool has a second argument, `earlier`, that the model sets only when the too
 - For LangGraph, LlamaIndex, OpenAI Agents or custom handlers, the same selection applies but these frameworks have no skill loader. Add `skills.catalogue()` to the system prompt, register `skills.read_skill(name, path="SKILL.md")` as a tool for reading the playbook and relative references, and supply tools for the CLI operations that agent should perform.
 - A serving pod supplies `REST_ENDPOINT`, the project identity and a credential mount (`SECRETS_DIR=/keys`). The internal SDK client tries `token.jwt` then `api.key`; deployments mount their own `api.key`. Check access with `hops job list` inside the agent container.
 
-### Git-backed agents
-
-When the source lives in Git, give the repository instead of a local path. The repository is cloned on each start, so a restart or redeploy picks up new commits. Providers: `GitHub`, `GitLab`, `BitBucket`; a private repository needs the user's git provider configured in Hopsworks.
-
-```python
-agent = agents.deploy_agent(
-    entry="agent.py",                    # repo-relative
-    name="myagent",
-    git_url="https://github.com/acme/my-agent-repo.git",
-    git_provider="GitHub",
-    git_branch="main",
-    git_auto_redeploy=True,              # roll to branch HEAD on every new commit
-    environment="myagent",
-    framework="langgraph",               # not read from a git source: always pass it
-    chat_config="hopsworks",
-)
-```
-
-`hops agent info` shows the git source, the resolved branch and the commit the deployment is running.
+Source in a Git repository (cloned on each start, auto-redeploy on push): `hops skills info hops-agent-deployment references/git.md`.
 
 ## Talk to the agent — SDK
 
@@ -390,37 +257,13 @@ agent.url                                      # https://<gateway>/v1/<namespace
 agent.manifest()                               # what the agent advertises
 ```
 
-**A turn that takes minutes needs a longer client timeout.** `chat()` and `chat_stream()` wait 120 s by default (`timeout=`). An agent that runs analysts with web search can take longer, and a request that times out is not cancelled: the turn finishes in the pod and is traced, but the client never sees the reply. Pass `timeout=600` for such an agent, or use `chat_stream`, whose first delta arrives early.
-
-**A turn the application answers itself has no model call.** When the app replies without running the model (an agent that asks who you are before doing anything else, say), the trace is one agent span: no LLM span, zero tokens, no cost, and `trace(wait=)` returns as soon as the turn closes. `wait` also covers the trace reaching the tracing store, which can take a few seconds after the reply on a busy cluster.
-
-**What `manifest()` returns** is the protocol document, not a flat summary: the agent's own fields are under `agent` (`name`, `description`, `version`, `framework`), the routes under `endpoints`, the UI hints under `ui`, and `capabilities` is AG-UI's `AgentCapabilities` with what only Hopsworks reads (streaming, memory tiers, trace correlation, evaluation mode) under `capabilities["custom"]["hopsworks"]`. `manifest()["agent"]["framework"]`, not `manifest()["framework"]` — the latter is `None` for every agent.
-
-**Tool events pair by id.** Each tool call yields more than one event, `status` going `running` then `done`, matched on the id. The closing event is named for the event, not for the tool — an agent that emits `ctx.emit_event("tool", status="done")` ends with `name == "tool"` — so follow the id rather than the name.
-
-They arrive in two shapes, which is worth knowing before writing the loop. `stream.tool_events` are `ToolEvent` **objects** — `.id`, `.name`, `.status`, `.message`, `.data`, `.raw`; the field is `id`, not `event_id`, and `json.dumps(event)` raises. On a non-streamed `agent.chat()` the same events ride on `reply.metadata["tool_events"]` as plain dicts with the same keys:
-
-```python
-for event in stream.tool_events:
-    print(event.id, event.name, event.status)                  # objects
-for event in reply.metadata.get("tool_events", []):
-    print(event["id"], event["name"], event["status"])         # dicts, same fields
-```
-
-**Don't emit your own when `tool_events=True`.** The flag bridges the framework's tool spans to events by itself, which is the point of it: no code in the agent. An agent that also calls `ctx.emit_event` for the same tool used to produce two chips per call under two id spaces — the framework's call id and the span id. The automatic emitter now stays off any tool the handler reports itself, so either style works and mixing them is harmless; a tool you never claim is still reported for you.
-
-**Reading a conversation back.** `agent.traces()` lists conversations, one row per session; `agent.session(session_id)` gives that conversation's turns and `agent.conversation(session_id)` pairs them as `{trace_id, user, assistant}` — `role`/`content` is the shape of the messages inside a turn, not of these.
+A turn that takes minutes (the client timeout) and a turn the application answers itself (no model call): `hops skills info hops-agent-deployment references/chat-client.md`.
 
 Messages go through the cluster's inference gateway, the route the chat panel uses; the logged-in user's credential is accepted there. From outside Hopsworks, log in with an API key.
 
 **A ready-made chat app for people outside Hopsworks**: `app = agent.create_chat_app()` (or `deploy_agent(..., chat_app=True)`, or "Create chat app" on the deployment page) creates and starts a Hopsworks app named `<agent>_chat` that speaks AG-UI to the agent: streaming, tool calls, attachments, the agent's questions, and thumbs up or down. Members open it with their Hopsworks login and chat as their Hopsworks user (the same subject, and memory, as the chat panel); turning on the app's public link shares it, and public visitors are anonymous with their own memory. The app sets the subject either way, and no serving key reaches the browser. Its thumbs up and down reach the Feedback tab marked "via chat app" (`Feedback.given_via == "chat-app"`). App variables change it: `CHAT_TITLE`, `CHAT_WELCOME`, `CHAT_SHOW_TOOL_CALLS`, `CHAT_ACCENT_COLOR`, `CHAT_LOGO_URL`, and `CHAT_THEME_DIR`, a project folder such as `Resources/chat-theme` with a `theme.css` and a `logo.svg`/`.png`. `agent.chat_app()` returns it, and it is deleted with the agent. To change more than the variables allow (its page, layout, components, routes of its own), `app = agent.customize_chat_app()` runs it from the project folder `Resources/chat-apps/<app>`: the app copies its template there (a `server.mjs` on `@hopsworks/agent-chat`, a React page in `web/`, a `theme.css`) and runs it; read that folder's `AGENTS.md` before changing anything, keep the chat's identity and safety to the package as it says, and `app.redeploy()` then `app.get_logs()` to try a change (a folder that fails to build falls back to the default page, logged).
 
-**A custom chat UI** talks to `agent.url` directly with the serving credential: `POST /v1/chat`
-with `{"message": {"role": "user", "content": [{"type": "text", "text": "..."}]}}`, and its users
-rate a reply with `POST /v1/feedback` `{"trace_id": reply.metadata.trace_id, "verdict":
-"negative", "subject": "<who>"}`. The agent relays the verdict to Hopsworks itself, filed under
-`user:<subject>`; the end user needs no Hopsworks account and the UI never learns the Hopsworks
-address. See "End-user feedback" in `python/hopsworks_agents/protocol/README.md`.
+`manifest()`'s shape, tool events by id and their two shapes, reading a conversation back, and a custom chat UI over `agent.url`: `hops skills info hops-agent-deployment references/chat-client.md`.
 
 ## Next Steps
 
