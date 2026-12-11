@@ -8,16 +8,18 @@ only their values change.
 
 | Theme | File | Faces | Palette | Pick it for |
 |---|---|---|---|---|
-| A. Warm stone | `warm-stone.css` | Inter | warm neutrals, deep green accent | a plain business dashboard |
+| A. Warm stone | `warm-stone.css` | Inter | warm neutrals, deep green accent | no purpose of its own: it comes from the draw |
 | D. Plex instrument | `plex-instrument.css` | IBM Plex Sans, Plex Mono titles and figures | graphite, signal orange accent | operations, monitoring, alerts |
 | E. Manrope soft | `manrope-soft.css` | Manrope | violet-grey, indigo accent | an app for customers or the public |
 | G. Editorial serif | `editorial-serif.css` | Source Serif 4 titles, Source Sans 3 | paper, oxblood accent | a report, a document, a deck |
 | I. Warm terminal | `warm-terminal.css` | JetBrains Mono titles and figures, IBM Plex Sans | warm paper, dusty teal; Zenburn ground in dark | a data or engineering tool |
 
 ## The pick
-- The request gives a reason (what the app is for, who reads it, a look it names): pick the theme
-  whose row fits.
-- No reason: pick one at random.
+- The request names a look or a colour, or its purpose is one of rows D, E, G or I: pick that
+  theme. A dashboard, a business or sales app, or an app over data says nothing on its own: most
+  requests are one.
+- Otherwise draw one at random with `shuf` (the builder's theme command), never by habit: five apps
+  in a row on one theme is the failure this rule prevents.
 - A look the user asks for by name or by colour is built on the closest theme, with only the tokens
   it names changed, in `app.css` after the skeleton's rules.
 - The pick is the `<link>` in `static/index.html`; an edit keeps it unless the user asks for
