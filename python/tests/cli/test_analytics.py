@@ -341,6 +341,7 @@ def test_status_reports_freshness_rejects_and_layout(tmp_path, monkeypatch):
     conn = SimpleNamespace(cursor=Cursor, close=lambda: None)
     project = SimpleNamespace(
         name="Demo",
+        backing_name="Demo",
         get_trino_api=lambda: SimpleNamespace(connect=lambda **kw: conn),
         get_job_api=lambda: SimpleNamespace(get_job=lambda name: None),
     )
@@ -705,6 +706,7 @@ def test_status_reads_every_job_and_each_tables_cadence_target(tmp_path, monkeyp
     monkeypatch.setenv("HOPSFS_MOUNT", str(tmp_path))
     project = SimpleNamespace(
         name="Demo",
+        backing_name="Demo",
         get_trino_api=lambda: (_ for _ in ()).throw(RuntimeError("no trino")),
         get_job_api=lambda: SimpleNamespace(get_job=lambda name: None),
     )
@@ -1420,7 +1422,7 @@ def test_semantic_teardown_waits_for_the_app_and_can_be_retried(
             return delete("semantic")
         pytest.fail(f"unexpected {method} {path}")
 
-    project = SimpleNamespace(id=7, name="demo")
+    project = SimpleNamespace(id=7, name="demo", backing_name="demo")
     project.get_app_api = AppApi
     project.get_semantic_layer_api = lambda: SemanticLayerApi(project)
     project.get_job_api = lambda: SimpleNamespace(

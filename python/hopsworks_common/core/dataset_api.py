@@ -926,7 +926,7 @@ class DatasetApi:
         """
         _client = client._get_instance()
         return [
-            util._convert_to_project_rel_path(item.path, _client._project_name)
+            util._convert_to_project_rel_path(item.path, _client._project_backing_name)
             for item in self._list_entries(path, offset=offset, limit=limit)
         ]
 
