@@ -1323,6 +1323,12 @@ def _log_dir(path: str | None) -> str | None:
     "directories into the working directory.",
 )
 @click.option(
+    "--stderr",
+    "only_stderr",
+    is_flag=True,
+    help="Print only the stderr log to the terminal; with --stdout, both.",
+)
+@click.option(
     "--dir",
     "log_dir",
     type=click.Path(file_okay=False),
@@ -1333,7 +1339,7 @@ def _log_dir(path: str | None) -> str | None:
 @click.option(
     "--tail",
     type=click.IntRange(min=0),
-    help="With --stdout, print only the last N lines of each stream. A running "
+    help="With --stdout or --stderr, print only the last N lines of each stream. A running "
     "execution is read from its pod, which gives 1000 lines at most.",
 )
 @click.pass_context
@@ -1343,6 +1349,7 @@ def job_logs(
     execution: int | None,
     execution_id: int | None,
     to_stdout: bool,
+    only_stderr: bool,
     log_dir: str | None,
     tail: int | None,
 ) -> None:
@@ -1350,10 +1357,11 @@ def job_logs(
 
     By default this downloads `stdout.log` / `stderr.log` into a
     `logs-job-<name>-exec-<id>_*` directory in the working directory, or in
-    `--dir`, and prints the paths. Pass `--stdout` to print the content to the terminal
-    instead, leaving no files behind. The files are written when the execution
-    stops; for one that is still running, `--stdout` prints the log of its
-    pod, stdout and stderr interleaved, and fails when the pod cannot be read.
+    `--dir`, and prints the paths. Pass `--stdout` to print both logs to the terminal
+    instead, leaving no files behind, or `--stderr` to print the stderr log alone.
+    The files are written when the execution stops; for one that is still running,
+    the log is read from its pod, stdout and stderr interleaved, and the command
+    fails when the pod cannot be read.
 
     \f
     Args:
@@ -1362,8 +1370,9 @@ def job_logs(
         execution: Specific execution, as `hops job history` lists it; latest if omitted.
         execution_id: The same, as an option.
         to_stdout: Print content to the terminal instead of downloading files.
+        only_stderr: Print only the stderr log, unless `to_stdout` is also set.
         log_dir: Directory to download into instead of the working directory.
-        tail: With `--stdout`, keep only the last N lines of each stream.
+        tail: With `--stdout` or `--stderr`, keep only the last N lines of each stream.
     """
     if None not in (execution, execution_id) and execution != execution_id:
         raise click.UsageError(
@@ -1381,7 +1390,7 @@ def job_logs(
             raise click.ClickException(f"Execution #{execution_id} not found.")
         target = matches[0]
 
-    if to_stdout:
+    if to_stdout or only_stderr:
         try:
             out, err = _logs_to_print(
                 target, tail, lambda: _execution_again(job, target)
@@ -1390,6 +1399,12 @@ def job_logs(
             raise
         except Exception as exc:  # noqa: BLE001
             raise click.ClickException(f"Could not read logs: {exc}") from exc
+        if not to_stdout:
+            if output.JSON_MODE:
+                output.print_json({"stderr": err})
+            else:
+                click.echo(err or "(empty)")
+            return
         if output.JSON_MODE:
             output.print_json({"stdout": out, "stderr": err})
             return
