@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
-from hopsworks.cli import agents, config, output, session, system_doc
+from hopsworks.cli import agents, config, output, session, system_doc, waits
 from hopsworks.cli.commands import factory
 
 
@@ -77,6 +77,75 @@ def copilot_signed_in():
     """Start GitHub Copilot as a signed-in Terminal does, whatever `gh` on this machine says; test_agents checks the check."""
     with mock.patch.object(agents, "copilot_signed_in", return_value=True):
         yield
+
+
+class Clock:
+    """Time for `waits`: sleeping moves it on at once."""
+
+    def __init__(self):
+        self.now = 0.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+
+@pytest.fixture
+def clock():
+    """Run every wait on a fake clock, so a 600 s timeout passes in no time."""
+    fake = Clock()
+    with mock.patch.object(waits, "time", fake):
+        yield fake
+
+
+@pytest.fixture
+def unschedulable():
+    """A pod Kubernetes cannot place, as Hopsworks reports it in a KubeMonitorDTO."""
+    return {
+        "job": {
+            "lastCondition": None,
+            "events": [],
+            "pods": [
+                {
+                    "name": "etl-7-abcde",
+                    "status": "Pending",
+                    "ready": False,
+                    "lastCondition": {
+                        "type": "PodScheduled",
+                        "reason": "Unschedulable",
+                        "status": "False",
+                        "message": "0/5 nodes are available: 3 Insufficient memory.",
+                        "age": "40s",
+                    },
+                    "events": [
+                        {
+                            "type": "Warning",
+                            "reason": "FailedScheduling",
+                            "age": "2m",
+                            "from": "default-scheduler",
+                            "message": "0/5 nodes are available: 5 Insufficient cpu.",
+                        },
+                        {
+                            "type": "Warning",
+                            "reason": "FailedScheduling",
+                            "age": "35s",
+                            "from": "default-scheduler",
+                            "message": "0/5 nodes are available: 3 Insufficient memory.",
+                        },
+                        {
+                            "type": "Normal",
+                            "reason": "Scheduled",
+                            "age": "1s",
+                            "from": "default-scheduler",
+                            "message": "Successfully assigned",
+                        },
+                    ],
+                }
+            ],
+        }
+    }
 
 
 @pytest.fixture
