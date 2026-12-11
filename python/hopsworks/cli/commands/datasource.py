@@ -135,10 +135,72 @@ def connector_list(ctx: click.Context) -> None:
                 c.get("name", "?"),
                 c.get("storageConnectorType", c.get("connectorType", "?")),
                 _credentials_label(c),
+                _state(c)[0],
                 output.first_line(c.get("description"), empty=""),
             ]
         )
-    output.print_table(["ID", "NAME", "TYPE", "CREDENTIALS", "DESCRIPTION"], rows)
+    output.print_table(
+        ["ID", "NAME", "TYPE", "CREDENTIALS", "STATE", "DESCRIPTION"], rows
+    )
+
+
+def _state(connector: dict[str, Any]) -> tuple[str, str]:
+    """The source's state as its owner last told Hopsworks, and Hopsworks' message.
+
+    The trust link of an S3 or Redshift source, the service account impersonation of a
+    BigQuery source, the OAuth grant of a CRM or Google source. "-" for a type Hopsworks
+    keeps no state for.
+    """
+    link = connector.get("trustLink") or {}
+    for state, message in (
+        (link.get("state"), link.get("message")),
+        (connector.get("impersonateState"), connector.get("impersonateMessage")),
+        (connector.get("oauthState"), None),
+    ):
+        if state:
+            return str(state), message or ""
+    return "-", ""
+
+
+def _get_connector(fs: Any, name: str) -> dict[str, Any]:
+    # The connector is read as the backend sends it, so that one of a type this client cannot read can still be deleted, and without credentials, which the delete does not need and a user may not be allowed to assume a role for.
+    from hsfs.core import storage_connector_api
+
+    try:
+        found = storage_connector_api.StorageConnectorApi()._get_response(
+            getattr(fs, "id", None), name, temporary_credentials=False
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise click.ClickException(
+            f"Could not look up data source '{name}': {exc}"
+        ) from exc
+    if found is None:
+        raise click.ClickException(f"Data source '{name}' not found.")
+    return found
+
+
+def _groups_on(fs: Any, connector_id: int) -> list[str]:
+    """The feature groups Hopsworks deletes with the source: every one made from it."""
+    from hopsworks_common.core import rest
+
+    try:
+        payload = rest._send_request(
+            "GET",
+            rest._project_path(
+                "featurestores", getattr(fs, "id", None), "featuregroups"
+            ),
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise click.ClickException(
+            f"Could not list the feature groups made from it: {exc}"
+        ) from exc
+    items = payload if isinstance(payload, list) else (payload or {}).get("items", [])
+    return [
+        f"{g.get('name')} v{g.get('version')}"
+        for g in items
+        if ((g.get("dataSource") or {}).get("storageConnector") or {}).get("id")
+        == connector_id
+    ]
 
 
 def _credentials_label(connector: dict[str, Any]) -> str:
@@ -169,18 +231,22 @@ def connector_info(ctx: click.Context, name: str) -> None:
         output.print_json(redact(payload))
         return
 
+    fs = session.get_feature_store(ctx)
+    state, message = _state(_get_connector(fs, name))
     rows = [
         ["ID", getattr(sc, "id", "?")],
         ["Name", getattr(sc, "name", "?")],
         ["Type", type(sc).__name__],
         ["Description", output.first_line(getattr(sc, "description", ""))],
+        ["State", state],
     ]
+    if message:
+        rows.append(["Message", output.first_line(message)])
     for label, attr in _INFO_FIELDS.get(getattr(sc, "type", None), ()):
         value = getattr(sc, attr, None)
         rows.append([label, "-" if value is None else value])
     group = _synced_group(sc)
     if group in _GOOGLE:
-        fs = session.get_feature_store(ctx)
         syncs = (_google_send("GET", _google_syncs_path(fs, group, name)) or {}).get(
             "items"
         ) or []
@@ -2448,7 +2514,9 @@ def credentials_delete(ctx: click.Context, name: str, yes: bool) -> None:
 )
 @click.pass_context
 def connector_delete(ctx: click.Context, name: str, yes: bool, keep_data: bool) -> None:
-    """Delete a storage connector and the feature groups that use it.
+    """Delete a storage connector and every feature group made from it.
+
+    The source read here is the one deleted: a same-name source made since is kept.
 
     \f
     Args:
@@ -2468,19 +2536,15 @@ def connector_delete(ctx: click.Context, name: str, yes: bool, keep_data: bool) 
                 "groups of a deleted data source; it needs Hopsworks 5.3 or later."
             )
     # The backend answers the delete of an unknown name as a success.
-    # The connector is read as the backend sends it, so that one of a type this client cannot read can still be deleted, and without credentials, which the delete does not need and a user may not be allowed to assume a role for.
-    from hsfs.core import storage_connector_api
-
-    try:
-        found = storage_connector_api.StorageConnectorApi()._get_response(
-            getattr(fs, "id", None), name, temporary_credentials=False
+    connector_id = _get_connector(fs, name)["id"]
+    groups = _groups_on(fs, connector_id)
+    if groups:
+        with_what = (
+            "with the jobs Hopsworks made for them (their offline data on it is kept)"
+            if keep_data
+            else "with their data and the jobs Hopsworks made for them"
         )
-    except Exception as exc:  # noqa: BLE001
-        raise click.ClickException(
-            f"Could not look up data source '{name}': {exc}"
-        ) from exc
-    if found is None:
-        raise click.ClickException(f"Data source '{name}' not found.")
+        click.echo(f"Deleted with it, {with_what}: " + ", ".join(groups), err=True)
     if not yes:
         kept = " Their offline data on it is kept." if keep_data else ""
         output.confirm(
@@ -2497,11 +2561,18 @@ def connector_delete(ctx: click.Context, name: str, yes: bool, keep_data: bool) 
         path.append("keepdata")
     try:
         with events.tracked("datasource", "delete", name=name):
-            rest._send_request("DELETE", rest._project_path(*path))
+            rest._send_request(
+                "DELETE",
+                rest._project_path(*path),
+                query_params={"expectedId": connector_id},
+            )
     except Exception as exc:  # noqa: BLE001
         raise click.ClickException(
             f"Could not delete data source '{name}': {exc}"
         ) from exc
+    if output.JSON_MODE:
+        output.print_json({"id": connector_id, "name": name, "featureGroups": groups})
+        return
     output.success("✓ Deleted connector %s", name)
 
 
