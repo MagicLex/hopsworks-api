@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Inspect</title>
+  <meta name="description" content="Inspect">
+  <link rel="icon" type="image/svg+xml" href="static/icon.svg">
+  <script>
+    if (!location.pathname.endsWith("/")) location.replace(location.pathname + "/" + location.search);
+  </script>
+  <script>
+    try { const t = localStorage.getItem("hops-theme"); if (t) document.documentElement.dataset.theme = t; } catch {}
+  </script>
+  <link rel="stylesheet" href="static/app.css">
+  <link rel="stylesheet" href="static/themes/warm-stone.css">
+  <script src="static/vendor/chart.umd.min.js"></script>
+  <script src="static/chart-theme.js"></script>
+  <script src="static/vendor/marked.umd.js"></script>
+  <script src="static/vendor/purify.min.js"></script>
+  <script type="module" src="static/view.js"></script>
+</head>
+<body>
+  <header class="band">
+    <h1>Inspect</h1>
+    <button class="mode" id="mode" type="button">Dark</button>
+  </header>
+  <main class="workbench">
+    <section aria-label="Records">
+      <div class="toolbar">
+        <span class="count" id="count" role="status"></span>
+        <input type="search" id="search" placeholder="Search" aria-label="Search records">
+        <label id="filter-wrap" hidden><span id="filter-label">Filter</span> <select id="filter"></select></label>
+      </div>
+      <div class="table-wrap"><table class="dense" aria-label="Records"><thead id="head"></thead><tbody id="rows"></tbody></table></div>
+      <p class="muted" id="keys"><kbd>↑</kbd> <kbd>↓</kbd> move, <kbd>/</kbd> search</p>
+    </section>
+    <aside class="inspector" id="inspector" aria-label="Selected record">
+      <h2 id="title">&nbsp;</h2>
+      <div id="status" class="muted">&nbsp;</div>
+      <div id="sections" class="sections"></div>
+      <figure id="series-fig" hidden>
+        <figcaption><div class="finding">&nbsp;</div><div class="unit">&nbsp;</div></figcaption>
+        <div class="chart"><canvas id="series" role="img" aria-label="Record over time"></canvas></div>
+        <details class="numbers"><summary>Numbers</summary><div class="table-wrap"></div></details>
+      </figure>
+      <p class="source" id="source"></p>
+    </aside>
+  </main>
+  <footer class="foot"><span class="made">Made in Hopsable</span></footer>
+</body>
+</html>
