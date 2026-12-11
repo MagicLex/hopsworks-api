@@ -1,10 +1,9 @@
-"""hops-app scripts/app_image.py: the slot in the templates, and the run without an image source."""
+"""hops-app scripts/app_image.py: the slot in a page, and the run without an image source."""
 
 from __future__ import annotations
 
 import importlib.util
 import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -20,7 +19,11 @@ APP = (
     / "hops-app"
 )
 SCRIPT = APP / "scripts" / "app_image.py"
-TEMPLATES = APP / "references" / "templates"
+SLOT_PAGE = (
+    '<main><div class="stage" id="stage"><figure class="sheet"></figure></div></main>\n'
+    '<footer class="foot"><span class="made">Made in Hopsable</span>'
+    '<span class="credit" id="credit" hidden></span></footer>\n'
+)
 
 
 def _module():
@@ -30,10 +33,9 @@ def _module():
     return module
 
 
-@pytest.mark.parametrize("template", ["board", "predict"])
-def test_a_template_slot_takes_the_photo_and_its_credit(tmp_path, template):
+def test_a_page_slot_takes_the_photo_and_its_credit(tmp_path):
     page = tmp_path / "index.html"
-    shutil.copy(TEMPLATES / template / "index.html", page)
+    page.write_text(SLOT_PAGE)
     hit = {"pageURL": "https://pixabay.com/photos/a-b-1/", "user": "<Ann & Bo>"}
     app_image = _module()
     app_image.place(page, hit)
@@ -51,7 +53,7 @@ def test_a_template_slot_takes_the_photo_and_its_credit(tmp_path, template):
 def test_no_key_leaves_the_app_unchanged(tmp_path):
     static = tmp_path / "static"
     static.mkdir()
-    shutil.copy(TEMPLATES / "board" / "index.html", static / "index.html")
+    (static / "index.html").write_text(SLOT_PAGE)
     before = (static / "index.html").read_text()
     env = {k: v for k, v in os.environ.items() if k != "PIXABAY_API_KEY"}
     done = subprocess.run(
@@ -69,7 +71,7 @@ def test_no_key_leaves_the_app_unchanged(tmp_path):
 
 def test_a_page_without_the_slot_is_refused(tmp_path):
     page = tmp_path / "index.html"
-    shutil.copy(TEMPLATES / "inspect" / "index.html", page)
+    page.write_text("<main><section></section></main>\n")
     before = page.read_text()
     with pytest.raises(SystemExit) as stop:
         _module().place(

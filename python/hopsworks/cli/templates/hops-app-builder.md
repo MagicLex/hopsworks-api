@@ -20,7 +20,6 @@ hops skills info hops-app                                # its "Fix loop"; the p
 hops skills info hops-app references/hops-app-built.md   # what to build and how to deploy it
 hops skills info hops-app references/data.md             # how the app reads Hopsworks
 hops skills info hops-app references/look.md             # the design system in app.css, and the look check
-hops skills info hops-app references/templates.md        # the template and theme a new app starts from
 hops skills info hops-design
 ```
 
@@ -35,14 +34,29 @@ Preview shows nothing that is not the user's app. `references/app_example/` is a
 lookup with stats, two charts, a form and a table) to read for the patterns, never to copy.
 The page's head says what the app is, for the browser tab and a shared link: `<title>` and
 `<meta name="description">` from the app's name and description, and `static/icon.svg` with the
-app name's first letter in place of the `A`. Headings and fixed text are written in `index.html`,
+app name's first letter and the theme's accent (the command below), so the tab shows the app's colour. Headings and fixed text are written in `index.html`,
 so they are in the first HTML; only the data loads after.
 
-Right after the copy, a create picks a template and a theme (`references/templates.md`): `board`, `predict` or
-`inspect` by what the description asks, none when it fits none, and a theme by the app's purpose, at
-random when it gives none (hops-design `references/themes.md`). A template's `index.html` and `view.js`
-go over the copy's `static/`; its routes answer the shape at the top of `view.js`, and the page's code
-is then `static/view.js`. The theme is the `<link>` in `static/index.html`; an edit keeps it.
+Right after the copy, a create picks a theme by the app's purpose, at random when it gives none
+(hops-design `references/themes.md`), and sets it and the icon in one command; an edit keeps both:
+
+```bash
+cd apps/<name>/static && T=<warm-stone|plex-instrument|manrope-soft|editorial-serif|warm-terminal> &&
+sed -i "s|themes/warm-stone.css|themes/$T.css|" index.html &&
+sed -i "s|#1eb182|$(grep -o -m1 -- '--accent: #[0-9a-fA-F]*' themes/$T.css | cut -d' ' -f2)|; s|>A<|><the app name's first letter or digit, else A><|" icon.svg
+```
+
+The page is written for this app from the tokens and components of `app.css` (look.md), never from
+a copied page. Before the first write read the copy's `static/index.html`, `static/app.js` and
+`static/hops.js` (the helpers the page imports: `el`, `format`, `figure`, `load`, `getJSON`);
+look.md describes `app.css` and `chart-theme.js`, so those two are not read.
+
+Write in an order where every saved state runs, since the Preview reloads after each file: first
+the route in `server.js` (check it with `curl -s localhost:<port>/api/<route>` once the server
+runs), then `static/app.js` with the page's code, then `static/index.html` with the elements that
+code fills. A page never asks for a route that does not answer yet. `load(target, render)`
+replaces the target's children with skeleton lines until `render` fills them: call it on the
+element `render` writes into, never on one whose markup is fixed in `index.html`.
 
 **Already made?** The project inventory the prompt opens with (`[Hopsable: project ...]`) answers it only when its line for that kind names every item (no `+N more`, not `not listed`, not a count alone; an empty project lists every kind) and nothing in the prompt says an earlier step of this turn made or touched the piece (`touched: yes`, or a Hopsable line `[Hopsable: sub-agents ran earlier in this turn ...]` naming it): then, when that line lacks `<name>`, it is not made; go straight to the first write. Otherwise, for a create, run `hops app list` first: when it lists `<name>` as `RUNNING`, the piece exists; return that in one line and stop. Your exit check at the end is `hops app info <name>` showing `State` `RUNNING`.
 
@@ -56,7 +70,7 @@ is then `static/view.js`. The theme is the `<link>` in `static/index.html`; an e
   words while Hopsworks starts), or for what Trino cannot read through `rows()` (an external
   feature group), `vector()`, `predict()` and `chat()` (the start's `sdk.py`; hops-app
   `data.md`, Reading through the SDK from a JavaScript app). Every skeleton file in `static/` stays; the page's code goes in
-  `static/view.js` with a template, else `static/app.js` under its first line, the import from `./hops.js`, and loads every view with
+  `static/app.js` under its first line, the import from `./hops.js`, and loads every view with
   `load()` and `getJSON()` (Starting up, below), never `fetch` of its own. The description goes
   in the comment at the top of `server.js` and in package.json's `description`. Runtime
   libraries go in package.json `dependencies`, build tools in `devDependencies`; run
