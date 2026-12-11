@@ -71,6 +71,35 @@ finding is about, and `plugins.hopsLabels.format` for its value labels. `labelHe
 config heads the label column of the numbers table. Bars below 600px wide turn horizontal and
 a pie turns into bars on their own (`hopsNarrow`).
 
+A line over time (a price, a metric per minute, live ticks) passes its points as
+`{ x: <epoch ms>, y }` with no `labels`, and `time` in the config:
+
+```js
+const chart = hopsChart.draw(canvas, {
+  type: "line",
+  time: { window: 15 * 60 * 1000, gap: 5000 },   // or time: true
+  labelHeader: "Time",
+  data: { datasets: [{ label: "BTC-USD", data: points }] },
+  options: { scales: { y: { beginAtZero: false } } },
+});
+const { from, to, first, last } = chart.hopsTime;  // what was drawn
+```
+
+- The x axis is scaled by time, for seconds or for years: uneven points sit where their time
+  puts them, and the ticks sit on round times, days and months, naming the part that changes
+  (a time of day, a date, a month with its year). Never thin the points or format the times
+  into `labels` yourself.
+- `window` (ms) keeps the points up to that long before the newest one. The axis spans the
+  points it has, so a page open for one minute shows one minute.
+- `gap` (ms) is the longest silence that is still normal: the line breaks between two points
+  further apart, and a point alone between two breaks is a dot. For a live table written once
+  a second, 5000. Left out, it is ten times the median step.
+- `chart.hopsTime` holds what was drawn: `from` and `to` (ms) and the first dataset's `first`
+  and `last` point. Set `.finding` and `.unit` from it after each draw ("Up $48.92 over 6 min",
+  "BTC-USD per tick, USD; last 6 min"), never from a fixed window.
+- Times show in the viewer's zone; `utc: true` in `time` shows UTC, and the unit line says so.
+- The note takes `hopsNote: { x: <epoch ms>, text }`. The numbers table has one row per time.
+
 A map (Leaflet, MapLibre, Mapbox, OpenLayers, Google Maps) keeps its library's controls, tiles and
 attribution in the library's own styles: the look checks the map's box and never reports what the
 library draws inside it, so leave those styles as they are. A control the app adds inside the map (a custom
