@@ -44,6 +44,8 @@ You are running `/hops-piece-app` with arguments: `$ARGUMENTS`, reached from `/h
    agent: <the agent deployment the app sends questions to, or none>
    where: <Hopsworks terminal | external client>
    deploy: no
+   stand-in: <for an app whose answers come from a model: the pretrained model in the page, sample rows, or none (/hops Pieces step 0)>
+   switch: <the deployment the app moves to once it answers, or none>
    ```
 6. **Deploy.** Ask with `AskUserQuestion` whether to deploy it to Hopsworks, never marked
    "(Recommended)": the local run is where the app is iterated, and a redeploy in Hopsworks is

@@ -94,11 +94,11 @@ Already known, no need to look again:
 | none | Ask "What do you want to do?": **Explore data**, **Make a table and look at it**, **Build or resume an ML system**, **A dashboard or an app** (then ask which); with a system listed above, **Resume <slug>** replaces **Explore data**, first and recommended, and runs `/hops-build <slug>`. Then continue with that choice below. |
 | `explore`, or a look or a question ("show", "list", "what is in", "how many") | Explore (below). |
 | an instruction to make or change something outside an ML system (a table, features, a model input, a training dataset, a change of a feature group, a model or candidates, scoring, a real-time endpoint for a model, a dashboard, an app, an agent, a notebook, an analytics layer, metrics or a semantic layer), alone or several together, and not a request for an ML system or an FTI pipeline | Pieces (below), whatever its first word. |
-| `dashboard` | Invoke the `hops-piece-dashboard` command with the Skill tool, passing the rest as its arguments, and follow it. |
-| `app` | Invoke the `hops-piece-app` command with the Skill tool, passing the rest as its arguments, and follow it. |
-| `agent` | Invoke the `hops-piece-agent` command with the Skill tool, passing the rest as its arguments, and follow it. |
+| `dashboard` | Run the `hops-piece-dashboard` command (Skill tool, the rest as its arguments) and follow it. |
+| `app` | Run the `hops-piece-app` command (Skill tool, the rest as its arguments) and follow it. |
+| `agent` | Run the `hops-piece-agent` command (Skill tool, the rest as its arguments) and follow it. |
 | `status` | Status (below). |
-| `ml`, or a request for an ML system or an FTI pipeline | Run the interview: invoke the `hops-ml` command with the Skill tool, passing the rest as its arguments, and follow it. |
+| `ml`, or a request for an ML system or an FTI pipeline | Run the interview: run the `hops-ml` command (Skill tool, the rest as its arguments) and follow it. |
 | `reqs`, `data`, `features`, `train`, `infer`, `verify`, `stop`, `f`, `t`, `i`, with an ML system listed above | Reply with one line: building and running phases is `/hops-build` (for example `/hops-build train`, `/hops-build verify`), and stop. Without a system, `features`, `train` and `infer` are Pieces (below). |
 
 Choosing **Build or resume an ML system** from the menu runs the interview the same way. When the
@@ -135,6 +135,7 @@ is the whole dispatch:
 | notebook | what it reads: feature groups or a feature view | notebook `<path>.ipynb` with its outputs | every `hops notebook run` of this turn exited 0 (each prints `ran as In [n]` or the cell's error); a notebook from an earlier turn: `hops notebook info <path>.ipynb` shows a `RUN` number on every code cell | you, no builder (`/hops-piece-notebook`) |
 | analytics layer | bronze: a source; silver: feature groups with rows, used as bronze by name, never copied; gold: silver tables | the layer's tables with rows | `hops fg preview <table> --limit 1` for each table its `system.yaml` lists | `/hops-bronze` only for the example bronze of generated data, never when the request names a table or this conversation made one (that table is the bronze: `hops factory run analytics-silver` with it by name), then `/hops-silver`, `/hops-gold` |
 
+0. **Look first.** An app, UI or webcam: `/hops-piece-first-result` first.
 1. **The goal.** Write down the pieces the request names, each with its asset name. Add a piece
    one of them needs only when that need's exit check fails: "a model on the deals" with no
    feature view makes the view inside the model piece; "score the deals daily with the best
