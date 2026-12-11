@@ -15,6 +15,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import posixpath
 import re
 import shutil
 import sys
@@ -91,6 +92,8 @@ def _table(
             f"Table '{table}' not found in connector '{name}'"
             + (f" / database '{database}'" if database else "")
             + (f" / schema '{schema}'" if schema else "")
+            + "."
+            + _unlisted_hint([(table, None)], tables)
         )
     if len(matches) > 1:
         names = ", ".join(sorted(_table_label(t) for t in matches))
@@ -2972,8 +2975,43 @@ def _resolve_table(ds, table: str, database: str | None, listed: list | None = N
         )
     if found:
         return found[0]
+    # A file source (S3, GCS, ADLS) lists each file as a table named without
+    # its extension and with no schema: a file name, with or without its
+    # folders, is that table.
+    stem = posixpath.splitext(posixpath.basename(table))[0]
+    by_file = [
+        entry
+        for entry in listed or []
+        if getattr(entry, "table", None) == stem and not getattr(entry, "group", None)
+    ]
+    if stem != table and len(by_file) == 1:
+        return by_file[0]
     ds.table = table
     return ds
+
+
+def _unlisted_hint(reads: list, listed: list) -> str:
+    """Name the listed tables when a read asked for one the source does not list.
+
+    A read that failed on a name the listing lacks is most often a misspelt
+    table: the names the source does list say what to pass.
+    """
+    names = sorted(
+        {
+            f"{entry.group}.{entry.table}"
+            if getattr(entry, "group", None)
+            else entry.table
+            for entry in listed
+            if getattr(entry, "table", None)
+        }
+    )
+    asked = [table for table, read in reads if not any(read is e for e in listed)]
+    if not names or not asked:
+        return ""
+    shown = ", ".join(names[:20]) + (", ..." if len(names) > 20 else "")
+    return (
+        f" It lists no table {', '.join(repr(t) for t in asked)}; its tables: {shown}."
+    )
 
 
 def _preview_rows(preview) -> list[dict]:
@@ -3011,7 +3049,7 @@ def _preview_table(
     """The data source of the table a preview reads.
 
     A REST or CRM source reads a table it does not list by the name given; `listed` is its listing, read once for several tables.
-    Any other source resolves it through `_table`, which refuses a table it does not list; there `schema.table` without --schema names the schema too.
+    Any other source resolves it through `_table`, which refuses a table it does not list; there `schema.table` without --schema names the schema too, and a file is found by its name without its folders.
     """
     if getattr(ds.storage_connector, "type", None) in _READ_AS_GIVEN:
         return _resolve_table(
@@ -3019,14 +3057,24 @@ def _preview_table(
         )
     try:
         return _table(ds, name, table, database, schema)
-    except click.ClickException as exc:
+    except click.ClickException:
         group, _, bare = table.rpartition(".")
         if schema is not None or not group:
             raise
-        try:
-            return _table(ds, name, bare, database, group)
-        except click.ClickException:
-            raise exc from None
+        # A file source (S3, GCS, ADLS) lists each file as a table named without its extension and with no schema.
+        stem = posixpath.splitext(posixpath.basename(table))[0]
+        for named, in_schema in ((bare, group), (stem, None)):
+            try:
+                found = _table(ds, name, named, database, in_schema)
+            except click.ClickException:
+                continue
+            path = getattr(found, "path", None)
+            if in_schema or (
+                not getattr(found, "group", None)
+                and (not path or f"/{path}".endswith(f"/{table}"))
+            ):
+                return found
+        raise
 
 
 def _read_target(table: str | None, ds: Any, name: str) -> str:
@@ -3136,8 +3184,12 @@ def connector_preview(
     try:
         datas = _read_previews(source, [read for _, read in reads])
     except Exception as exc:  # noqa: BLE001
+        hint = _unlisted_hint(reads, listed) if tables else ""
+        reason = str(exc).rstrip()
+        if hint and not reason.endswith("."):
+            reason += "."
         raise click.ClickException(
-            f"Could not preview data source '{name}': {exc}"
+            f"Could not preview data source '{name}': {reason}{hint}"
         ) from exc
     shown = [
         _show_preview(name, table, read, data, limit, len(reads) > 1)
