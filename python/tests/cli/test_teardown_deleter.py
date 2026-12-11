@@ -106,6 +106,7 @@ def test_a_system_whose_system_yaml_cannot_be_read_keeps_what_it_may_use():
     assert [str(a) for a in planned] == [
         "app sales-app",
         "jobs sales-* (any not named above)",
+        "environments sales-app-app-env-* (each user's copy)",
         "environments sales-*-env (any not named above)",
         "directory Resources/sales",
     ]
@@ -239,6 +240,9 @@ def test_the_inventory_reads_what_a_build_recorded_as_outputs():
         ("feature group", "rag_papers_chunks", 1, None),
         # A shared base environment keeps its own name, so only the system's clone goes.
         ("environment", "rag-papers-jobs-env", None, None),
+        # Each user's copy of the app's environment and of the clone's: `<env>-app-env-<user>`.
+        ("environment", "rag-papers-app-app-env-*", None, None),
+        ("environment", "rag-papers-jobs-env-app-env-*", None, None),
         ("environment", "rag-papers-*-env", None, None),
         ("directory", "Resources/rag-papers", None, None),
     ]
