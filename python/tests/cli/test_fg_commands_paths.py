@@ -1802,10 +1802,12 @@ def test_stats_table_formats_each_statistic(fg):
 
 def test_stats_without_descriptive_statistics_prints_the_summary(fg):
     fg.statistics = None
-    result = invoke("fg", "stats", "txn", "--json")
+    result = invoke("fg", "stats", "info", "txn", "--json")
     assert result.exit_code == 0, result.output
-    assert json.loads(result.stdout) == {"stats": "None"}
-    assert invoke("fg", "stats", "txn").stderr.strip() == "None"
+    assert json.loads(result.stdout) == {"statistics": None}
+    shown = invoke("fg", "stats", "info", "txn").stderr
+    assert "No statistics for txn v" in shown
+    assert "hops fg stats compute txn --version" in shown
 
 
 def test_stats_read_failure_is_a_clean_error(fg):
@@ -1857,10 +1859,10 @@ def test_keywords_as_json(fg):
 @pytest.mark.parametrize(
     ("args", "method", "message"),
     [
-        (["append-features", "txn", "--features", "x:int"], "append_features", "Append failed"),
-        (["delete", "txn", "--yes"], "delete", "Delete failed"),
-        (["stats", "txn", "--compute"], "compute_statistics", "Stats compute failed"),
-        (["search", "txn", "--vector", "1"], "find_neighbors", "KNN search failed"),
+        (["feature", "add", "txn", "--features", "x:int"], "append_features", "Could not add features to feature group 'txn'"),
+        (["delete", "txn", "--yes"], "delete", "Could not delete feature group 'txn'"),
+        (["stats", "compute", "txn"], "compute_statistics", "Could not compute statistics of feature group 'txn'"),
+        (["search", "txn", "--vector", "1"], "find_neighbors", "Could not search feature group 'txn'"),
         (["keywords", "txn"], "get_keywords_metadata", "Could not read keywords"),
         (["add-keyword", "txn", "pii"], "add_keywords", "Could not add keyword"),
         (["remove-keyword", "txn", "pii"], "delete_keyword", "Could not remove keyword"),
