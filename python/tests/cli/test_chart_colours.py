@@ -330,3 +330,39 @@ def test_text_holds_on_the_table_zebra(theme):
         zebra = _mix(t["--tint"], t["--bg"])
         assert _contrast(t["--text"], zebra) >= 4.5, (mode, "text")
         assert _contrast(t["--muted"], zebra) >= 4.5, (mode, "muted")
+
+
+# Loads Chart.js and the theme, then runs the theme's update hook on a line chart that asked for curves.
+_LINES = """
+global.window = global; global.self = global;
+window.matchMedia = () => ({ matches: false, addEventListener() {} });
+const tokens = JSON.parse(process.argv[3]);
+global.document = { documentElement: {} };
+window.getComputedStyle = () => ({ getPropertyValue: (name) => tokens[name] ?? "" });
+const Chart = require(process.argv[1]);
+window.Chart = Chart;
+require(process.argv[2]);
+const chart = { config: { type: "bar", data: { datasets: [
+  { type: "line", tension: 0.4 }, { type: "line", cubicInterpolationMode: "monotone" }, { tension: 0.4 },
+] } } };
+Chart.registry.plugins.get("hopsStraight").beforeUpdate(chart);
+const line = Chart.defaults.elements.line;
+console.log(JSON.stringify({ defaults: [line.tension, line.cubicInterpolationMode],
+  datasets: chart.config.data.datasets.map((d) => [d.tension, d.cubicInterpolationMode ?? null]) }));
+"""
+
+
+def test_a_line_is_drawn_straight_between_its_points():
+    """hops-design: a line is never a curve; a dataset that asks for one is drawn straight."""
+    done = subprocess.run(
+        ["node", "-e", _LINES, str(VENDOR), str(THEME), json.dumps(_root_tokens(CSS.read_text()))],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr[-400:]
+    assert json.loads(done.stdout) == {
+        "defaults": [0, "default"],
+        "datasets": [[0, "default"], [0, "default"], [0.4, None]],
+    }
