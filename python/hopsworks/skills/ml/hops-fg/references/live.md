@@ -6,7 +6,7 @@ that moves, or data a second or two old from an API (prices, positions, sensors,
 `hops fg ingest` is a batch copy: it cannot write an online feature group (HTTP 422, 120001
 "Sinks from datasource are not supported for online feature groups"), and a copy every minute is
 still a minute old. A live table is an online feature group that a Hopsworks Python job keeps
-writing for its live window: each write goes through the project's Kafka topic into the online store (RonDB)
+writing, nonstop: each write goes through the project's Kafka topic into the online store (RonDB)
 and is readable there about a second later.
 
 A source that is already a Kafka topic is read by the PySpark streaming job of **hops-job**,
@@ -54,7 +54,7 @@ own. An OAuth2 source is not read this way: say so and use a scheduled `hops fg 
 <source> --endpoint <path> --table <name>`).
 
 ```python
-"""Live table <name>: reads <source>'s push feed and upserts the newest rows online for MINUTES."""
+"""Live table <name>: reads <source>'s push feed and upserts the newest rows online, nonstop."""
 import datetime as dt
 import json
 import threading
@@ -68,7 +68,7 @@ from websockets.sync.client import connect
 NAME, SOURCE, KEY = "btc_ticks", "coinbase", "product_id"
 STREAM_URL = "wss://ws-feed.exchange.coinbase.com"
 SUBSCRIBE = {"type": "subscribe", "product_ids": ["BTC-USD"], "channels": ["ticker"]}
-FLUSH_S, MAX_ROWS, MINUTES = 1, 50, 60
+FLUSH_S, MAX_ROWS = 1, 50
 # Every column typed: an integer is Int64 (bigint), so a value missing in one message stays null, never a double.
 SCHEMA = {"product_id": pl.Utf8, "price": pl.Float64, "last_size": pl.Float64,
           "volume_24h": pl.Float64, "ticked_at": pl.Datetime("us")}
@@ -125,8 +125,8 @@ def listen():
 
 
 threading.Thread(target=listen, daemon=True).start()
-wrote, said, end = 0, time.time(), time.time() + 60 * MINUTES
-while time.time() < end:
+wrote, said = 0, time.time()
+while True:  # nonstop: a failed write ends the run, and the job's schedule starts it again
     time.sleep(FLUSH_S)
     with lock:
         batch = list(latest.values())[:MAX_ROWS]
@@ -138,7 +138,6 @@ while time.time() < end:
     if time.time() - said >= 60:
         print(f"{dt.datetime.now(dt.UTC):%H:%M:%S} wrote {wrote} rows in the last minute", flush=True)
         wrote, said = 0, time.time()
-fg.finalize_multi_part_insert()
 ```
 
 The other two feeds change `listen()` only, each inside the same `while True` with the same
@@ -168,8 +167,10 @@ Rules:
 - `fg.multi_part_insert` with `fetch_expectation_suite: False`, never `fg.insert`, in the loop: it
   keeps one Kafka producer, so a write is a few milliseconds and makes no call to Hopsworks.
   `fg.insert` makes four calls a write.
-- `MINUTES` is 60: the job ends by itself. It never exits on a feed error; it reconnects. A longer
-  window only when the user asks for one.
+- No end time: the program runs until it is stopped. It never exits on a feed error; it
+  reconnects.
+- It reads no arguments and no table: a run its schedule starts gets `-start_time` and `-end_time`
+  arguments, and an SDK read inside it is cut to that window.
 - `offline_backfill_every_hr=1` at creation: one Spark run an hour copies the rows offline.
 - Primary key: the entity's id. `event_time`: when the feed says the value was true.
 - A group the program made is changed only by a new version; the program creates it, never
@@ -177,21 +178,53 @@ Rules:
 
 ## Deploy, start, check
 
-The job takes a quarter core and 1 GB of the project's compute quota while it runs.
+One command deploys, schedules and starts it, in Hopsworks' `live` job class. The schedule is the
+restart: Hopsworks starts no second run while one is running, and starts one within five minutes
+of a run that failed or was evicted. The job takes a quarter core and 1 GB of the project's
+compute quota for as long as it runs.
 
 ```bash
 hops job deploy <name>-live data/<name>/live.py --env python-feature-pipeline --new \
-  --resources '{"resourceConfig": {"cores": 0.25, "memory": 1024}}' --run
+  --resources '{"platformClass": "live", "resourceConfig": {"cores": 0.25, "memory": 1024}}' \
+  --cron "0 0/5 * * * ?" --run
 hops job history <name>-live                      # the newest execution is RUNNING
 hops fg preview <name> --online --limit 5         # run twice, 5 s apart:
 hops fg preview <name> --online --limit 5         # the newest event time has moved
 ```
 
-A run that fails at start shows its cause with `hops job logs <name>-live`. A start the quota
-refuses is said to the user with the refusal, never retried with another size. Stop it early with
-`hops job stop <name>-live`. Tell the user in one line that the table runs on the push feed (or
-the poll, with its interval) for an hour, and that `hops job run <name>-live` or asking starts it
-again.
+`platformClass` is always set, and only at creation (`--new`): the class is what lets a job run
+nonstop, an account runs one live table at a time by default, and Hopsworks runs a set number in
+all. A run that fails at start shows its cause with `hops job logs <name>-live`. A start the
+compute quota refuses is said to the user with the refusal, never retried with another size.
+
+A start the class refuses starts nothing, and `--run` prints Hopsworks' own words. Say them, then:
+
+- "The creator of job ... has 1 executions of platform class live in flight": pause this job's
+  schedule (`hops job schedule pause <name>-live`), so it does not start by itself later, and say
+  "This account runs its 1 live table (<job> in <project>). Stop that one, or ask Hopsable support
+  for more; I stopped nothing." `hops job list` in each project names the running `-live` job.
+- "Platform class live has ... executions in flight": leave the schedule on and say "Hopsworks
+  runs as many live tables as it takes now; this one starts when a place is free. I stopped
+  nothing."
+
+Then ask the user whether they want the same table for one hour instead: the same program ending
+after 60 minutes (`end = time.time() + 3600`, `while time.time() < end:`, then
+`fg.finalize_multi_part_insert()`), deployed as `<name>-hour` with no `platformClass` and no
+`--cron`.
+
+Is it running, on a later look: `hops job history <name>-live`. When the newest execution is not
+RUNNING and the schedule is on (`hops job schedule info <name>-live`), a scheduled start was
+refused or is due: run `hops job run <name>-live`. It starts the table, or prints the class's
+refusal; then the table's state is "not running: the live class is full", said in those words
+with the refusal, never as a table that is live.
+
+To stop the table: `hops job schedule pause <name>-live`, then `hops job stop <name>-live` (a
+stop alone is started again by the schedule). To start it again: `hops job schedule resume
+<name>-live`, then `hops job run <name>-live`.
+
+Close with one line that names the feed, the cost and the stop: "It runs nonstop on the push feed
+(or: polled every <n> s), on a quarter core and 1 GB of the project's quota, until you ask me to
+stop it."
 
 ## Reading it
 

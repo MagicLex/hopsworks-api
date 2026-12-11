@@ -71,10 +71,12 @@ failed mount is reported with its error, not routed around.
 A live table from a source that changes by the second: follow `hops skills info hops-fg
 references/live.md` whole. Find and probe the source's push feed (WebSocket or SSE) first and
 poll only a source without one, never asking which. Connect the source as its REST data source
-if it is not yet, write `data/<name>/live.py`, deploy and start `<name>-live`,
-and return the group, the job, its live window, the feed it runs on (push or poll) and the two
-online previews, never `hops fg ingest`. Its check is the two previews 5 s apart, not the
-`hops sql` below: the offline table fills once an hour.
+if it is not yet, write `data/<name>/live.py`, deploy it in the `live` job class with its
+schedule and start `<name>-live` (it runs nonstop), and return the group, the job, the feed it
+runs on (push or poll) and the two online previews, never `hops fg ingest`. Its check is the two
+previews 5 s apart, not the `hops sql` below: the offline table fills once an hour. A start the
+`live` class refuses is returned as "not running: the live class is full" with Hopsworks' words,
+never as a live table.
 
 ## Check and return
 
