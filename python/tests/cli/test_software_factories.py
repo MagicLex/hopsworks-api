@@ -2982,3 +2982,22 @@ def test_no_skill_file_names_the_source_checkout():
         and "/opt/hopsworks-api" in path.read_text(encoding="utf-8")
     ]
     assert found == []
+
+
+def test_a_snapshot_source_is_written_whole_not_filtered_by_the_window():
+    # A collector reading a live API stamps rows after HOPS_END_TIME; a window filter drops them all.
+    texts = {
+        "playbook": (TEMPLATES / "hops-features-builder.md").read_text(
+            encoding="utf-8"
+        ),
+        "template": (TEMPLATE / "src" / "slug_pkg" / "feature_pipeline.py").read_text(
+            encoding="utf-8"
+        ),
+        "skill": (SKILLS / "ml" / "hops-features" / "SKILL.md").read_text(
+            encoding="utf-8"
+        ),
+    }
+    for where, text in texts.items():
+        flat = " ".join(text.split())
+        assert "a live API" in flat and "snapshot" in flat, where
+        assert "after the window ends" in flat or "after `HOPS_END_TIME`" in flat, where
