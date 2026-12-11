@@ -547,16 +547,34 @@ def job_deploy(
 
     if do_run:
         execution = _submit(job, "Run", args=app_args, await_termination=wait)
-        output.success(
-            "✓ Started %s (execution #%s, state=%s)",
-            name,
-            getattr(execution, "id", "?"),
-            getattr(execution, "state", "?"),
-        )
+        _report_run(name, execution, wait)
         if output.JSON_MODE:
             output.print_json(_execution_to_dict(execution))
     elif output.JSON_MODE:
         output.print_json({"id": job.id, "name": job.name})
+
+
+def _report_run(name: str, execution: Any, waited: bool, window: str = "") -> None:
+    """Say whether the execution finished (after a wait) or only started."""
+    if execution is None:
+        output.warn(
+            "A materialization of %s is already running; nothing started.", name
+        )
+        return
+    ident = getattr(execution, "id", "?")
+    if waited:
+        final = getattr(execution, "final_status", None) or getattr(
+            execution, "state", "?"
+        )
+        output.success("✓ %s finished%s: execution #%s %s", name, window, ident, final)
+    else:
+        output.success(
+            "✓ %s started%s: execution #%s, %s",
+            name,
+            window,
+            ident,
+            getattr(execution, "state", "?"),
+        )
 
 
 # With or without fractions of a second, as `date -u +%FT%T.%3NZ` prints them.
@@ -657,12 +675,7 @@ def job_run(
         resources=run_resources,
     )
 
-    output.success(
-        "✓ Started job %s (execution #%s, state=%s)",
-        name,
-        getattr(execution, "id", "?"),
-        getattr(execution, "state", "?"),
-    )
+    _report_run(name, execution, wait)
     if output.JSON_MODE:
         output.print_json(_execution_to_dict(execution))
 
@@ -727,12 +740,11 @@ def job_backfill(
         end_time=end_time,
     )
 
-    output.success(
-        "✓ Backfill of %s started (execution #%s, window %s → %s)",
+    _report_run(
         name,
-        getattr(execution, "id", "?"),
-        start_time.isoformat(),
-        end_time.isoformat(),
+        execution,
+        wait,
+        f" for {start_time.isoformat()} to {end_time.isoformat()}",
     )
     if output.JSON_MODE:
         output.print_json(_execution_to_dict(execution))
