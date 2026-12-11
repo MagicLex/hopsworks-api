@@ -458,7 +458,16 @@ def test_app_create_refuses_an_existing_name(mock_project):
         {"errorCode": 130106, "errorMsg": "A job or app named dash already exists"},
     )
     result = CliRunner().invoke(
-        cli, ["app", "create", "dash", "--path", "Resources/dash.py"]
+        cli,
+        [
+            "app",
+            "create",
+            "dash",
+            "--app-kind",
+            "streamlit",
+            "--path",
+            "Resources/dash.py",
+        ],
     )
     assert result.exit_code == 1
     assert "already exists" in result.output
@@ -472,7 +481,16 @@ def test_app_create_overwrite(mock_project):
     apps.create_app.return_value = _fake_app(name="dash")
     result = CliRunner().invoke(
         cli,
-        ["app", "create", "dash", "--path", "Resources/dash.py", "--overwrite"],
+        [
+            "app",
+            "create",
+            "dash",
+            "--app-kind",
+            "streamlit",
+            "--path",
+            "Resources/dash.py",
+            "--overwrite",
+        ],
     )
     assert result.exit_code == 0, result.output
     assert apps.create_app.call_args.kwargs["overwrite"] is True

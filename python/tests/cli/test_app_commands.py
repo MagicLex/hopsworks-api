@@ -241,7 +241,14 @@ def test_create_gives_the_app_a_model_of_the_llm_gateway(apps):
     apps.create_app.return_value = _app()
 
     picked = _invoke(
-        "create", "dash", "--path", "Resources/a.py", "--llm", "external:openai/gpt-5.4"
+        "create",
+        "dash",
+        "--app-kind",
+        "streamlit",
+        "--path",
+        "Resources/a.py",
+        "--llm",
+        "external:openai/gpt-5.4",
     )
 
     assert picked.exit_code == 0, picked.output
@@ -255,7 +262,9 @@ def test_create_gives_the_app_a_model_of_the_llm_gateway(apps):
 def test_create_without_a_pick_follows_the_project_default(apps, llm):
     apps.create_app.return_value = _app()
 
-    result = _invoke("create", "dash", "--path", "Resources/a.py", *llm)
+    result = _invoke(
+        "create", "dash", "--app-kind", "streamlit", "--path", "Resources/a.py", *llm
+    )
 
     assert result.exit_code == 0, result.output
     assert "llm" not in apps.create_app.call_args.kwargs
