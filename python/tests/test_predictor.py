@@ -2183,6 +2183,11 @@ class TestPredictor:
     ):
         # Arrange
         self._mock_serving_variables(mocker, SERVING_NUM_INSTANCES_NO_LIMIT)
+        # A model path takes the project backing name from the client.
+        mocker.patch(
+            "hopsworks_common.client._get_instance",
+            return_value=mocker.Mock(_project_backing_name="backing1"),
+        )
         import importlib
 
         model_module = importlib.import_module(model_class)
@@ -2205,6 +2210,11 @@ class TestPredictor:
     ):
         # Arrange
         self._mock_serving_variables(mocker, SERVING_NUM_INSTANCES_NO_LIMIT)
+        # A model path takes the project backing name from the client.
+        mocker.patch(
+            "hopsworks_common.client._get_instance",
+            return_value=mocker.Mock(_project_backing_name="backing1"),
+        )
         from hsml.triton.model import Model as TritonModel
 
         model = TritonModel(id=1, name="my_triton", version=1)
