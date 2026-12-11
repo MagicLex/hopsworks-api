@@ -1,6 +1,6 @@
 // The skeleton's data loading, never edited: an edit of the app copies the skeleton's current
 // file over it. A route answers 502, 503 or 504 while the app logs in or a model deployment
-// starts. getJSON asks again after each wait, the band shows "Starting…" meanwhile, and only
+// starts. getJSON asks again after each wait, the page shows "Starting…" meanwhile, and only
 // then fails, with a short message: the cause is in the app's log, never on the page.
 
 const WAITS = [1, 2, 3, 5, 8, 13]; // seconds, about half a minute in all

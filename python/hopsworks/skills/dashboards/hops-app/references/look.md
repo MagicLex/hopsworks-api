@@ -37,8 +37,8 @@ sets these values; a rule names the variable, so it follows the theme and the mo
 ## Modes
 
 `app.css` defines every colour variable twice: the light values on `:root`, the dark values
-under `prefers-color-scheme: dark` and under `:root[data-theme="dark"]`. The band's mode button
-(`<button class="mode" id="mode">`, kept in every app) sets `data-theme` on `<html>`; `app.js`
+under `prefers-color-scheme: dark` and under `:root[data-theme="dark"]`. The mode button
+(`<button class="mode" id="mode">`, kept in every app, where its layout puts it) sets `data-theme` on `<html>`; `app.js`
 stores the pick and `index.html` applies it before the first paint. A rule that uses the
 variables works in both modes; a literal colour breaks one of them. `.sheet` and `.thumb` take
 the `--paper` tokens, white in light and one step above the stage in dark. A texture or grid
@@ -73,10 +73,14 @@ a pie turns into bars on their own (`hopsNarrow`).
 
 ## Components
 
+These are primitives. None of them is a page frame: the page's layout is composed for what the
+app does (hops-design "Layout: qualities, not a frame"), and each component is used where that
+layout needs it.
+
 | Class | What |
 |---|---|
-| `header.band` with `h1`, `button.mode` and `.sub` | the title, the mode button, the app's controls, one muted line |
-| `.hero` of two children | the first screen: the headline on one side, the stage on the other; stacks when narrow |
+| `button.mode` | the mode button, quiet, wherever the layout puts it |
+| `.hero` of two children | two sides, a headline and an object; stacks when narrow |
 | `.display` (`.label`, `.figure` with `.unit` parts) | the headline figure at display size; a `.unit` wears the accent |
 | `.split` of two or more children, then `.parts` | the headline's parts as one bar by share (`style="flex: <value>"`), its legend under it; two parts take the two series colours, three or more take context, and the part the finding names carries `.focus` in both |
 | `.chips` of `.chip` (`.av` initials, a value) | who or what the numbers belong to |
@@ -110,9 +114,6 @@ a pie turns into bars on their own (`hopsNarrow`).
 | `.stage.photo` (`static/img/cover.jpg`), `.foot > .credit` | a photo as the stage's ground, its credit in the foot (images.md) |
 | `footer.foot > span.made` | the "Made in Hopsable" mark; a page published through Hopsable carries the host's mark and drops this one |
 
-The header is `<header class="band">` in `body`, before `main`, with the app's title and
-controls inside it: it is never replaced with a header of the app's own.
-
 Tabs and the question box are copied as they are, never rebuilt from buttons or a bare
 `textarea`: a filled button is an action, not a tab.
 
@@ -137,23 +138,9 @@ app listens for `click` on a tab to load its panel.
 A part the skeleton lacks is composed from these tokens and the spacing scale, in `app.css`
 after the skeleton's rules.
 
-The first screen of an app with a result to show. The key stats are the headline side's last
-part, never a row under the hero: beside a taller stage they run as rows that grow toward its
-foot, up to 5rem each, and look reports blank page left under the headline as a large empty gap.
-
-```html
-<section class="hero">
-  <div>
-    <div class="display"><div class="label">Total spent</div>
-      <div class="figure"><span class="unit">€</span>810<span class="unit">.77</span></div></div>
-    <div class="split" role="img" aria-label="Excl. VAT €692.36, VAT €118.41"><i style="flex: 692.36"></i><i style="flex: 118.41"></i></div>
-    <div class="parts"><div><span>Excl. VAT</span><b>€692.36</b></div><div><span>VAT</span><b>€118.41</b></div></div>
-    <div class="stats"><div class="stat"><div class="label">Lines</div><div class="value">14</div></div>
-      <div class="stat"><div class="label">Due</div><div class="value">Dec 31</div></div></div>
-  </div>
-  <div class="stage"><article class="sheet page swap" id="sheet"></article><div class="thumbs"></div></div>
-</section>
-```
+A `.hero` whose headline side ends in `.stats` runs them as rows that grow toward the stage's
+foot, up to 5rem each; look reports blank page left under a short headline beside a taller stage
+as a large empty gap.
 
 Motion is in `app.css`: buttons and `.clickable` give on a click, and `.sheet.swap` rises when
 its content is replaced (remove and re-add `swap`). It runs only after the user's first press
