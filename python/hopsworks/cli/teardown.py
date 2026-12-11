@@ -58,6 +58,8 @@ from urllib.parse import urlsplit
 from hopsworks.cli import system_doc
 from hopsworks_common.core import ontology_api
 
+from hopsworks_common import events
+
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
@@ -1167,12 +1169,13 @@ class Deleter:
         if asset.owned_by:
             return f"kept {asset}: not created by {asset.owned_by}"
         try:
-            rest._send_request(
-                "DELETE",
-                rest._project_path(
-                    "featurestores", self.fs.id, "storageconnectors", asset.name
-                ),
-            )
+            with events.tracked("datasource", "delete", name=asset.name):
+                rest._send_request(
+                    "DELETE",
+                    rest._project_path(
+                        "featurestores", self.fs.id, "storageconnectors", asset.name
+                    ),
+                )
         except Exception as exc:
             if _missing(exc):
                 return "gone"

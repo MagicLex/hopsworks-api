@@ -2479,6 +2479,7 @@ def connector_delete(ctx: click.Context, name: str, yes: bool, keep_data: bool) 
             abort=True,
         )
 
+    from hopsworks_common import events
     from hopsworks_common.core import rest
 
     path = ["featurestores", getattr(fs, "id", None), "storageconnectors", name]
@@ -2486,7 +2487,8 @@ def connector_delete(ctx: click.Context, name: str, yes: bool, keep_data: bool) 
         # A path of its own, so that a backend without this option answers 404 instead of deleting the data.
         path.append("keepdata")
     try:
-        rest._send_request("DELETE", rest._project_path(*path))
+        with events.tracked("datasource", "delete", name=name):
+            rest._send_request("DELETE", rest._project_path(*path))
     except Exception as exc:  # noqa: BLE001
         raise click.ClickException(
             f"Could not delete data source '{name}': {exc}"
@@ -3996,16 +3998,18 @@ def _test_connector(ctx: click.Context, body: dict[str, Any]) -> None:
 
 def _create_connector(ctx: click.Context, body: dict[str, Any]) -> None:
     fs = session.get_feature_store(ctx)
+    from hopsworks_common import events
     from hopsworks_common.core import rest
 
     try:
-        stored = rest._send_request(
-            "POST",
-            rest._project_path(
-                "featurestores", getattr(fs, "id", None), "storageconnectors"
-            ),
-            json_body=body,
-        )
+        with events.tracked("datasource", "create", name=body.get("name")):
+            stored = rest._send_request(
+                "POST",
+                rest._project_path(
+                    "featurestores", getattr(fs, "id", None), "storageconnectors"
+                ),
+                json_body=body,
+            )
     except Exception as exc:  # noqa: BLE001
         if "privateKey" in body and body.get("storageConnectorType") == "SNOWFLAKE":
             # A server error may echo the submitted PEM or passphrase.
