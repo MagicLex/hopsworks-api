@@ -158,6 +158,7 @@ def agent(traffic, tmp_path, mock_project, monkeypatch):
     result, _ = _init(tmp_path, "bot1", "--reads", "traffic")
     assert result.exit_code == 0, result.output
     monkeypatch.setenv("SERVING_API_KEY", "k")
+    monkeypatch.setenv("HOPSWORKS_LLM_ANTHROPIC_BASE_URL", "http://gw.example/anthropic")
     # None in sys.modules makes `import duckdb` raise: the script loads without it.
     monkeypatch.setitem(sys.modules, "duckdb", None)
     with mock.patch("hopsworks.login", return_value=mock_project):
