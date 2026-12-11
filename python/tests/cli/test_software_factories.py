@@ -283,13 +283,14 @@ def test_every_example_creates_a_valid_system(tmp_path, example):
         "requirements"
     ].get("reference_code")
     if reference:
-        prefix = "/opt/hopsworks-api/python/hopsworks/skills/ml/hops-reqs/references/"
+        prefix = "<hops-reqs>/references/"
         assert (
             reference.startswith(prefix) and (REQS / reference[len(prefix) :]).is_dir()
         )
     doc = yaml.safe_load((target / "system.yaml").read_text(encoding="utf-8"))
     assert doc["system"]["example"] == example
     assert doc["app"]["wanted"] is True
+
 
 
 def _build_text() -> str:
@@ -3060,3 +3061,17 @@ def test_the_tpch_dashboard_quotes_the_feature_store_and_takes_the_backing_name(
     monkeypatch.setattr("hopsworks.login", lambda *a, **k: project)
     assert program.main(["--delete"]) == 0
     assert not api.datasets
+
+
+def test_no_skill_file_names_the_source_checkout():
+    # An image without the source checkout at /opt/hopsworks-api still runs the skills:
+    # they name a skill's directory or the installed package instead.
+    found = [
+        str(path)
+        for root in (SKILLS, TEMPLATES)
+        for path in root.rglob("*")
+        if path.is_file()
+        and path.suffix in {".md", ".yaml", ".py", ".txt", ".template"}
+        and "/opt/hopsworks-api" in path.read_text(encoding="utf-8")
+    ]
+    assert found == []
