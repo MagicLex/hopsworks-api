@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="data:,">
+  <title>Customer lookup</title>
+  <script>
+    // Relative URLs resolve against the proxy mount only with a trailing slash.
+    if (!location.pathname.endsWith("/")) location.replace(location.pathname + "/" + location.search);
+  </script>
+  <link rel="stylesheet" href="static/app.css">
+  <script src="static/vendor/chart.umd.min.js"></script>
+  <script src="static/chart-theme.js"></script>
+  <script type="module" src="static/app.js"></script>
+</head>
+<body>
+  <main>
+    <h1>Customer lookup</h1>
+    <section class="stats">
+      <div class="stat"><div class="label">Customers scored</div><div class="value" id="scored">–</div></div>
+      <div class="stat"><div class="label">Average risk, top list</div><div class="value" id="avg">–</div></div>
+      <div class="stat"><div class="label">Highest risk</div><div class="value danger" id="max">–</div></div>
+    </section>
+    <section class="charts">
+      <figure id="trend-fig">
+        <figcaption><div class="finding">–</div><div class="unit">Average churn risk per day, %</div></figcaption>
+        <div class="chart"><canvas id="trend" role="img" aria-label="Average risk per day"></canvas></div>
+        <details class="numbers"><summary>Numbers</summary><div class="table-wrap"></div></details>
+        <p class="source">Source: telco_churn_predictions</p>
+      </figure>
+      <figure id="bands-fig">
+        <figcaption><div class="finding">–</div><div class="unit">Customers per risk band, latest prediction each</div></figcaption>
+        <div class="chart"><canvas id="bands" role="img" aria-label="Customers per risk band"></canvas></div>
+        <details class="numbers"><summary>Numbers</summary><div class="table-wrap"></div></details>
+        <p class="source">Source: telco_churn_predictions</p>
+      </figure>
+    </section>
+    <section>
+      <h2>Look up a customer</h2>
+      <form id="lookup">
+        <label for="customer">Customer id</label>
+        <input id="customer" name="customer" type="number" min="1" required>
+        <button type="submit">Look up</button>
+      </form>
+      <div id="result" aria-live="polite"></div>
+    </section>
+    <section>
+      <h2>Highest risk</h2>
+      <div class="table-wrap">
+        <table id="top">
+          <thead><tr><th>Customer</th><th>Risk</th></tr></thead>
+          <tbody><tr><td colspan="2"><div class="loading"></div><div class="loading"></div></td></tr></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+</body>
+</html>
