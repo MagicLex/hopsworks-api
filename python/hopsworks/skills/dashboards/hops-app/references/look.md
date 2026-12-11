@@ -80,7 +80,7 @@ a pie turns into bars on their own (`hopsNarrow`).
 | `.display` (`.label`, `.figure` with `.unit` parts) | the headline figure at display size; a `.unit` wears the accent |
 | `.split` of two or more children, then `.parts` | the headline's parts as one bar by share (`style="flex: <value>"`), its legend under it |
 | `.chips` of `.chip` (`.av` initials, a value) | who or what the numbers belong to |
-| `.stage > .sheet`, `.sheet > .end`, `.mark-1` to `.mark-3` | the output as an object on a plain tinted stage; reserved height; `.end` sits at its bottom; a mark tints a value on it: `.mark-1` the headline value (chart focus), `.mark-2` and `.mark-3` its two parts, in the colours of `.split`; a control that acts on the sheet (a find box, a legend) sits in the stage above it |
+| `.stage > .sheet`, `.sheet > .end`, `.mark-1` to `.mark-3` | the output as an object on a plain tinted stage (below 40rem the sheet alone, at the page's width); `.sheet.page` reserves a page's height for a page-shaped output; `.end` sits at its bottom; a mark tints a value on it: `.mark-1` the headline value (chart focus), `.mark-2` and `.mark-3` its two parts, in the colours of `.split`; a control that acts on the sheet (a find box, a legend) sits in the stage above it |
 | `.thumbs` of `button.thumb` | the other objects, small; `aria-selected` on the open one |
 | `.drop` | a file drop: the primary button, then a drawing or two words |
 | `.badge`, `.badge.accent` | an attribute of a row as a pill |
@@ -88,7 +88,7 @@ a pie turns into bars on their own (`hopsNarrow`).
 | `tr.clickable`, `aria-selected` | a row that opens something: it gives on a click, the chosen one is a tinted band |
 | `.stats` of `.stat` (`.label`, `.value`) | key figures in one divided row; `.value.accent`, `.value.danger` |
 | `.charts` of `figure` (`figcaption` with `.finding` and `.unit`, `.chart > canvas`, `.numbers`, `.source`) | charts side by side, stacked when narrow, height reserved |
-| `.table-wrap > table`, `td.num`, `td.id` | records; numbers right-aligned, tabular |
+| `.table-wrap > table`, `td.num`, `td.id` | records; numbers right-aligned, tabular; a slight zebra and a row hover; a shade on the side that scrolls |
 | `.bar` (`.track`, `.fill`, `.fill.mid`, `.fill.high`, `.num`) | a score in a row |
 | `.status`, `.status.high` | a dot and a word |
 | `form`, `label`, `input`, `select`, `textarea`, `button`, `button.secondary` | one primary `button` per view, every other action `button.secondary`; each labelled with what it does |
@@ -147,7 +147,7 @@ The first screen of an app with a result to show:
     <div class="split" role="img" aria-label="Excl. VAT €692.36, VAT €118.41"><i style="flex: 692.36"></i><i style="flex: 118.41"></i></div>
     <div class="parts"><div><span>Excl. VAT</span><b>€692.36</b></div><div><span>VAT</span><b>€118.41</b></div></div>
   </div>
-  <div class="stage"><article class="sheet swap" id="sheet"></article><div class="thumbs"></div></div>
+  <div class="stage"><article class="sheet page swap" id="sheet"></article><div class="thumbs"></div></div>
 </section>
 ```
 
