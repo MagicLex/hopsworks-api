@@ -32,9 +32,6 @@ from hsfs import util
 from hsfs.core import online_store_rest_client_api
 
 
-if HAS_NUMPY:
-    import numpy as np
-
 if TYPE_CHECKING:
     from collections.abc import Callable
 
@@ -74,6 +71,9 @@ def _native_sends_keys(entries: dict[str, Any] | list[dict[str, Any]]) -> bool:
 
     Checked before a read takes a connection slot, so that a key it refuses, a datetime for one, goes through urllib3 without first waiting for a slot.
     """
+    if HAS_NUMPY:
+        import numpy as np
+
     for entry in [entries] if isinstance(entries, dict) else entries:
         for value in entry.values():
             if value is None or isinstance(value, (bool, str)):
