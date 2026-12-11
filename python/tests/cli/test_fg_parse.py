@@ -450,3 +450,10 @@ def test_range_pages_below_five_is_refused():
         cli, ["fg", "parse", "Resources/docs", "--range-pages", "2"]
     )
     assert result.exit_code == 2 and "--range-pages" in result.output
+
+
+def test_the_job_starts_beside_another_workload_on_a_default_project_quota():
+    # A default project's compute quota is 4 cores plus 0.15 of headroom, counted on limits;
+    # the job's HopsFS mount adds 0.1 core to what the job asks. 2 cores stay free: a
+    # deployment's default.
+    assert 4.15 - (parse_cmd.CORES + 0.1) >= 2
