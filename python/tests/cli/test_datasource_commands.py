@@ -136,8 +136,12 @@ def test_info_json_of_a_connector_without_to_dict_shows_its_basic_fields(fs):
 @pytest.fixture
 def stored(monkeypatch):
     """The backend's connector of the name, as it sends it; a test sets its return value or side effect."""
-    get = mock.Mock(return_value={"name": "s3_src", "storageConnectorType": "S3"})
+    get = mock.Mock(
+        return_value={"id": 3, "name": "s3_src", "storageConnectorType": "S3"}
+    )
     monkeypatch.setattr(storage_connector_api.StorageConnectorApi, "_get_response", get)
+    # No feature group is made from it.
+    monkeypatch.setattr(ds, "_groups_on", lambda *args: [])
     return get
 
 
@@ -148,7 +152,9 @@ def test_delete_sends_the_delete_request(fs, send, stored, tty, args, stdin):
     result = invoke("datasource", "delete", "s3_src", *args, input=stdin)
     assert result.exit_code == 0, result.output
     send.assert_called_once_with(
-        "DELETE", ["featurestores", 67, "storageconnectors", "s3_src"]
+        "DELETE",
+        ["featurestores", 67, "storageconnectors", "s3_src"],
+        query_params={"expectedId": 3},
     )
 
 
@@ -169,7 +175,7 @@ def test_delete_reports_a_failed_request(fs, send, stored):
     send.side_effect = RuntimeError("in use")
     result = invoke("datasource", "delete", "s3_src", "--yes")
     assert result.exit_code == 1
-    assert "Delete failed: in use" in result.output
+    assert "Could not delete data source 's3_src': in use" in result.output
 
 
 def test_delete_of_an_unknown_name_sends_nothing(fs, send, stored):
@@ -184,11 +190,17 @@ def test_delete_of_an_unknown_name_sends_nothing(fs, send, stored):
 def test_delete_of_a_connector_type_this_client_cannot_read_goes_ahead(
     fs, send, stored
 ):
-    stored.return_value = {"name": "newconn", "storageConnectorType": "NEW_TYPE"}
+    stored.return_value = {
+        "id": 4,
+        "name": "newconn",
+        "storageConnectorType": "NEW_TYPE",
+    }
     result = invoke("datasource", "delete", "newconn", "--yes")
     assert result.exit_code == 0, result.output
     send.assert_called_once_with(
-        "DELETE", ["featurestores", 67, "storageconnectors", "newconn"]
+        "DELETE",
+        ["featurestores", 67, "storageconnectors", "newconn"],
+        query_params={"expectedId": 4},
     )
 
 

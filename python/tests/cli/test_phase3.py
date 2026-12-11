@@ -852,25 +852,54 @@ def test_datasource_create_carries_type_discriminator(mock_project):
     assert bq["parentProject"] == "bill"
 
 
-def test_datasource_delete_calls_rest(mock_project):
-    fs = mock_project.get_feature_store.return_value
-    fs.id = 67
+def _delete_client(answers):
     fake_client = mock.MagicMock()
     fake_client._project_id = 119
+    fake_client._send_request.side_effect = lambda method, path, **_: answers[
+        (method, path[-1])
+    ]
+    return fake_client
+
+
+_GROUPS = [
+    {"name": "made", "version": 1, "dataSource": {"storageConnector": {"id": 5}}},
+    {"name": "other", "version": 2, "dataSource": {"storageConnector": {"id": 6}}},
+    {"name": "cached", "version": 1},
+]
+
+
+def test_datasource_delete_names_its_groups_and_sends_the_id_it_read(mock_project):
+    fs = mock_project.get_feature_store.return_value
+    fs.id = 67
+    fake_client = _delete_client(
+        {
+            ("GET", "mydb"): {"id": 5, "name": "mydb"},
+            ("GET", "featuregroups"): _GROUPS,
+            ("DELETE", "mydb"): None,
+        }
+    )
     with mock.patch("hopsworks_common.client._get_instance", return_value=fake_client):
         result = CliRunner().invoke(cli, ["datasource", "delete", "mydb", "--yes"])
     assert result.exit_code == 0, result.output
+    assert "made v1" in result.output
+    assert "other" not in result.output
     call = fake_client._send_request.call_args
     assert call.args[0] == "DELETE"
     assert call.args[1][-2:] == ["storageconnectors", "mydb"]
+    assert call.kwargs["query_params"] == {"expectedId": 5}
 
 
 @pytest.mark.parametrize("backend_version", ["5.3.0", None])
 def test_datasource_delete_keeps_data(mock_project, backend_version):
     fs = mock_project.get_feature_store.return_value
     fs.id = 67
-    fake_client = mock.MagicMock()
-    fake_client._project_id = 119
+    fake_client = _delete_client(
+        {
+            ("GET", "mydb"): {"id": 5},
+            ("GET", "featuregroups"): _GROUPS,
+            ("DELETE", "keepdata"): None,
+        }
+    )
     with (
         mock.patch("hopsworks_common.client._get_instance", return_value=fake_client),
         mock.patch(
@@ -882,9 +911,10 @@ def test_datasource_delete_keeps_data(mock_project, backend_version):
             cli, ["datasource", "delete", "mydb", "--yes", "--keep-data"]
         )
     assert result.exit_code == 0, result.output
+    assert "offline data on it is kept" in result.output
     call = fake_client._send_request.call_args
     assert call.args[1][-3:] == ["storageconnectors", "mydb", "keepdata"]
-    assert call.kwargs["query_params"] is None
+    assert call.kwargs["query_params"] == {"expectedId": 5}
 
 
 @pytest.mark.parametrize("backend_version", ["5.2.4", "v5.2.4"])
@@ -908,6 +938,19 @@ def test_datasource_delete_keeping_data_refuses_an_older_backend(
     assert result.exit_code != 0
     assert backend_version in result.output
     fake_client._send_request.assert_not_called()
+
+
+def test_datasource_delete_json_needs_yes_and_names_the_groups(mock_project):
+    fs = mock_project.get_feature_store.return_value
+    fs.id = 67
+    fake_client = _delete_client(
+        {("GET", "mydb"): {"id": 5}, ("GET", "featuregroups"): _GROUPS}
+    )
+    with mock.patch("hopsworks_common.client._get_instance", return_value=fake_client):
+        result = CliRunner().invoke(cli, ["--json", "datasource", "delete", "mydb"])
+    assert result.exit_code != 0
+    assert "made v1" in result.output
+    assert all(c.args[0] != "DELETE" for c in fake_client._send_request.call_args_list)
 
 
 def test_datasource_databases_delegates_to_sdk(mock_project):
