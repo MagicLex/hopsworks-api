@@ -233,9 +233,9 @@ def test_sql_json_preserves_array_types_and_nulls_across_pages(trino_api, monkey
             TrinoUserError(
                 {"errorName": "SYNTAX_ERROR", "message": "line 1:8: no such thing"}
             ),
-            "Error: SYNTAX_ERROR: line 1:8: no such thing\n",
+            ("Error: Could not run the query: SYNTAX_ERROR: line 1:8: no such thing\n"),
         ),
-        (Http503Error("busy"), "Error: Query failed: busy\n"),
+        (Http503Error("busy"), "Error: Could not run the query: busy\n"),
     ],
 )
 def test_a_refused_query_is_one_line_not_a_traceback(trino_api, error, shown):
