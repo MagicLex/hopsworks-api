@@ -283,19 +283,6 @@ def test_assets_another_system_names_are_listed_as_kept(
     assert removed == [7]
 
 
-def test_the_plan_says_when_a_data_source_is_kept(project, registry, home):
-    entries, removed = registry
-    doc = {"ingestion": {"sources": [{"name": "churn_crm", "reused": False}]}}
-    _system(home, "churn", doc, entries, 7)
-    asked = CliRunner().invoke(
-        cli, ["factory", "system", "delete", "7", "--assets"], input="n\n"
-    )
-    assert asked.exit_code == 1
-    assert "  data source churn_crm\n" in asked.output
-    assert "  a data source is kept if other feature groups use it\n" in asked.output
-    assert removed == []
-
-
 def test_a_data_source_stays_with_the_feature_group_the_same_delete_kept(
     project, registry, home, monkeypatch
 ):
@@ -353,6 +340,20 @@ def test_a_data_source_stays_with_the_feature_group_the_same_delete_kept(
         "kept data source churn_crm: orders v1 uses it"
     )
     assert removed == [7]
+
+
+def test_the_plan_says_when_a_data_source_is_kept(project, registry, home, monkeypatch):
+    entries, removed = registry
+    doc = {"ingestion": {"sources": [{"name": "churn_crm", "reused": False}]}}
+    _system(home, "churn", doc, entries, 7)
+    monkeypatch.setenv("HOPS_NO_INPUT", "1")
+    asked = CliRunner().invoke(cli, ["factory", "system", "delete", "7", "--assets"])
+    assert asked.exit_code == 1
+    assert (
+        "  data source churn_crm\n" in asked.output
+        and "  a data source is kept if other feature groups use it\n" in asked.output
+    )
+    assert removed == []
 
 
 @pytest.mark.parametrize("assets_to_delete", [True, False], ids=["assets", "no-assets"])
