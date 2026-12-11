@@ -158,14 +158,15 @@ def test_keys_resolve_through_the_query_and_the_serving_key_group(
     }
 
 
-def test_a_view_without_a_query_passes_json_values_unchanged(
+def test_json_values_without_a_declared_type_pass_unchanged_and_a_view_without_a_query_is_refused(
     mock_project, python_engine, monkeypatch
 ):
     group = _group([Feature("id", type="bigint")])
     view = FeatureView(
         "view", Query(group, group.columns, "store", 67), featurestore_id=67, version=1
     )
-    view.query = None
+    # Keys without a group have no declared type.
+    view.serving_keys = [ServingKey(k, 0, feature_group=None) for k in ("id", "on")]
     monkeypatch.setattr(view, "get_feature_vector", lambda **kw: None)
     mock_project.get_feature_store.return_value.get_feature_view.return_value = view
     result = invoke(
@@ -173,6 +174,20 @@ def test_a_view_without_a_query_passes_json_values_unchanged(
     )
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout) == {"entry": {"id": 8, "on": True}, "vector": []}
+
+    view.query = None
+    lookup = mock.Mock()
+    monkeypatch.setattr(view, "get_feature_vector", lookup)
+    result = invoke(
+        "fv", "lookup", "view", "--entry", '{"id": 8, "on": true}', "--json"
+    )
+    assert result.exit_code == 1
+    assert (
+        "Could not look up a feature vector of feature view 'view': "
+        "Feature view 'view' v1 has no query: a feature group it reads was deleted. "
+        "Only `delete()` works on it now."
+    ) in result.output
+    lookup.assert_not_called()
 
 
 # region Resolution, listing and info
