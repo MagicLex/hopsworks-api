@@ -72,6 +72,7 @@ from hopsworks_common.util import _generate_fully_qualified_feature_name
 from hsfs import (
     feature,
     feature_view,
+    training_dataset_split,
     util,
 )
 from hsfs import feature_group as fg_mod
@@ -1908,10 +1909,21 @@ class Engine:
         else:
             from hsfs.core import seeded_split
 
+            if (
+                training_dataset_obj.split_method
+                == training_dataset_split.HASH_SPLIT_METHOD
+            ):
+                # The hash needs integers above 2^53 exactly as stored.
+                read_option = dict(read_option or {})
+                read_option["arrow_flight_config"] = {
+                    **(read_option.get("arrow_flight_config") or {}),
+                    "exact_integers": True,
+                }
             result_dfs = self._random_split(
                 query_obj.read(read_options=read_option, dataframe_type=dataframe_type),
                 training_dataset_obj,
                 identity=seeded_split._identity(feature_view_obj),
+                feature_view_obj=feature_view_obj,
             )
 
         return transformation_function_engine.TransformationFunctionEngine._fit_and_transform(
@@ -1930,6 +1942,7 @@ class Engine:
         df: pd.DataFrame | pl.DataFrame,
         training_dataset_obj: TrainingDataset,
         identity: list[tuple[str, str]] | None = None,
+        feature_view_obj: feature_view.FeatureView | None = None,
     ) -> dict[str, pd.DataFrame | pl.DataFrame]:
         if HAS_POLARS:
             import polars as pl
@@ -1951,7 +1964,38 @@ class Engine:
                 "Sum of split ratios should be 1 and each values should be in range (0, 1)"
             )
 
-        if training_dataset_obj.reproducibility_protocol:
+        is_polars = HAS_POLARS and isinstance(
+            df, (pl.DataFrame, pl.dataframe.frame.DataFrame)
+        )
+        # Integer columns the pandas read rounded, as stored; never part of the returned splits.
+        exact = (
+            {}
+            if is_polars
+            else df.attrs.pop(training_dataset_split.EXACT_COLUMNS_ATTR, {})
+        )
+        # A version created with the hash split keeps it, whatever protocol it also has:
+        # the pod wheels split it by the hash alone.
+        if (
+            training_dataset_obj.split_method
+            == training_dataset_split.HASH_SPLIT_METHOD
+        ):
+            columns = training_dataset_split._split_columns(
+                feature_view_obj, list(df.columns)
+            )
+            groups = training_dataset_split._split_indexes(
+                [
+                    exact[name]
+                    if name in exact
+                    else df.get_column(name).to_list()
+                    if is_polars
+                    else df[name].tolist()
+                    for name, _ in columns
+                ],
+                [offline_type for _, offline_type in columns],
+                training_dataset_split._split_salt(training_dataset_obj),
+                [(split.name, split.percentage) for split in splits],
+            )
+        elif training_dataset_obj.reproducibility_protocol:
             from hsfs.core import seeded_split
 
             # A re-read puts the same rows in the same split whatever order the Query Service returns them in.
@@ -1970,16 +2014,14 @@ class Engine:
                 groups += [i] * int(df_size * split.percentage)
             groups += [len(splits) - 1] * (df_size - len(groups))
             random.Random(training_dataset_obj.seed).shuffle(groups)
-        if HAS_POLARS and (
-            isinstance(df, (pl.DataFrame, pl.dataframe.frame.DataFrame))
-        ):
-            df = df.with_columns(pl.Series(name=split_column, values=groups))
+        if is_polars:
+            df = df.with_columns(
+                pl.Series(name=split_column, values=groups, dtype=pl.Int64)
+            )
         else:
             df[split_column] = groups
         for i, split in enumerate(splits):
-            if HAS_POLARS and (
-                isinstance(df, (pl.DataFrame, pl.dataframe.frame.DataFrame))
-            ):
+            if is_polars:
                 split_df = df.filter(pl.col(split_column) == i).drop(split_column)
             else:
                 split_df = df[df[split_column] == i].drop(split_column, axis=1)
