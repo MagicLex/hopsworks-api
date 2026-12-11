@@ -76,6 +76,32 @@ class TestFeatureGroupApi:
             fg_mod.SpineGroup,
         ]
 
+    def test_get_all_reads_a_bare_feature_group_as_one_group(
+        self, mocker, backend_fixtures
+    ):
+        fg_api = feature_group_api.FeatureGroupApi()
+        client_mock = Mock()
+        client_mock._send_request.return_value = backend_fixtures["feature_group"][
+            "get"
+        ]["response"]
+        mocker.patch("hopsworks_common.client._get_instance", return_value=client_mock)
+        mocker.patch("hsfs.engine._get_instance")
+
+        groups = fg_api._get_all(99)
+
+        assert [g.name for g in groups] == [
+            backend_fixtures["feature_group"]["get"]["response"]["name"]
+        ]
+
+    def test_get_all_of_an_empty_store_is_empty_and_quiet(self, mocker, caplog):
+        fg_api = feature_group_api.FeatureGroupApi()
+        client_mock = Mock()
+        client_mock._send_request.return_value = {"type": "featuregroupDTO"}
+        mocker.patch("hopsworks_common.client._get_instance", return_value=client_mock)
+
+        assert fg_api._get_all(99) == []
+        assert "Skipping feature group" not in caplog.text
+
     def test_check_features(self, mocker, backend_fixtures):
         # Arrange
         fg_api = feature_group_api.FeatureGroupApi()
