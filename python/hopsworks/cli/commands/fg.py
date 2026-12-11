@@ -1247,6 +1247,8 @@ def fg_ingest(
         data_source, endpoint, params, pagination, pagination_options
     )
     data_source = ds_cmd._resolve_table(data_source, table, database)
+    if strategy.startswith("incremental-"):
+        _require_source_cursor(data_source, cursor)
     # The SDK prints banners on save and run; --json keeps stdout for the payload.
     with output.sdk_quiet():
         fg = _ingest(
@@ -1295,6 +1297,37 @@ def _require_saved_append(ctx: click.Context, job_name: str) -> None:
             "the group: this cluster does not support --strategy append yet. The job was "
             "not run; the group and its job stay as created."
         )
+
+
+def _require_source_cursor(data_source, cursor: str) -> None:
+    """Refuse an incremental cursor the source does not return: the worker reads it before any transform runs.
+
+    This is the preview the group's save reads anyway (schema_from_data_source), so the save
+    that follows gets it from the cache. A failed or empty preview is left to the save, which
+    refuses it with its own message. Names compare as dlt normalizes them (updatedAt is
+    updated_at), and a nested REST path matches on its first segment.
+    """
+    try:
+        with output.sdk_quiet():
+            data = data_source.get_data()
+    except Exception:  # noqa: BLE001 - the save reads it again and names the failure
+        return
+    names = [f.name for f in (getattr(data, "features", None) or [])]
+    if not names:
+        return
+
+    def key(name: str) -> str:
+        return re.sub(r"[^0-9a-z]", "", name.lower())
+
+    known = {key(n) for n in names}
+    if key(cursor) in known or key(cursor.split(".")[0]) in known:
+        return
+    shown = ", ".join(names[:20]) + (", ..." if len(names) > 20 else "")
+    raise click.UsageError(
+        f"--cursor {cursor} is not a field the source returns (fields: {shown}): the "
+        "cursor is read before any transform runs. To keep each run of a snapshot API, "
+        "use --strategy append."
+    )
 
 
 def _sink_job_conf(strategy: str, cursor: str | None, start: str | None):
