@@ -34,8 +34,10 @@ Every colour, radius and spacing in the app is one of these variables. A new rul
 under `prefers-color-scheme: dark` and under `:root[data-theme="dark"]`. The band's mode button
 (`<button class="mode" id="mode">`, kept in every app) sets `data-theme` on `<html>`; `app.js`
 stores the pick and `index.html` applies it before the first paint. A rule that uses the
-variables works in both modes; a literal colour breaks one of them. `.sheet` and `.thumb` keep
-paper colours in both modes. `hopsChart.theme(dark)` recolours the charts.
+variables works in both modes; a literal colour breaks one of them. `.sheet` and `.thumb` take
+the `--paper` tokens, white in light and one step above the stage in dark. A texture or grid
+behind content uses `--line` on its ground, like the stage's dots. `hopsChart.theme(dark)`
+recolours the charts.
 
 The font is the body's stack (`Inter, system-ui, ...`); code, ids and SQL use the hops-design
 mono stack.
