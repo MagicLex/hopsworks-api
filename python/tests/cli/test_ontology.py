@@ -1834,12 +1834,12 @@ def test_app_commit_prints_the_images_relate_version(monkeypatch, capsys):
 
 
 def test_the_pin_is_the_commit_hopsables_image_ships():
-    # The minihops python-feature-pipeline image 9121f73d installs this commit of the fork (HABLE-369).
+    # Hopsable's python-agent-pipeline image installs this commit of the fork (HABLE-369).
     assert re.findall(
         r"^auto-ontology-server @ git\+https://github.com/([\w-]+/[\w-]+)@([0-9a-f]{40})$",
         (REF / "requirements.txt").read_text(),
         re.M,
-    ) == [("MagicLex/ontology-app", "a6effac0470e244b373d11fdb96fda90e4eec36b")]
+    ) == [("MagicLex/ontology-app", "0aa1a95ccc110f2891f1d05617395a234a941ca0")]
 
 
 def _first_block() -> str:
@@ -1887,7 +1887,7 @@ def test_the_first_block_resolves_its_paths_from_the_installed_package(tmp_path)
     ref = Path(found["REF"])
     assert ref.resolve() == REF.resolve()
     assert found["SYSTEM_DIR"] == "Users/me/systems/sales"
-    assert found["AO_COMMIT"] == "a6effac0470e244b373d11fdb96fda90e4eec36b"
+    assert found["AO_COMMIT"] == "0aa1a95ccc110f2891f1d05617395a234a941ca0"
     # Every file a build step copies, reads or uploads from $REF or REF is there.
     named = set()
     for path in REF.glob("*.md"):
