@@ -114,7 +114,12 @@ def _submit_spark_job(
             "config": cfg,
         }
 
-    backend = SimpleNamespace(_project_id=7, _project_name="demo", _send_request=send)
+    backend = SimpleNamespace(
+        _project_id=7,
+        _project_name="demo",
+        _project_backing_name="demo",
+        _send_request=send,
+    )
     monkeypatch.setattr(client, "_get_instance", lambda: backend)
     monkeypatch.setattr(Job, "get_url", lambda self: "offline/job")
     mock_project.get_job_api.return_value = JobApi()

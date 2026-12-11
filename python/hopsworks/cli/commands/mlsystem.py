@@ -90,8 +90,10 @@ def code_location(path: Path, project: str | None = None) -> str:
         except ValueError:
             relative = None
         if relative is not None:
+            # The mount is the pod's own project folder, named by its backing name.
             name = (
-                project
+                os.environ.get("HOPSWORKS_PROJECT_BACKING_NAME")
+                or project
                 or os.environ.get("PROJECT_NAME")
                 or os.environ.get("HOPSWORKS_PROJECT")
             )
@@ -161,9 +163,9 @@ def register(
     ):
         recorded = {}
     if location is not None:
-        if not location.startswith(f"/Projects/{project.name}/"):
+        if not location.startswith(f"/Projects/{project.backing_name}/"):
             raise click.UsageError(
-                f"--location must be a folder of this project: /Projects/{project.name}/..."
+                f"--location must be a folder of this project: /Projects/{project.backing_name}/..."
             )
     else:
         location = code_location(path, getattr(project, "name", None))
@@ -956,7 +958,7 @@ def system_delete(
                 waiting_on = teardown.unread(others)
             code_path = (entry.get("pathToCode") or "").rstrip("/")
             for asset in planned:
-                location = f"/Projects/{project.name}/{asset.name}"
+                location = f"/Projects/{project.backing_name}/{asset.name}"
                 holder = _holder(peers, location) if asset.kind == "directory" else None
                 # The final code-directory step removes the manifest and lease together.
                 if asset.kind == "directory" and code_path == location:
