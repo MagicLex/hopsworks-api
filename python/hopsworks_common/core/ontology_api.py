@@ -27,6 +27,7 @@ import logging
 import re
 import time
 import weakref
+from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
@@ -133,13 +134,34 @@ def _proxy_token(app_name: str) -> str:
     return minted["token"]
 
 
+def _mounted(path: str) -> str:
+    """`path` on this client's mount of the project's files, `/Projects/<backing name>`, as Hopsable's sandbox mounts it.
+
+    `path` is project-relative, or absolute on the app's own mount of the project, one directory below the root.
+    """
+    _client = client._get_instance()
+    root = PurePosixPath(
+        "/Projects",
+        str(getattr(_client, "_project_backing_name", None) or _client._project_name),
+    )
+    parts = PurePosixPath(path).parts
+    return str(root.joinpath(*(parts[2:] if parts[:1] == ("/",) else parts)))
+
+
 def _url(app_name: str, path: str) -> str:
     _client = client._get_instance()
     return "/".join(
         [
             _client._base_url.rstrip("/"),
             "hopsworks-api/pythonapp",
-            quote(str(_client._project_name), safe=""),
+            # The app proxy resolves this segment by the project's backing name.
+            quote(
+                str(
+                    getattr(_client, "_project_backing_name", None)
+                    or _client._project_name
+                ),
+                safe="",
+            ),
             quote(app_name, safe=""),
             path.lstrip("/"),
         ]
@@ -459,7 +481,7 @@ def _checkpoint(app_name: str) -> dict[str, Any]:
     A member who cannot mint the proxy token, an Observer or a client the cluster mints none for, gets the newest checkpoint in the project's copy instead, which catches up with the accepted one when a job ends.
 
     Returns:
-        `checkpoint_id`, `generation` (the one the app serves), `head_generation` (the newest the history accepted, ahead of `generation` while the app installs it), `published_at`, `graph_model`, `owner_path` (the checkpoint's directory in the graph store, which only the owner, in whose home the system is, can read) and `project_copy` (the directory of the project's copies of the graph, which every member reads: the newest `checkpoint-<generation>-<id>` in it).
+        `checkpoint_id`, `generation` (the one the app serves), `head_generation` (the newest the history accepted, ahead of `generation` while the app installs it), `published_at`, `graph_model`, `owner_path` (each path on the mount `/Projects/<backing name>`: the checkpoint's directory in the graph store, which only the owner, in whose home the system is, can read) and `project_copy` (the directory of the project's copies of the graph, which every member reads: the newest `checkpoint-<generation>-<id>` in it).
         For a member who cannot mint the token, `checkpoint_id` and `generation` are those of the newest copy whose manifest matches its name (`_project_copy`), `copy_path` is its directory, and `head_generation`, `published_at`, `graph_model` and `owner_path` are None.
 
     Raises:
@@ -485,8 +507,8 @@ def _checkpoint(app_name: str) -> dict[str, Any]:
         "head_generation": graph["head_generation"],
         "published_at": graph["published_at"],
         "graph_model": graph["graph_model"],
-        "owner_path": f"{graph['path'].rstrip('/')}/{graph['checkpoint']}",
-        "project_copy": graph["project_copy"],
+        "owner_path": _mounted(f"{graph['path'].rstrip('/')}/{graph['checkpoint']}"),
+        "project_copy": _mounted(graph["project_copy"]),
     }
 
 
@@ -784,8 +806,8 @@ def _project_copy(app_name: str) -> dict[str, Any]:
             "published_at": None,
             "graph_model": None,
             "owner_path": None,
-            "project_copy": f"/hopsfs/{directory}",
-            "copy_path": f"/hopsfs/{directory}/{name}",
+            "project_copy": _mounted(directory),
+            "copy_path": _mounted(f"{directory}/{name}"),
         }
     raise RuntimeError(
         f"no copy of the graph of {app_name} in {directory} has a manifest that matches its name: "

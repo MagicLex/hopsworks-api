@@ -2860,7 +2860,9 @@ def connector_sync(
     environment: str | None,
     start: bool,
 ) -> None:
-    """Sync a Gmail, Outlook or Confluence source into a feature group.
+    """Sync mail or Confluence into a feature group.
+
+    Sync a Gmail, Outlook or Confluence source into a feature group.
 
     Creates or updates a job that copies the data source into a Delta feature group.
 
@@ -3005,7 +3007,9 @@ def connector_spaces(ctx: click.Context, name: str, key: str | None) -> None:
 @click.argument("name")
 @click.pass_context
 def connector_labels(ctx: click.Context, name: str) -> None:
-    """List Gmail labels or Outlook folders of a data source.
+    """List Gmail labels or Outlook folders.
+
+    List Gmail labels or Outlook folders of a data source.
 
     These are the labels or folders of the mailbox that a sync can select.
 
@@ -3034,7 +3038,9 @@ def connector_labels(ctx: click.Context, name: str) -> None:
 @click.argument("name")
 @click.pass_context
 def connector_sync_jobs(ctx: click.Context, name: str) -> None:
-    """List the sync jobs of a Gmail, Outlook or Confluence data source.
+    """List the sync jobs of a mail or Confluence source.
+
+    List the sync jobs of a Gmail, Outlook or Confluence data source.
 
     \f
     Args:
@@ -3079,7 +3085,9 @@ def _sync_strategy(job: Any) -> str | None:
 @click.option("--database", help="Database to list tables from.")
 @click.pass_context
 def connector_tables(ctx: click.Context, name: str, database: str | None) -> None:
-    """List tables in a database reachable through a connector.
+    """List the tables of a database behind a connector.
+
+    List tables in a database reachable through a connector.
 
     \f
     Args:
@@ -3683,11 +3691,14 @@ def connector_infer_metadata(
 @datasource_group.command("platform-intelligence")
 @click.pass_context
 def connector_platform_intelligence(ctx: click.Context) -> None:
-    """Say whether platform intelligence is switched on in this cluster.
+    """Say whether platform intelligence is on.
+
+    Say whether platform intelligence is switched on in this cluster.
 
     Prints `enabled` or `disabled` and calls no model.
     `infer-metadata` needs it enabled.
 
+    \f
     Args:
         ctx: Click context.
     """
@@ -3990,7 +4001,10 @@ def _call(what: str, fn: Callable[[], Any]) -> Any:
 
 @datasource_group.group("sharepoint")
 def sharepoint_group() -> None:
-    """Browse, copy and sync SharePoint folders into datasets."""
+    """Browse, copy and sync SharePoint folders.
+
+    Browse, copy and sync SharePoint folders into datasets.
+    """
 
 
 @sharepoint_group.command("drives")
