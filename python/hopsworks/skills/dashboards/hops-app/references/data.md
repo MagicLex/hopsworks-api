@@ -92,3 +92,38 @@ cp -r <hops-app>/references/app_skeleton/static apps/customers/
 # a route in server.js: "/api/top": (p) => query("SELECT ... FROM customers_1 ORDER BY ... LIMIT ?", [10])
 hops app deploy customers apps/customers --check api/top
 ```
+
+## Reading through the SDK from a JavaScript app
+
+What Trino cannot read, a Node app reads through the start's `sdk.py`: one Python child
+of `server.js` that logs in once and stays (the API key in the sandbox, the pod's login
+deployed, like `trino_env.py`). `server.js` exports one function per read, each a 503 in
+words when it fails:
+
+| Function | Reads | SDK call |
+|---|---|---|
+| `rows(group, version, query)` | an external feature group (a source read in place: a database, files, Google Analytics), which has no Trino table | `fg.read(limit=100_001)` through the Query Service, kept 10 min per group (the Query Service serves one read at a time per replica) |
+| `vector(view, entry, version)` | one row of a feature view's online features, as an object | `fv.get_feature_vector(entry)` |
+| `predict(deployment, inputs)` | a deployment's predictions | `deployment.predict(inputs=...)` |
+| `chat(agent, text, conversationId)` | an agent deployment's reply, `{ text, conversation_id }` | `agent.chat(...)` |
+
+`rows` takes structured parts, never SQL or an expression: `columns`, `filters`
+(`{ column, op, value }`, op one of `==`, `!=`, `>`, `>=`, `<`, `<=`, `in`), `group_by`,
+`metrics` (`{ fn, column, as }`, fn one of `count`, `sum`, `avg`, `min`, `max`,
+`count_distinct`), `order_by` (`{ column, descending }`) and `limit` (1000 at most). A
+column the group lacks is an error. A group past 100,000 rows is refused with the
+`hops fg ingest` command in words: ingest it and read the copy with `query`.
+
+```javascript
+"/api/sources": (p) => rows("ga_traffic", 1, {
+  filters: [{ column: "date", op: ">=", value: p.get("from") ?? "2026-01-01" }],
+  group_by: ["source"], metrics: [{ fn: "sum", column: "sessions", as: "sessions" }],
+  order_by: [{ column: "sessions", descending: true }], limit: 20,
+}),
+"/api/score": async (p) => predict("fraud", [[Number(p.get("amount")), Number(p.get("age"))]]),
+```
+
+Python-only work the app needs (a model scored in the app, a Python library) is one more
+function in `sdk.py`'s `OPERATIONS`, called with `sdkCall("<op>", args, "<what failed, in
+words>")` from `server.js`; a library the app's environment lacks goes into a clone of it
+([libraries.md](libraries.md)). The app stays a Node app.
