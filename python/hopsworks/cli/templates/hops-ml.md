@@ -122,7 +122,7 @@ independent.
   When `available` is false, offer nothing. Otherwise offer the project default model first,
   only when `default_routable` is true and its entry in `models` (same `source` and `id` as
   `default_model`), if listed, has `apis.chat` true; then the models whose `apis.chat` is true.
-  With no usable model, say who can add one: a cluster administrator publishes the gateway, a
+  With no usable model, run `hops llm gateway status` and say from its `Blocked` line who can add one: a cluster administrator publishes the gateway, a
   Data Owner sets the project default or registers a provider in the project settings, LLM
   Gateway. Record the pick, `{source: DEFAULT}` or `{source: <source>, id: <id>}`, as
   `inference.agent.llm`, leaving the rest of `inference` as it is; with no `inference` yet,

@@ -433,7 +433,7 @@ async function start() {
     + (state.catalog.llm.model ? `, questions translated by ${state.catalog.llm.model}` : "");
   if (!state.catalog.llm.configured) {
     $("notice").hidden = false;
-    $("notice").textContent = `The app has no LLM on the project's LLM gateway, so questions cannot be translated: ${state.catalog.llm.problem || "no model is set"} Build a query runs queries without one.`;
+    $("notice").textContent = `The app has no LLM on the project's LLM gateway, so questions cannot be translated: ${state.catalog.llm.problem || "no model is set"} `hops llm gateway status` says why. Build a query runs queries without one.`;
   }
   $("examples").replaceChildren(...state.catalog.examples.map((text) => h("button", {
     type: "button", class: "chip", onclick: () => ask(text), disabled: !state.catalog.llm.configured,

@@ -156,19 +156,6 @@ def context_prompt(state: State) -> str:
     return f"{who}\n\nDocuments:\n{sources or '(none found)'}\n\nQuestion: {state['query']}"
 
 
-def _temperature(model: str) -> dict[str, float]:
-    """Temperature 0 for repeatable answers, left out for OpenAI's reasoning models.
-
-    The o-series, GPT-5 and GPT-6 set their own sampling, so they are sent none. Only
-    their whole ids match (o3, o4-mini, gpt-5.1), so a deployment named o11y keeps 0.
-    `default`, the project default model, may be one of them, so it is sent none too.
-    """
-    name = model.strip().lower().rsplit("/", 1)[-1]
-    if name == "default" or re.match(r"(o[134]|gpt-[56])([.-]|$)", name):
-        return {}
-    return {"temperature": 0}
-
-
 def _reasoning(model: str) -> dict[str, str]:
     """`reasoning_effort: none` for the OpenAI models that call tools on chat completions only without reasoning.
 
@@ -256,7 +243,7 @@ class Agent:
             root_async_client=async_client,
             base_url=str(client.base_url),
             api_key=client.api_key,
-            **_temperature(model),
+            max_tokens=1024,
             **_reasoning(_resolved(self.serving, model)),
         )
         return llm, None
@@ -409,7 +396,7 @@ class Agent:
             self.answerer = self._answerer()
         if self.answerer is None:
             return {
-                "answer": f"No LLM: {self.llm_problem} Pick a model for the agent "
+                "answer": f"No LLM: {self.llm_problem} `hops llm gateway status` says why. Pick a model for the agent "
                 "deployment, or have a Data Owner set the project's default model "
                 "(project settings, LLM Gateway). The documents and events found for "
                 "this question are attached."
