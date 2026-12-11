@@ -96,7 +96,7 @@ def test_list_reports_a_failure(serving):
     ("found", "message"),
     [
         (None, "Deployment 'fraud' not found."),
-        (RuntimeError("down"), "Deployment 'fraud' not found: down"),
+        (RuntimeError("down"), "Could not find deployment 'fraud': down"),
     ],
     ids=["missing", "failing"],
 )
@@ -110,13 +110,33 @@ def test_a_missing_or_unreadable_deployment_is_not_found(serving, verb, found, m
 @pytest.mark.parametrize(
     ("args", "method", "message"),
     [
-        (["start", "fraud"], "start", "Start failed: boom"),
-        (["stop", "fraud"], "stop", "Stop failed: boom"),
-        (["delete", "fraud", "--yes"], "delete", "Delete failed: boom"),
-        (["predict", "fraud", "--data", "{}"], "predict", "Predict failed: boom"),
-        (["logs", "fraud", "--download"], "download_logs", "Log download failed: boom"),
-        (["logs", "fraud", "-f"], "tail_logs", "Log follow failed: boom"),
-        (["logs", "fraud"], "read_logs", "Log fetch failed: boom"),
+        (["start", "fraud"], "start", "Could not start deployment 'fraud': boom"),
+        (["stop", "fraud"], "stop", "Could not stop deployment 'fraud': boom"),
+        (
+            ["delete", "fraud", "--yes"],
+            "delete",
+            "Could not delete deployment 'fraud': boom",
+        ),
+        (
+            ["predict", "fraud", "--data", "{}"],
+            "predict",
+            "Could not predict with deployment 'fraud': boom",
+        ),
+        (
+            ["logs", "fraud", "--download"],
+            "download_logs",
+            "Could not download the logs of deployment 'fraud': boom",
+        ),
+        (
+            ["logs", "fraud", "-f"],
+            "tail_logs",
+            "Could not follow the logs of deployment 'fraud': boom",
+        ),
+        (
+            ["logs", "fraud"],
+            "read_logs",
+            "Could not read the logs of deployment 'fraud': boom",
+        ),
     ],
 )
 def test_a_failing_deployment_call_is_reported(fraud, args, method, message):
@@ -183,14 +203,15 @@ def test_status_falls_back_to_a_dash_when_the_state_cannot_be_fetched(fraud):
     fraud.get_state.side_effect = RuntimeError("unreachable")
     result = _invoke("status", "fraud")
     assert result.exit_code == 0, result.output
-    assert result.output == "-\n"
+    assert _field(result.output, "Status") == "-"
 
 
 def test_status_as_json_falls_back_to_a_dash_when_the_state_cannot_be_fetched(fraud):
     fraud.get_state.side_effect = RuntimeError("unreachable")
     result = _invoke("status", "fraud", "--json")
     assert result.exit_code == 0, result.output
-    assert json.loads(result.stdout) == {"name": "fraud", "status": "-"}
+    info = json.loads(result.stdout)
+    assert (info["name"], info["status"]) == ("fraud", "-")
 
 
 def test_status_uses_a_cached_status_when_the_state_has_none(fraud):
@@ -198,7 +219,7 @@ def test_status_uses_a_cached_status_when_the_state_has_none(fraud):
     fraud.status = "Stopped"
     result = _invoke("status", "fraud")
     assert result.exit_code == 0, result.output
-    assert result.output == "Stopped\n"
+    assert _field(result.output, "Status") == "Stopped"
 
 
 # endregion
@@ -299,7 +320,7 @@ def model(registry, serving):
     ("found", "message"),
     [
         ([], "Model 'fraud' not found."),
-        (RuntimeError("down"), "Model 'fraud' not found: down"),
+        (RuntimeError("down"), "Could not find model 'fraud': down"),
     ],
     ids=["missing", "failing"],
 )
@@ -382,7 +403,7 @@ def test_create_reports_a_failing_deploy(model):
     model.deploy.side_effect = RuntimeError("no capacity")
     result = _invoke("create", "fraud")
     assert result.exit_code == 1
-    assert "Deployment creation failed: no capacity" in result.output
+    assert "Could not create deployment 'fraud': no capacity" in result.output
 
 
 @pytest.mark.parametrize(

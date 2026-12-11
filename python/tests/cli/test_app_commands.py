@@ -63,10 +63,10 @@ def test_an_unknown_app_is_not_found(apps):
 @pytest.mark.parametrize(
     ("args", "method", "message"),
     [
-        (["start", "dash"], "run", "Start failed: boom"),
-        (["redeploy", "dash"], "redeploy", "Redeploy failed: boom"),
-        (["stop", "dash"], "stop", "Stop failed: boom"),
-        (["delete", "dash", "--yes"], "delete", "Delete failed: boom"),
+        (["start", "dash"], "run", "Could not start app 'dash': boom"),
+        (["redeploy", "dash"], "redeploy", "Could not redeploy app 'dash': boom"),
+        (["stop", "dash"], "stop", "Could not stop app 'dash': boom"),
+        (["delete", "dash", "--yes"], "delete", "Could not delete app 'dash': boom"),
     ],
 )
 def test_a_failing_lifecycle_call_is_reported(dash, args, method, message):
@@ -198,7 +198,7 @@ def test_logs_of_a_running_app_with_an_unreadable_pod_fail_in_json_mode(apps):
 )
 def test_create_rejects_an_inconsistent_source(apps, args, message):
     result = _invoke("create", "dash", *args)
-    assert result.exit_code == 1
+    assert result.exit_code == 2
     assert message in result.output
     apps.create_app.assert_not_called()
 

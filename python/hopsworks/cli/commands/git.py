@@ -196,12 +196,15 @@ def register_provider_if_absent(username: str, token: str, host: str) -> bool:
 
 @click.group("git")
 def git_group() -> None:
-    """Git provider credentials Hopsworks holds for your account."""
+    """Git credentials Hopsworks holds for your account."""
 
 
 @git_group.group("provider")
 def provider_group() -> None:
-    """List, register or remove a Git provider personal access token."""
+    """Git provider tokens Hopsworks holds for you.
+
+    List, register or remove a Git provider personal access token.
+    """
 
 
 @provider_group.command("list")
@@ -209,6 +212,7 @@ def provider_group() -> None:
 def list_cmd(ctx: click.Context) -> None:
     """List the Git providers registered for your account.
 
+    \f
     Args:
         ctx: Click context.
     """
@@ -267,8 +271,9 @@ def set_cmd(
     """Register a personal access token for a Git provider.
 
     Idempotent: an existing registration for the same provider and host is left
-    alone unless ``--force`` is given, so scripts can call this unconditionally.
+    alone unless `--force` is given, so scripts can call this unconditionally.
 
+    \f
     Args:
         ctx: Click context.
         provider: github, gitlab or bitbucket.
@@ -434,12 +439,14 @@ def _device_login(host: str) -> str:
 )
 @click.pass_context
 def login_cmd(ctx: click.Context, host: str | None) -> None:
-    """Log in to GitHub with a browser and save the login as your account's GitHub provider.
+    """Log in to GitHub with a browser and save the login.
 
+    The login becomes your account's GitHub provider.
     The saved login is used by every project, job and terminal of your account, as a token saved under Account settings > Git providers is.
     A provider already registered for the host is left alone: nothing is logged in or saved.
     The login is made for the account alone, without the right to delete repositories: the GitHub CLI's own login (`gh auth login`, `github-login`) is neither used nor changed.
 
+    \f
     Args:
         ctx: Click context.
         host: The GitHub host, defaulting to the cluster's.
@@ -489,6 +496,7 @@ def login_cmd(ctx: click.Context, host: str | None) -> None:
 def delete_cmd(ctx: click.Context, provider: str, host: str | None) -> None:
     """Remove a registered Git provider token.
 
+    \f
     Args:
         ctx: Click context.
         provider: github, gitlab or bitbucket.

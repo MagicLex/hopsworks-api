@@ -989,14 +989,16 @@ def documents_delete(
     dry_run: bool,
     yes: bool,
 ) -> None:
-    """Delete from the project the files of DOCUMENTS, documents of the ontology system SLUG each named by its id, path or file name.
+    """Delete the files of documents of an ontology system.
 
+    DOCUMENTS are documents of the ontology system SLUG, each named by its id, path or file name.
     The system's documents job, started now, deletes the files, which cannot be undone.
     What was extracted from them stays in the system unless you name it: `--passages` takes their passages out of the search index, `--statements` takes what they state out of the ontology, and `--all` takes both.
     A certified statement stays in the ontology without its source, and a statement other documents state too stays.
     What stays of a deleted file is still listed by `hops ontology documents list`, and naming the document again with more options takes it.
     Only the system's owner, while a Data owner of the project, may delete files; any Data owner can take a document out of the index in the app instead, which keeps the file.
 
+    \f
     Args:
         ctx: Click context.
         slug: The system, which is also its app's name.
@@ -1048,7 +1050,7 @@ def documents_delete(
                 found["reason"],
             )
     if not deleting:
-        raise click.ClickException(f"no file of {slug} to delete")
+        raise click.ClickException(f"No file of {slug} to delete")
     if dry_run:
         return
     if not yes:

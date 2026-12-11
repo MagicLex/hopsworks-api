@@ -337,7 +337,7 @@ def test_mirror_refuses_json_before_logging_in(monkeypatch, authed_config):
 
     monkeypatch.setattr(session.conn, "get_project", no_login)
     result = CliRunner().invoke(cli, ["--json", "session", "mirror"])
-    assert result.exit_code == 1
+    assert result.exit_code == 2
     assert "--json is not supported" in result.output
 
 

@@ -97,7 +97,7 @@ def code_location(path: Path, project: str | None = None) -> str:
             )
             if not name:
                 raise click.ClickException(
-                    "cannot tell which project this HopsFS mount belongs to"
+                    "Cannot tell which project this HopsFS mount belongs to"
                 )
             return f"/Projects/{name}/{relative.as_posix()}"
     return _git_location(resolved)
@@ -121,7 +121,7 @@ def _git_location(resolved: Path) -> str:
         )
     root = _git_root(resolved)
     if root is None:
-        raise click.ClickException(f"cannot find the Git work tree for {resolved}")
+        raise click.ClickException(f"Cannot find the Git work tree for {resolved}")
     relative = resolved.relative_to(root)
     if relative == Path("."):
         return origin
@@ -214,15 +214,21 @@ def _when(value):
 
 @click.group("system")
 def system_group() -> None:
-    """The systems the project's factories built: list, register, status, remove and delete them."""
+    """Systems built by the project's factories.
+
+    The systems the project's factories built: list, register, status, remove and delete them.
+    """
 
 
 @system_group.command("list")
 @click.option("--factory", help="Only the systems this factory built.")
 @click.pass_context
 def system_list(ctx: click.Context, factory: str | None) -> None:
-    """List the project's systems, newest first, with the factory that built each and whether you can open its code.
+    """List the project's systems, newest first.
 
+    List the project's systems, newest first, with the factory that built each and whether you can open its code.
+
+    \f
     Args:
         ctx: Click context.
         factory: Only this factory's systems.
@@ -269,8 +275,11 @@ def system_list(ctx: click.Context, factory: str | None) -> None:
 def system_register(
     ctx: click.Context, slug_or_dir: str, name: str | None, factory: str | None
 ) -> None:
-    """Register the system SLUG_OR_DIR (default: the current directory), or refresh its entry.
+    """Register a system by slug or directory, or refresh its entry.
 
+    Register the system in PATH (default: the current directory), or refresh its entry.
+
+    \f
     Args:
         ctx: Click context.
         slug_or_dir: The system's slug or directory, found as the lease commands find it: a build runs in the system's own directory and names it by slug.
@@ -302,7 +311,7 @@ def _find(system: str) -> dict:
         )
     ]
     if not matches:
-        raise click.ClickException(f"no system {system!r} in this project")
+        raise click.ClickException(f"No system {system!r} in this project")
     if len(matches) > 1:
         raise click.ClickException(
             f"{len(matches)} systems are named {system!r}; use its id"
@@ -746,8 +755,11 @@ def _other_docs(
 @click.argument("system")
 @click.pass_context
 def system_remove(ctx: click.Context, system: str) -> None:
-    """Remove SYSTEM (an id, name or slug) from the registry; its code is left in place.
+    """Remove a system from the registry; code stays.
 
+    Remove SYSTEM (an id, name or slug) from the registry; its code is left in place.
+
+    \f
     Args:
         ctx: Click context.
         system: The id, name or slug of the system.
@@ -824,7 +836,9 @@ def system_delete(
     path: Path | None,
     yes: bool,
 ) -> None:
-    """Delete SYSTEM (an id, name or slug): its registry entry, and with --assets what it created.
+    """Delete a system and, with --assets, what it built.
+
+    Delete SYSTEM (an id, name or slug): its registry entry, and with --assets what it created.
 
     An analytics layer's assets are the jobs and tables it created, its deployed semantic project and app, and its directory.
     Any other system's assets are read from its system.yaml and deleted downstream first, skipping any already gone; the run stops at the first failure.
@@ -833,6 +847,7 @@ def system_delete(
     While the system.yaml of another registered system cannot be read, its feature groups, feature views and data sources are kept, and so are the repository, the code and the registry entry that record them.
     Without --assets only the registry entry goes and the code is kept.
 
+    \f
     Args:
         ctx: Click context.
         system: The id, name or slug of the system.
@@ -867,7 +882,7 @@ def system_delete(
     if assets:
         if directory is None:
             raise click.ClickException(
-                f"cannot read the system.yaml of {entry.get('name')}; pass its directory with --path"
+                f"Cannot read the system.yaml of {entry.get('name')}; pass its directory with --path"
             )
         system_doc.check(directory)
         if not directory.exists():
@@ -877,7 +892,7 @@ def system_delete(
         spec = directory / "system.yaml"
         if not spec.is_file():
             raise click.ClickException(
-                f"cannot read the system.yaml of {entry.get('name')}; pass its directory with --path"
+                f"Cannot read the system.yaml of {entry.get('name')}; pass its directory with --path"
             )
         doc = yaml.safe_load(spec.read_text(encoding="utf-8")) or {}
         slug = _cleanup_slug(entry, doc, getattr(project, "name", None))
@@ -889,7 +904,7 @@ def system_delete(
         if "layer" in doc:
             if repo:
                 raise click.ClickException(
-                    "an analytics layer shares its repository with the other layers; delete it without --repo"
+                    "An analytics layer shares its repository with the other layers; delete it without --repo"
                 )
             steps = [
                 (
@@ -1023,25 +1038,25 @@ def system_delete(
         )
     if failed in {label for label, _ in after}:
         raise click.ClickException(
-            f"stopped at {failed}; {entry.get('name')} is no longer registered, so delete it by hand"
+            f"Stopped at {failed}; {entry.get('name')} is no longer registered, so delete it by hand"
         )
     if failed:
         if assets and path is not None and not path.exists():
             raise click.ClickException(
-                f"stopped at {failed} after deleting the assets and code. "
+                f"Stopped at {failed} after deleting the assets and code. "
                 f"Retry the registry removal with `hops factory system remove {entry['id']}`."
             )
         if _retry_refuses(path, entry, project):
             raise click.ClickException(
-                f"stopped at {failed} with its git repository deleted, so a retry cannot tell {path} is {entry.get('name')}. "
+                f"Stopped at {failed} with its git repository deleted, so a retry cannot tell {path} is {entry.get('name')}. "
                 f"Delete what is left in {directory} yourself, then run `hops factory system remove {entry['id']}`."
             )
         raise click.ClickException(
-            f"stopped at {failed}; {entry.get('name')} is still registered, so run the same delete again once that is fixed"
+            f"Stopped at {failed}; {entry.get('name')} is still registered, so run the same delete again once that is fixed"
         )
     if waiting_on:
         raise click.ClickException(
-            f"kept what the system.yaml of {', '.join(waiting_on)} may use, as listed above, and "
+            f"Kept what the system.yaml of {', '.join(waiting_on)} may use, as listed above, and "
             f"{entry.get('name')} stays registered with its system.yaml, which records it. "
             "Run the same delete again once that system.yaml can be read here, or delete "
             f"what is kept yourself and then run `hops factory system remove {entry['id']}`."
@@ -1159,7 +1174,8 @@ def _run_as_planned(
     help="The system's directory, when its code is not in this project's HopsFS.",
 )
 @click.option(
-    "--out",
+    "--output",
+    "out",
     type=click.Path(dir_okay=False, path_type=Path),
     help="Where to write the HTML report; default: status/report.html in the system directory.",
 )
@@ -1175,7 +1191,7 @@ def system_status(
     out: Path | None,
     no_summary: bool,
 ) -> None:
-    """Report the health of SYSTEM (an id, name or slug) as an HTML page.
+    """Report the health of a system as an HTML page.
 
     Reads the jobs, deployments and apps the system's system.yaml records: each
     job's runs in the last HOURS with the log tail of every failure, and each
@@ -1185,6 +1201,7 @@ def system_status(
     reads its jobs and tables instead (freshness, rejected rows, file layout).
     The Factory Status button runs this and shows the page.
 
+    \f
     Args:
         ctx: Click context.
         system: The id, name or slug of the system.
@@ -1205,7 +1222,7 @@ def system_status(
     spec = directory / "system.yaml" if directory else None
     if spec is None or not spec.is_file():
         raise click.ClickException(
-            f"cannot read the system.yaml of {entry.get('name')}; pass its directory with --path"
+            f"Cannot read the system.yaml of {entry.get('name')}; pass its directory with --path"
         )
     doc = yaml.safe_load(spec.read_text(encoding="utf-8")) or {}
     if "layer" in doc:
@@ -1239,8 +1256,9 @@ def system_status(
 def system_plan(
     ctx: click.Context, slug_or_dir: str, goal: str | None, sync: bool
 ) -> None:
-    """Print what SLUG_OR_DIR's project already has of each phase, and the phase to work on next.
+    """Show each phase's state and the next phase to work on.
 
+    Prints what SLUG_OR_DIR's project already has of each phase, and the phase to work on next.
     A phase is done when its status says so and every asset its block in
     system.yaml records still exists in the project; the first phase that names
     an asset makes it, a later one needs it. Each phase is done, build (what it
@@ -1248,6 +1266,7 @@ def system_plan(
     missing), todo (a decision or check), failed, skipped or unknown. Exits 0;
     `next` is empty when nothing is left.
 
+    \f
     Args:
         ctx: Click context.
         slug_or_dir: The system's slug or directory.
@@ -1316,15 +1335,18 @@ def _system_path(slug_or_dir: str) -> Path | None:
 def _require_path(slug_or_dir: str) -> Path:
     found = _system_path(slug_or_dir)
     if found is None:
-        raise click.ClickException(f"no system {slug_or_dir!r} under {Path.cwd()}")
+        raise click.ClickException(f"No system {slug_or_dir!r} under {Path.cwd()}")
     return found
 
 
 @system_group.command("dir")
 @click.argument("slug")
 def system_dir(slug: str) -> None:
-    """Print the directory of the system SLUG under the current directory: ./SLUG, or an analytics layer's in its analytics repository.
+    """Print the local directory of a system.
 
+    Print the directory of the system SLUG under the current directory: ./SLUG, or an analytics layer's in its analytics repository.
+
+    \f
     Args:
         slug: The system.
     """
@@ -1347,10 +1369,13 @@ def system_dir(slug: str) -> None:
     help="The edited document; it is removed afterwards.",
 )
 def system_write_doc(slug_or_dir: str, expected: str, source: Path) -> None:
-    """Replace the system.yaml of SLUG_OR_DIR with the edited document in --from.
+    """Replace the system.yaml of a system.
+
+    Replace the system.yaml of SLUG_OR_DIR with the edited document in --from.
 
     Exits 3 when system.yaml changed since the edit read it, and 2 when the edit is not a valid system.yaml.
 
+    \f
     Args:
         slug_or_dir: The system's slug or directory.
         expected: The sha256 of the system.yaml the edit started from.
@@ -1373,14 +1398,17 @@ def system_write_doc(slug_or_dir: str, expected: str, source: Path) -> None:
 
 @system_group.group("lease")
 def lease_group() -> None:
-    """The build lease of a system: which invocation is building it, until when."""
+    """Build lease of a system: who builds it, until when."""
 
 
-@lease_group.command("show")
+@lease_group.command("info")
 @click.argument("slug_or_dir")
 def lease_show(slug_or_dir: str) -> None:
-    """Print the build lease of SLUG_OR_DIR, if any; exits 1 when there is none.
+    """Show the build lease of a system.
 
+    Print the build lease of SLUG_OR_DIR, if any; exits 1 when there is none.
+
+    \f
     Args:
         slug_or_dir: The system's slug or directory.
     """
@@ -1388,7 +1416,7 @@ def lease_show(slug_or_dir: str) -> None:
 
     held = system_doc.lease(_require_path(slug_or_dir))
     if held is None:
-        raise click.ClickException("no build lease")
+        raise click.ClickException("No build lease")
     held = {**held, "expired": system_doc.expired(held)}
     if output.JSON_MODE:
         output.print_json(held)
@@ -1422,8 +1450,11 @@ _TOKEN = click.option(
 @_TOKEN
 @_TTL
 def lease_acquire(slug_or_dir: str, token: str | None, ttl_minutes: int) -> None:
-    """Take the build lease of SLUG_OR_DIR and print its token; exits 4 while another invocation holds it.
+    """Take the build lease of a system and print its token.
 
+    Take the build lease of SLUG_OR_DIR and print its token; exits 4 while another invocation holds it.
+
+    \f
     Args:
         slug_or_dir: The system's slug or directory.
         token: A token of a lease already held, to adopt.
@@ -1443,8 +1474,11 @@ def lease_acquire(slug_or_dir: str, token: str | None, ttl_minutes: int) -> None
 @_TOKEN
 @_TTL
 def lease_renew(slug_or_dir: str, token: str | None, ttl_minutes: int) -> None:
-    """Extend the build lease TOKEN holds; exits 4 when the lease is no longer TOKEN's.
+    """Extend a build lease.
 
+    Extend the build lease TOKEN holds; exits 4 when the lease is no longer TOKEN's.
+
+    \f
     Args:
         slug_or_dir: The system's slug or directory.
         token: The lease's token.
@@ -1462,8 +1496,11 @@ def lease_renew(slug_or_dir: str, token: str | None, ttl_minutes: int) -> None:
 @click.argument("slug_or_dir")
 @_TOKEN
 def lease_release(slug_or_dir: str, token: str | None) -> None:
-    """Give up the build lease TOKEN holds; a lease held with another token is left alone.
+    """Give up a build lease.
 
+    Give up the build lease TOKEN holds; a lease held with another token is left alone.
+
+    \f
     Args:
         slug_or_dir: The system's slug or directory.
         token: The lease's token.
@@ -1510,7 +1547,9 @@ def system_delete_assets(
     tables: tuple[tuple[str, int | None], ...],
     path: Path | None,
 ) -> None:
-    """Delete some of what SYSTEM (an id, name or slug) built: the jobs, then the feature groups.
+    """Delete some of the jobs and tables a system built.
+
+    Delete some of what SYSTEM (an id, name or slug) built: the jobs, then the feature groups.
 
     A build runs this when a change removes part of a system; the system and
     its registry entry stay. Every feature group is checked before anything
@@ -1518,6 +1557,7 @@ def system_delete_assets(
     layer (any analytics table, for an ML system), stops the delete with
     nothing gone. What is already gone is skipped, so it can be run again.
 
+    \f
     Args:
         ctx: Click context.
         system: The id, name or slug of the system.
@@ -1535,7 +1575,7 @@ def system_delete_assets(
     teardown.require_data_owner(project)
     directory = path or _local_dir(entry)
     missing = click.ClickException(
-        f"cannot read the system.yaml of {entry.get('name')}; pass its directory with --path"
+        f"Cannot read the system.yaml of {entry.get('name')}; pass its directory with --path"
     )
     if directory is None or not directory.is_dir():
         raise missing
@@ -1639,7 +1679,7 @@ def _owned_check(doc: dict, slug: str, others: dict[str, dict | None]):
             )
         if unknown and kind in teardown.SHARED_KINDS:
             raise click.ClickException(
-                f"cannot read the system.yaml of {unknown}, which may use {kind} {name}; nothing was deleted"
+                f"Cannot read the system.yaml of {unknown}, which may use {kind} {name}; nothing was deleted"
             )
         if (
             kind == "feature group"

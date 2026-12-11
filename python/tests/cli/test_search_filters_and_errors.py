@@ -29,4 +29,4 @@ def test_a_failed_search_is_a_clean_error(mock_project):
     mock_project.get_search_api.return_value._search.side_effect = RuntimeError("503")
     result = CliRunner().invoke(cli, ["search", "churn"])
     assert result.exit_code == 1
-    assert "Search failed: 503" in result.output
+    assert "Could not search for 'churn': 503" in result.output

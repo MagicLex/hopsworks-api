@@ -119,7 +119,7 @@ def test_a_failed_gh_command_names_it_with_its_error(
     )
     result = _init_new()
     assert result.exit_code == 1
-    assert "`gh repo create` failed: HTTP 401: Bad credentials" in result.output
+    assert "Could not run `gh repo create`: HTTP 401: Bad credentials" in result.output
     sl.create_project.assert_not_called()
 
 
@@ -136,7 +136,7 @@ def test_a_failed_gh_command_without_stderr_shows_its_stdout(sl, datasets, monke
     )
     result = _init_new()
     assert result.exit_code == 1
-    assert "`gh repo create` failed: name already exists" in result.output
+    assert "Could not run `gh repo create`: name already exists" in result.output
 
 
 def test_without_a_free_repository_name_nothing_is_created(
@@ -159,7 +159,7 @@ def test_without_a_gh_token_or_a_provider_nothing_is_registered_or_created(
     calls = _shell(monkeypatch, {("gh", "auth", "token"): answer})
     result = _init_new()
     assert result.exit_code == 1
-    assert "--repo new needs a GitHub login" in result.output
+    assert "Option --repo new needs a GitHub login" in result.output
     no_provider.assert_not_called()
     assert calls == [["gh", "auth", "token", "--hostname", "github.com"]]
 

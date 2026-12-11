@@ -534,7 +534,7 @@ def test_fv_create_reports_the_alert(alerts_api, fs, json_args, expected):
     ("found", "message"),
     [
         (None, "not found."),
-        (RuntimeError("no such entity"), "not found: no such entity"),
+        (RuntimeError("no such entity"), "'missing': no such entity"),
     ],
 )
 def test_an_unknown_feature_group_or_view_fails(alerts_api, fs, group, found, message):
@@ -543,5 +543,7 @@ def test_an_unknown_feature_group_or_view_fails(alerts_api, fs, group, found, me
     result = invoke("alert", group, "list", "missing")
     assert result.exit_code == 1
     assert message in result.output
+    if found is not None:
+        assert "Could not find feature " in result.output
     alerts_api.get_feature_group_alerts.assert_not_called()
     alerts_api.get_feature_view_alerts.assert_not_called()

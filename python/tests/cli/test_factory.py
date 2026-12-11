@@ -948,7 +948,7 @@ def test_run_asks_each_question_then_resumes_from_system_yaml(
     assert refused.exit_code != 0
     assert "hops factory run churn-review q3-review" in refused.output
     unknown = CliRunner().invoke(cli, ["factory", "run", "churn-review", "nope"])
-    assert unknown.exit_code != 0 and "no system 'nope'" in unknown.output
+    assert unknown.exit_code != 0 and "No system 'nope'" in unknown.output
     preset = CliRunner().invoke(
         cli, ["factory", "run", "churn-review", "--preset", "q4"]
     )
@@ -2009,7 +2009,7 @@ def test_hopsworks_refusing_the_registration_is_said_in_plain_words(
     assert (tmp_path / "wwi-docs" / "notes").is_dir() is existing
     again = CliRunner().invoke(cli, ["factory", "run", "doc-picker", "wwi-docs"])
     assert again.exit_code != 0
-    assert "no system 'wwi-docs'" in again.output
+    assert "No system 'wwi-docs'" in again.output
 
 
 def test_any_refusal_of_the_registration_leaves_nothing_recorded(

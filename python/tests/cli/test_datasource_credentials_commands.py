@@ -68,9 +68,9 @@ def _set(command, *extra):
 
 def test_an_unknown_data_source_is_reported(fs):
     fs.get_data_source.side_effect = RuntimeError("404")
-    result = _run("show", "nope")
+    result = _run("info", "nope")
     assert result.exit_code == 1
-    assert "Data source 'nope' not found: 404" in result.output
+    assert "Could not find data source 'nope': 404" in result.output
 
 
 def test_a_data_source_without_member_credentials_is_refused(connector):
@@ -126,7 +126,7 @@ def test_a_failed_wallet_upload_saves_nothing(connector, datasets, users, wallet
     datasets.upload.side_effect = RuntimeError("quota")
     result = _set("set", "--wallet", str(wallet))
     assert result.exit_code == 1
-    assert "Wallet upload failed: quota" in result.output
+    assert "Could not upload the wallet: quota" in result.output
     connector.set_credentials.assert_not_called()
 
 
@@ -142,7 +142,10 @@ def test_a_wallet_that_cannot_be_removed_is_named(connector, datasets, users, wa
 @pytest.mark.parametrize(
     ("verdict", "message"),
     [
-        (RuntimeError("timeout"), "Validation failed: timeout"),
+        (
+            RuntimeError("timeout"),
+            "Could not validate credentials for data source 'oracle-sales': timeout",
+        ),
         (
             {"valid": False, "errorCode": "ORA-01017", "message": "logon denied"},
             "rejected the credentials (ORA-01017): logon denied",

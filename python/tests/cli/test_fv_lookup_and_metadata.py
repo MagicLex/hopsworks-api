@@ -71,7 +71,7 @@ def lookup_view(mock_project, python_engine, monkeypatch):
 def test_entry_values_take_the_declared_type_of_their_serving_key(
     lookup_view, entry, expected
 ):
-    result = invoke("fv", "get", "view", "--entry", entry, "--json")
+    result = invoke("fv", "lookup", "view", "--entry", entry, "--json")
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout) == {"entry": expected, "vector": [1, 2.5]}
     assert lookup_view.lookups == [expected]
@@ -96,7 +96,7 @@ def test_entry_values_take_the_declared_type_of_their_serving_key(
 def test_an_entry_that_does_not_fit_its_serving_key_is_rejected_before_the_lookup(
     lookup_view, entry, message
 ):
-    result = invoke("fv", "get", "view", "--entry", entry)
+    result = invoke("fv", "lookup", "view", "--entry", entry)
     assert result.exit_code == 2
     assert message in result.output
     assert lookup_view.lookups == []
@@ -107,13 +107,16 @@ def test_a_failed_online_lookup_is_a_clean_error(lookup_view, monkeypatch):
         raise RuntimeError("online store down")
 
     monkeypatch.setattr(lookup_view, "get_feature_vector", unreachable)
-    result = invoke("fv", "get", "view", "--entry", "id=1")
+    result = invoke("fv", "lookup", "view", "--entry", "id=1")
     assert result.exit_code == 1
-    assert "Lookup failed: online store down" in result.output
+    assert (
+        "Could not look up a feature vector of feature view 'view': online store down"
+        in result.output
+    )
 
 
 def test_the_vector_is_printed_without_json(lookup_view):
-    result = invoke("fv", "get", "view", "--entry", "id=1")
+    result = invoke("fv", "lookup", "view", "--entry", "id=1")
     assert result.exit_code == 0, result.output
     assert "[1, 2.5]" in result.stderr
 
@@ -165,7 +168,9 @@ def test_a_view_without_a_query_passes_json_values_unchanged(
     view.query = None
     monkeypatch.setattr(view, "get_feature_vector", lambda **kw: None)
     mock_project.get_feature_store.return_value.get_feature_view.return_value = view
-    result = invoke("fv", "get", "view", "--entry", '{"id": 8, "on": true}', "--json")
+    result = invoke(
+        "fv", "lookup", "view", "--entry", '{"id": 8, "on": true}', "--json"
+    )
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout) == {"entry": {"id": 8, "on": True}, "vector": []}
 
@@ -178,7 +183,7 @@ def test_a_view_without_a_query_passes_json_values_unchanged(
     [
         (
             mock.Mock(side_effect=RuntimeError("boom")),
-            "Feature view 'v' not found: boom",
+            "Could not find feature view 'v': boom",
         ),
         (mock.Mock(return_value=None), "Feature view 'v' not found."),
     ],
@@ -324,13 +329,13 @@ def test_a_transformation_that_takes_no_column_is_attached_as_is(mock_project):
     ("args", "code", "message"),
     [
         (["--feature-group", "txn:x"], 2, "Invalid version in 'txn:x'"),
-        (["--feature-group", "nope:1"], 1, "Base FG 'nope:1' not found."),
-        (["--feature-group", "boom:1"], 1, "Base FG 'boom:1' not found: down"),
+        (["--feature-group", "nope:1"], 1, "Base feature group 'nope:1' not found."),
+        (["--feature-group", "boom:1"], 1, "Could not find base feature group 'boom:1': down"),
         (["--feature-group", "txn", "--join", "users SIDEWAYS id"], 2, "--join"),
-        (["--feature-group", "txn", "--join", "nope INNER id"], 1, "Joined FG 'nope' not found."),
-        (["--feature-group", "txn", "--join", "boom:1 INNER id"], 1, "Joined FG 'boom' not found: down"),
+        (["--feature-group", "txn", "--join", "nope INNER id"], 1, "Joined feature group 'nope' not found."),
+        (["--feature-group", "txn", "--join", "boom:1 INNER id"], 1, "Could not find joined feature group 'boom': down"),
         (["--feature-group", "txn", "--transform", "nocolon"], 2, "must be 'function:column'"),
-        (["--feature-group", "txn", "--transform", "gone:c"], 1, "Transformation 'gone' not found: missing"),
+        (["--feature-group", "txn", "--transform", "gone:c"], 1, "Could not find transformation function 'gone': missing"),
     ],
 )  # fmt: skip
 def test_fv_create_refuses_what_it_cannot_resolve(mock_project, args, code, message):
@@ -392,7 +397,7 @@ def test_fv_deploy_failure_is_a_clean_error(mock_project):
     serving.create_feature_view_predictor.side_effect = RuntimeError("quota")
     result = invoke("fv", "deploy", "view")
     assert result.exit_code == 1
-    assert "Deployment creation failed: quota" in result.output
+    assert "Could not deploy feature view 'view': quota" in result.output
 
 
 # region Read and delete
@@ -403,7 +408,7 @@ def test_fv_read_failure_is_a_clean_error(mock_project):
     view.init_batch_scoring.side_effect = RuntimeError("no training dataset")
     result = invoke("fv", "read", "view")
     assert result.exit_code == 1
-    assert "Batch read failed: no training dataset" in result.output
+    assert "Could not read feature view 'view': no training dataset" in result.output
 
 
 @pytest.fixture

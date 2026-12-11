@@ -246,7 +246,7 @@ def _from_answers(prefetch: _Prefetch, cwd: Path, answers: dict) -> _System:
         )
     if answers.get("llm") == "account":
         raise click.BadParameter(
-            "this factory keeps the agent's LLM key in your account variables, which "
+            "This factory keeps the agent's LLM key in your account variables, which "
             "agents no longer read: clone the current ml-agent factory, whose form "
             "picks a model of the project's LLM gateway",
             param_hint="--answers",
@@ -611,7 +611,7 @@ def _files(system: _System) -> dict:
             ["hops", "files", "upload", str(path), location], check=False
         )
         if done.returncode != 0:
-            raise click.ClickException(f"uploading {path} failed")
+            raise click.ClickException(f"Could not upload {path}")
     return {"name": name, "kind": "file", "location": location, "status": "present"}
 
 

@@ -906,7 +906,7 @@ def test_documents_delete_leaves_a_refused_file_and_fails_when_none_deletes(
 
     assert none.exit_code != 0
     assert sent == [([DOCUMENTS[0]["id"]], True)]
-    assert "no file of sales-ontology to delete" in none.output
+    assert "No file of sales-ontology to delete" in none.output
 
 
 def test_documents_delete_shows_the_apps_refusal_of_a_member_who_is_not_the_owner(

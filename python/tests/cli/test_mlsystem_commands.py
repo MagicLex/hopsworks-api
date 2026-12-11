@@ -107,7 +107,7 @@ def test_an_origin_without_a_work_tree_is_refused(tmp_path, monkeypatch):
         ]
     )
     monkeypatch.setattr(mlsystem.subprocess, "run", run)
-    with pytest.raises(click.ClickException, match="cannot find the Git work tree"):
+    with pytest.raises(click.ClickException, match="Cannot find the Git work tree"):
         mlsystem.code_location(tmp_path)
 
 
@@ -633,7 +633,7 @@ def test_partial_cleanup_needs_the_system_yaml_under_the_lease(
         cli, ["factory", "system", "delete-assets", "7", "--table", "sales_input:1"]
     )
     assert done.exit_code == 1
-    assert "cannot read the system.yaml of sales" in done.output
+    assert "Cannot read the system.yaml of sales" in done.output
     project.get_feature_store.assert_not_called()
 
 
@@ -858,7 +858,7 @@ def test_partial_cleanup_keeps_a_table_a_system_it_cannot_read_may_use(
         + ["--table", "sales_orders:1"],
     )
     assert done.exit_code == 1
-    assert "cannot read the system.yaml of reporting" in done.output
+    assert "Cannot read the system.yaml of reporting" in done.output
     table.delete.assert_not_called()
     project.get_job_api.return_value.get_job.return_value.delete.assert_not_called()
 
@@ -981,7 +981,7 @@ def churn(tmp_path, monkeypatch):
 def test_an_unknown_system_directory(churn):
     done = invoke("factory", "system", "dir", "nope")
     assert done.exit_code == 1
-    assert "no system 'nope'" in done.output
+    assert "No system 'nope'" in done.output
 
 
 def test_write_doc_as_json_returns_the_new_digest(churn, tmp_path):
@@ -1008,19 +1008,19 @@ def test_write_doc_as_json_returns_the_new_digest(churn, tmp_path):
 
 
 def test_lease_show_without_a_lease(churn):
-    done = invoke("factory", "system", "lease", "show", "churn")
+    done = invoke("factory", "system", "lease", "info", "churn")
     assert done.exit_code == 1
-    assert "no build lease" in done.output
+    assert "No build lease" in done.output
 
 
 def test_lease_acquire_and_show_as_json_and_text(churn):
     taken = invoke("--json", "factory", "system", "lease", "acquire", "churn")
     assert taken.exit_code == 0, taken.output
     token = json.loads(taken.stdout)["token"]
-    shown = invoke("--json", "factory", "system", "lease", "show", "churn")
+    shown = invoke("--json", "factory", "system", "lease", "info", "churn")
     assert json.loads(shown.stdout)["token"] == token
     assert json.loads(shown.stdout)["expired"] is False
-    text = invoke("factory", "system", "lease", "show", "churn")
+    text = invoke("factory", "system", "lease", "info", "churn")
     assert f"token: {token}" in text.output
     assert "expired: False" in text.output
 

@@ -192,7 +192,7 @@ def test_info_as_json(job_api, creator, expected):
     ("found", "message"),
     [
         (None, "Job 'ghost' not found."),
-        (RuntimeError("down"), "Job 'ghost' not found: down"),
+        (RuntimeError("down"), "Could not find job 'ghost': down"),
     ],
     ids=["missing", "failing"],
 )
@@ -458,7 +458,7 @@ def test_deploy_reports_a_failing_schedule(job_api):
     job_api.create_job.return_value = job
     result = _invoke("deploy", "ingest", "Resources/ingest.py", "--cron", "0 0")
     assert result.exit_code == 1
-    assert "Schedule failed: invalid cron" in result.output
+    assert "Could not schedule job 'ingest': invalid cron" in result.output
 
 
 def _deployable(job_api) -> None:
@@ -527,7 +527,7 @@ def test_run_reports_a_failure(ingest):
     ingest.run.side_effect = RuntimeError("no quota")
     result = _invoke("run", "ingest")
     assert result.exit_code == 1
-    assert "Run failed: no quota" in result.output
+    assert "Could not run job 'ingest': no quota" in result.output
 
 
 @pytest.mark.parametrize(
@@ -577,7 +577,7 @@ def test_stop_reports_a_failure(ingest):
     ingest.get_executions.return_value = [execution]
     result = _invoke("stop", "ingest")
     assert result.exit_code == 1
-    assert "Stop failed: already done" in result.output
+    assert "Could not stop job 'ingest': already done" in result.output
 
 
 # endregion
@@ -808,7 +808,7 @@ def test_schedule_reports_a_failure(ingest):
     ingest._job_api._schedule_job.side_effect = RuntimeError("invalid cron")
     result = _invoke("schedule", "ingest", "nonsense")
     assert result.exit_code == 1
-    assert "Schedule failed: invalid cron" in result.output
+    assert "Could not schedule job 'ingest': invalid cron" in result.output
 
 
 def _scheduled(job_api) -> Job:
@@ -854,9 +854,11 @@ def test_schedule_info_shows_the_schedule_as_json(job_api):
 
 def test_unschedule_reports_a_failure(ingest):
     ingest.unschedule.side_effect = RuntimeError("not scheduled")
-    result = _invoke("unschedule", "ingest")
+    result = _invoke("unschedule", "ingest", "--yes")
     assert result.exit_code == 1
-    assert "Unschedule failed: not scheduled" in result.output
+    assert (
+        "Could not delete the schedule of job 'ingest': not scheduled" in result.output
+    )
 
 
 # endregion
@@ -883,7 +885,11 @@ def test_delete_in_json_mode_does_not_ask(ingest):
 @pytest.mark.parametrize(
     ("args", "method", "message"),
     [
-        (["delete", "ingest", "--yes"], "delete", "Delete failed: boom"),
+        (
+            ["delete", "ingest", "--yes"],
+            "delete",
+            "Could not delete job 'ingest': boom",
+        ),
         (["tags", "ingest"], "get_tags_metadata", "Could not read tags: boom"),
         (
             ["add-tag", "ingest", "owner", "--value", "data"],

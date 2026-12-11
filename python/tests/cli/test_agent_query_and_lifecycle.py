@@ -90,7 +90,11 @@ def _query(*args: str):
     ("args", "method", "message"),
     [
         (["list"], "get_deployments", "Could not list agents: down"),
-        (["info", "helpdesk"], "get_deployment", "Agent 'helpdesk' not found: down"),
+        (
+            ["info", "helpdesk"],
+            "get_deployment",
+            "Could not find agent 'helpdesk': down",
+        ),
     ],
 )
 def test_a_failing_serving_lookup_is_reported(model_serving, args, method, message):
@@ -106,15 +110,15 @@ def test_a_failing_create_is_reported(model_serving, tmp_path):
     entry.write_text("")
     result = CliRunner().invoke(cli, ["agent", "create", str(entry)])
     assert result.exit_code == 1
-    assert "Agent create failed: no quota" in result.output
+    assert f"Could not create agent '{entry}': no quota" in result.output
 
 
 @pytest.mark.parametrize(
     ("verb", "method", "message"),
     [
-        ("start", "start", "Start failed: boom"),
-        ("stop", "stop", "Stop failed: boom"),
-        ("delete", "delete", "Delete failed: boom"),
+        ("start", "start", "Could not start agent 'helpdesk': boom"),
+        ("stop", "stop", "Could not stop agent 'helpdesk': boom"),
+        ("delete", "delete", "Could not delete agent 'helpdesk': boom"),
     ],
 )
 def test_a_failing_lifecycle_call_is_reported(agent, verb, method, message):
@@ -254,7 +258,7 @@ def test_a_discovery_failure_other_than_not_found_fails_the_query(agent, mock_pr
     )
     result = _query("--data", '{"prompt": "hello"}')
     assert result.exit_code == 1
-    assert "Query failed: Unavailable" in result.output
+    assert "Could not query agent 'helpdesk': Unavailable" in result.output
     assert all(c.args[0] == "GET" for c in transport.agent_request.call_args_list)
 
 
@@ -571,7 +575,7 @@ def test_a_reply_that_is_not_json_fails_a_json_contract(
     )
     result = _query("--data", json.dumps(body))
     assert result.exit_code == 1
-    assert "Query failed: Expecting value" in result.output
+    assert "Could not query agent 'helpdesk': Expecting value" in result.output
 
 
 # endregion
@@ -601,9 +605,17 @@ def test_download_creates_the_directory_and_downloads_into_it(logs, tmp_path):
 @pytest.mark.parametrize(
     ("args", "method", "message"),
     [
-        (["--download"], "download_logs", "Log download failed: gone"),
-        (["--follow"], "tail_logs", "Log follow failed: gone"),
-        ([], "read_logs", "Log fetch failed: gone"),
+        (
+            ["--download"],
+            "download_logs",
+            "Could not download the logs of agent 'helpdesk': gone",
+        ),
+        (
+            ["--follow"],
+            "tail_logs",
+            "Could not follow the logs of agent 'helpdesk': gone",
+        ),
+        ([], "read_logs", "Could not read the logs of agent 'helpdesk': gone"),
     ],
 )
 def test_a_failing_log_read_is_reported(logs, args, method, message):

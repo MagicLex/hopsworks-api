@@ -120,7 +120,7 @@ def test_info_of_a_missing_version_names_it(registry):
     ("found", "message"),
     [
         ([], "Model 'fraud' not found."),
-        (RuntimeError("down"), "Model 'fraud' not found: down"),
+        (RuntimeError("down"), "Could not find model 'fraud': down"),
     ],
     ids=["missing", "failing"],
 )
@@ -213,7 +213,7 @@ def test_register_links_the_latest_feature_view(fs, registry, fraud, artifact):
     ("found", "message"),
     [
         (None, "Feature view 'txns' not found."),
-        (RuntimeError("down"), "Feature view 'txns' not found: down"),
+        (RuntimeError("down"), "Could not find feature view 'txns': down"),
     ],
     ids=["missing", "failing"],
 )
@@ -239,7 +239,7 @@ def test_register_reports_a_failing_save(registry, fraud, artifact):
     fraud.save.side_effect = RuntimeError("disk full")
     result = _register(artifact)
     assert result.exit_code == 1
-    assert "Model register failed: disk full" in result.output
+    assert "Could not register model 'fraud': disk full" in result.output
 
 
 # endregion
@@ -251,13 +251,13 @@ def test_download_reports_a_failure(fraud):
     fraud.download.side_effect = RuntimeError("gone")
     result = CliRunner().invoke(cli, ["model", "download", "fraud"])
     assert result.exit_code == 1
-    assert "Download failed: gone" in result.output
+    assert "Could not download model 'fraud': gone" in result.output
 
 
 @pytest.mark.parametrize(
     ("answer", "exit_code", "deleted"), [("y\n", 0, True), ("n\n", 1, False)]
 )
-def test_delete_asks_for_confirmation(fraud, answer, exit_code, deleted):
+def test_delete_asks_for_confirmation(fraud, tty, answer, exit_code, deleted):
     result = CliRunner().invoke(
         cli, ["model", "delete", "fraud", "--version", "2"], input=answer
     )
@@ -280,7 +280,7 @@ def test_delete_reports_a_failure(fraud):
         cli, ["model", "delete", "fraud", "--version", "2", "--yes"]
     )
     assert result.exit_code == 1
-    assert "Delete failed: in use" in result.output
+    assert "Could not delete model 'fraud': in use" in result.output
 
 
 # endregion

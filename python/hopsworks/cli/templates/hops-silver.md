@@ -54,7 +54,7 @@ Find a skill at `.claude/skills/<name>/` in the repository, else `~/.claude/skil
 
 ### profile
 
-For each source in `sources`: `hops fg info <name> --version <v>`, `hops fg preview <name> --version <v> --n 20`, and Trino queries (`hops trino query`) for the row count, the duplicate rate on each key candidate, null rates, the distinct values of low-cardinality strings, and the range of each timestamp.
+For each source in `sources`: `hops fg info <name> --version <v>`, `hops fg preview <name> --version <v> --limit 20`, and Trino queries (`hops trino query`) for the row count, the duplicate rate on each key candidate, null rates, the distinct values of low-cardinality strings, and the range of each timestamp.
 Set `sources[].arrival_column`: the feature group's `event_time`, else a load timestamp the ingestion wrote; when neither exists, ask (the column to use, or full reprocessing each run for a small table).
 Record the profile in `system.yaml` under each source (`rows`, `key_candidates`, `duplicate_rate`, `nulls`, `notes`).
 
@@ -92,11 +92,11 @@ Fix and rerun until the checks pass; record the counts in `outputs`.
 
 ### schedule
 
-Schedule each job with catch-up (`hops job schedule <slug>-<cadence> "<schedule.cadences.<cadence>.cron>" --start-time <when the backfill started> --catchup --max-catchup-runs <its max_catchup_runs>`), so the windows continue from the backfill and missed ones are replayed.
+Schedule each job with catch-up (`hops job schedule set <slug>-<cadence> "<schedule.cadences.<cadence>.cron>" --start-time <when the backfill started> --catchup --max-catchup-runs <its max_catchup_runs>`), so the windows continue from the backfill and missed ones are replayed.
 The start time is the time that job's backfill run started, not rounded: the first run is the first time the cron fires after it, for the cron interval that ends then, so rows that arrived during the backfill are in it.
 The command prints the next run, which with a start in the past is a missed window being replayed; record the first window, in `outputs.jobs`.
-With `quality.alert_on_failure`, create a failure alert on each job (`hops alert job create <slug>-<cadence> --receiver <receiver> --status failed --severity critical`; `hops alert receiver list` for the receiver, asking which one when there are several, and recording it).
-Tag every silver and rejects feature group `analytics_table` with `{"layer": "silver", "lifecycle": "<layer.lifecycle>"}` (`hops fg add-tag <name> analytics_table --value '...'`).
+With `quality.alert_on_failure`, create a failure alert on each job (`hops job alert create <slug>-<cadence> --receiver <receiver> --status failed --severity critical`; `hops alert receiver list` for the receiver, asking which one when there are several, and recording it).
+Tag every silver and rejects feature group `analytics_table` with `{"layer": "silver", "lifecycle": "<layer.lifecycle>"}` (`hops fg tag add <name> analytics_table --value '...'`).
 
 ### verify
 
@@ -106,7 +106,7 @@ Jobs of different cadences write different tables, so run them at the same time 
 Run `hops factory system status <slug>` and fix anything it flags.
 **Semantic layer.**
 If the dbt project in `dbt/` contains `semantic_models:`, register and test `<layer>_silver` as described in the Semantic layer section of **hops-analytics** `references/gold-marts.md`.
-Record its `id` from `hops --json semantic show <layer>_silver` in `outputs.semantic_project.id`, and `created: true` there when a build of this layer created it with `hops semantic create`.
+Record its `id` from `hops --json semantic info <layer>_silver` in `outputs.semantic_project.id`, and `created: true` there when a build of this layer created it with `hops semantic create`.
 Set `outputs.applied_spec` to the spec just built (`sources` names and versions, `tasks`, `extra_tasks`, `engine`, `schedule`, `layer.lifecycle`, `history`, `deletes`, `schema_changes`, `late_data`, `quality`, `freshness`), set `layer.status: built`, and report the silver tables, the job, its schedule and the checks, in a few lines.
 
 ### apply
