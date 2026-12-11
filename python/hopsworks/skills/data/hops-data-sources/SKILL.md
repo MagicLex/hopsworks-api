@@ -70,11 +70,11 @@ hops datasource preview <rest connector> --endpoint api/websites/<id>/stats --pa
 hops fg ingest website_stats --connector <rest connector> --endpoint api/websites/<id>/stats --param unit=day --primary-key day
 ```
 
-An API that needs a key is a REST data source, read this way: never a job or an app that calls the API itself. `hops datasource create rest <name> --base-url <root> --auth-type API_KEY --api-key - < key.txt` sends the key in an Authorization header; `--api-key-name x-api-key` names the header the API reads it from, and `--api-key-location query` puts it in the query instead. `--auth-type BEARER_TOKEN` sends `Authorization: Bearer <token>`. `--test` sends one GET of the base URL with that auth; a 404 there still proves the host answers and takes the key.
+An API that needs a key is a REST data source, read this way: never a job or an app that calls the API itself. Its key options (`--auth-type`, `--api-key`, `--test`): `hops skills info hops-data-sources references/create.md`.
 
 Preview only the tables the request names; the listing above is the one call that shows the rest. These sources cannot be mounted (`hops fg create-external` refuses a CRM source), so `hops datasource preview` reads a named table's rows here. A named table of a SQL, warehouse or object-store source is mounted instead (Mount a table as an external feature group) and read with `hops fg preview <fg> --limit 20`. A loop of previews over every table reads tables nobody asked about, one call each.
 
-Previews go through `hops datasource preview`, several tables in one call (a CRM, Google Sheets or REST source fetches them with one job; Google Analytics one by one), so the host shows each table. With `--json`, one table prints `{"features": [{"name", "type"}], "preview": [{column: value}, ...]}` and several print that object under each table's name, `{"<table>": {"features": [...], "preview": [...]}}`: the rows are under `preview`. The SDK calls are for a program that needs the rows.
+Previews go through `hops datasource preview`, several tables in one call (a CRM, Google Sheets or REST source fetches them with one job; Google Analytics one by one), so the host shows each table. With `--json`, one table prints `{"features": [{"name", "type"}], "preview": [{column: value}, ...]}` and several print that object under each table's name, `{"<table>": {"features": [...], "preview": [...]}}`: the rows are under `preview`. A table that failed holds `{"error": ..., "cause": ...}` instead, the other tables are still read and the exit code is 1: read each table's `error` before using its columns, and report that table's error and cause. The SDK calls are for a program that needs the rows.
 
 The SDK calls (`get_data`, `get_data_batch`, the `.preview` dict shape, REST endpoints, the cache): `hops skills info hops-data-sources references/preview-sdk.md`.
 
@@ -222,16 +222,8 @@ hops datasource sync eng_wiki --space ENG --space OPS --schedule daily
 hops datasource sync-jobs eng_wiki
 ```
 
-```python
-confluence = fs.get_data_source("eng_wiki").storage_connector
-job = confluence.sync(spaces=["ENG"], include_attachments=False, schedule="daily")
-pages = fs.get_feature_group("eng_wiki_pages", version=1)
-```
+The SDK call, and what a sync copies and removes (the mirror, a run that cannot list a space, the full refresh, what cannot change): `hops skills info hops-data-sources references/confluence-sync.md`.
 
-The copy is a mirror of what the token can read: each run lists every page of the spaces, copies new and changed pages, and removes pages deleted, archived, restricted away from the token or moved out of the spaces.
-A run that cannot list a space fails and removes nothing, so a space the token lost keeps its last copy until it is taken out of the job.
-A label-only or attachment-only change does not change a page's version, so it arrives with the next full fetch, which an incremental run does on its own every 7 days (`--full-refresh-days`, SDK `full_refresh_days`); `--full-load` fetches every page on every run.
-The feature group and attachments path of a sync job cannot change; sync into a new feature group instead.
 Everyone who can read the feature group or the attachments directory reads every page the token could read, whatever page restrictions apply in Confluence, so pick a token limited to the spaces the project may see.
 To search the pages, use **hops-confluence-search**.
 
