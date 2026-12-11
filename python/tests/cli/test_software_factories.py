@@ -2102,7 +2102,8 @@ def test_the_app_skeleton_shows_nothing_of_another_app():
     # getJSON's own fetch only: nothing calls it.
     assert script.count("fetch(") == 1
     assert not re.findall(r"getJSON\(\s*[`\"']", script)
-    assert "<h1" not in page and "aria-busy" in page
+    assert "<h1>App</h1>" in page and 'class="sub"' not in page
+    assert "aria-busy" not in page and 'class="loading"' not in page
 
 
 def _css_rule(css, selector):
@@ -2333,7 +2334,8 @@ def test_the_trino_js_app_queries_on_the_server_and_uses_relative_urls():
         assert not url.startswith(("/", "http")), url
     # Copied as the start of a Node app and served in the Preview before its own page.
     assert not re.findall(r"(?:fetch|getJSON)\(\s*[`\"']", script)
-    assert "<h1" not in page and "aria-busy" in page
+    assert "<h1>App</h1>" in page and 'class="sub"' not in page
+    assert "aria-busy" not in page and 'class="loading"' not in page
 
 
 # endregion

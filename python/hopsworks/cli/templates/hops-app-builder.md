@@ -28,7 +28,7 @@ the **hops** skill's *Project files* rule (in a Hopsable sandbox, `$HOPS_TEMPLAT
 The skeleton is `references/app_skeleton/` next to the SKILL.md whose path the first command
 prints. A new app starts as a copy of it (`cp -r <that folder> apps/<name>`), so the hops-design
 tokens and components (`static/app.css`), the chart theme and the vendored Chart.js are in place
-before the first page is written. The copy serves a blank loading page and no API route, so the
+before the first page is written. The copy serves a blank frame that names the app and no API route, so the
 Preview shows nothing that is not the user's app. `references/app_example/` is a whole app (a churn
 lookup with stats, two charts, a form and a table) to read for the patterns, never to copy.
 The page's head says what the app is, for the browser tab and a shared link: `<title>` and
