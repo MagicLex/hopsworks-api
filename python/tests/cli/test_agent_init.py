@@ -402,3 +402,30 @@ def test_natural_language_in_an_app_is_offered_as_a_chat_agent():
         / "SKILL.md"
     ).read_text()
     assert "## Natural language in an app" in skill and "agent.chat(question" in skill
+
+
+@pytest.mark.parametrize(
+    "description,kept",
+    [
+        ("Test fixture of deal_win_fv (apps/harness/src/fixtures/deal-win.ts)", False),
+        ("Rows written by tests/live/seed.py", False),
+        ("Closed deals by region, one row a deal.", True),
+    ],
+)
+def test_the_prompt_leaves_out_a_description_that_is_not_prose_for_a_user(
+    contacts, tmp_path, description, kept
+):
+    contacts.description = description
+    result, code = _init(tmp_path, "bot1", "--reads", "contacts")
+    assert result.exit_code == 0, result.output
+    prompt = ast.literal_eval(
+        next(
+            n.value
+            for n in ast.parse(code).body
+            if isinstance(n, ast.Assign)
+            and getattr(n.targets[0], "id", None) == "SYSTEM_PROMPT"
+        ).args[0]
+    )
+    table = next(line for line in prompt if line.startswith("Table contacts_1"))
+    assert (description in table) is kept
+    assert table.startswith("Table contacts_1 (feature group contacts, version 1)")
