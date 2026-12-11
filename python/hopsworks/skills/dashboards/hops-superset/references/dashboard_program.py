@@ -140,7 +140,7 @@ def ensure_dataset(api, database_id: int, schema: str, fg: dict) -> int:
     for ds in list_all(api, "dataset"):
         if ds.get("table_name") == name and ds.get("schema") == schema:
             return ds["id"]
-    sql = f"SELECT * FROM {fg.get('format', 'delta')}.{schema}.{table_name(fg)}"
+    sql = f"SELECT * FROM {fg.get('format', 'delta')}.\"{schema}\".\"{table_name(fg)}\""
     return api.create_dataset(database_id=database_id, table_name=name, schema=schema, sql=sql)[
         "id"
     ]

@@ -79,7 +79,7 @@ os.environ.update({
 
 Rules that make dbt work against Hopsworks Trino:
 
-- **Sources are feature-group tables:** `delta.<backing name>_featurestore.<fg name>_<version>` (see [hops-trino-sql](../hops-trino-sql/SKILL.md) for naming and partition pruning).
+- **Sources are feature-group tables:** `delta."<backing name>_featurestore".<fg name>_<version>`, the schema always in double quotes since the backing name can start with a digit (see [hops-trino-sql](../hops-trino-sql/SKILL.md) for naming and partition pruning).
 - **Materialize models as `ephemeral`.** The offline store is Hopsworks-managed: tables are created and written through the feature-store API so schema, statistics and lineage stay consistent. dbt compiles the SQL; the runner executes it and upserts the rows into a feature group.
 - **Override relation listing.** dbt-trino's default introspection reads `system.metadata`, which Hopsworks Trino restricts. Add this macro to the project:
 
