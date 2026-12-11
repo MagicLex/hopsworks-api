@@ -5,14 +5,15 @@ Part of **hops-app**: read when the app reads feature groups, a model or a deplo
 ## The default read path
 
 An app reads its feature groups through Trino with the SDK's connection, one bounded query per
-request, as the skeleton's `_connection()` does:
+request, as the skeleton's `_connection()` does. It logs in once, through the skeleton's
+`project()`, and never calls `hopsworks.login()` in a route:
 
 ```python
-project = hopsworks.login()
+current = project()  # the skeleton's locked login
 verify = os.environ.get("HOPSWORKS_HOSTNAME_VERIFICATION", "true").lower() != "false"
-conn = project.get_trino_api().connect(
+conn = current.get_trino_api().connect(
     catalog="delta",  # hudi or iceberg for a feature group in that format
-    schema=f"{getattr(project, 'backing_name', project.name).lower()}_featurestore",
+    schema=f"{getattr(current, 'backing_name', current.name).lower()}_featurestore",
     verify=verify,  # off only where the client turns it off (a laptop, a build sandbox)
 )
 ```
@@ -34,7 +35,7 @@ three things are app-specific:
 - **An app over a batch ML system** reads the prediction feature group the batch job writes and
   never calls a deployment, because a batch system has none; a what-if score uses the embedded
   model above.
-- **Calling a deployment** (real-time systems only): check `deployment.is_running()` before `predict`, and surface a message rather than blocking ([frameworks.md](frameworks.md), Streamlit caching and cold start).
+- **Calling a deployment** (real-time systems only): `deployment("<name>").predict(...)` with the skeleton's `deployment()`, which answers 503 while the deployment starts; the page retries and shows `Starting…` ([frameworks.md](frameworks.md), Streamlit caching and cold start).
 - **App state and SQL over the online store:** the pod gets `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_DB`, `MYSQL_USER` and `MYSQL_PASSWORD_SECRET_NAME` for the project's online feature store database (created on demand at start). Create and alter app tables with `app.create_table()` and `app.alter_table()` (the app's own user cannot run `CREATE` or `ALTER TABLE`), on disk in RonDB by default or in memory with `in_memory=True` (Hopsworks 5.3 or later) for a small operational table, and read online feature group tables (`<fg>_<version>`) by primary key. Connection helpers for Python, SQL and Node.js, table registration, and RonDB table rules: **hops-app-db**.
 
 ## Reading Trino from a JavaScript app

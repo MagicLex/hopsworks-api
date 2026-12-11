@@ -5,7 +5,7 @@ Part of **hops-app**: the contract **hops-app-builder** follows, read for every 
 `/hops app` turns a description in natural language into a running app from
 [references/app_skeleton/](app_skeleton/), a blank frame that names the app (`app.py` with `/health`, the page and
 the Trino helpers; `static/` with the look, the chart theme, Chart.js, and marked and DOMPurify
-for an agent's reply). `static/chart-theme.js`
+for an agent's reply). `static/hops.js`, `static/chart-theme.js`
 and `static/vendor/` are the skeleton's own files: an app never edits them, and before an existing
 app is changed they are replaced with the skeleton's current copy. A worked app to read is
 [references/app_example/](app_example/):
@@ -24,6 +24,11 @@ app is changed they are replaced with the skeleton's current copy. A worked app 
 - **Look.** The skeleton's `app.css` carries the Hopsworks tokens; extend it,
   following [hops-design](../../hops-design/SKILL.md) (flat surfaces, records in
   tables or lists, stats in one row, no shadows, light theme only).
+- **Starting is not an error.** Every route reaches Hopsworks through `project()` (one locked
+  login with retries, never reset) and `deployment()`; a read that fails is a 503 from
+  `unavailable()` with words for the user, and the exception goes to the log only. The page
+  loads through `static/hops.js` (`load`, `getJSON`, `postJSON`), the skeleton's file: skeleton
+  lines, retries while the band says `Starting…`, then a short error with Retry.
 - **Nothing moves on interaction.** A list or panel that reloads (a filter, a
   selection) keeps its current content, dimmed with `aria-busy`, until the new
   content replaces it; placeholders only on the first load. The skeleton's
