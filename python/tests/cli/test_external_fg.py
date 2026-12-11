@@ -1058,3 +1058,80 @@ def test_the_cast_of_the_online_copy_keeps_its_hsfs_name_and_arguments():
         "dataset",
         "feature_group",
     ]
+
+
+def _previewing(fs, *names, raises=None):
+    from hsfs.core.data_source_data import DataSourceData
+
+    connector = fs.get_data_source.return_value.storage_connector
+    if raises is not None:
+        connector.get_data.side_effect = raises
+    else:
+        connector.get_data.return_value = DataSourceData(
+            features=[{"name": n, "type": "string"} for n in names]
+        )
+    return connector
+
+
+def _incremental(cursor):
+    return _ingest_args("--strategy", "incremental-timestamp", "--cursor", cursor)
+
+
+def test_ingest_refuses_a_cursor_the_source_does_not_return(mock_project):
+    fs = _ingest_project(mock_project)
+    _previewing(fs, "journey_id", "stop_area_id", "expected")
+    result = CliRunner().invoke(cli, _incremental("polled_at"))
+    assert result.exit_code == 2
+    output = " ".join(result.output.split())
+    assert "--cursor polled_at is not a field the source returns" in output
+    assert "(fields: journey_id, stop_area_id, expected)" in output
+    assert "use --strategy append" in output
+    fs.create_feature_group.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "fields, cursor",
+    [
+        (["id", "updated_at"], "updated_at"),
+        (["id", "updatedAt"], "updatedAt"),
+        (["id", "updated_at"], "updatedAt"),
+        (["id", "meta__updated_at", "meta"], "meta.updated_at"),
+    ],
+)
+def test_ingest_saves_a_cursor_the_source_returns_after_one_preview(
+    mock_project, fields, cursor
+):
+    fs = _ingest_project(mock_project)
+    connector = _previewing(fs, *fields)
+    order = mock.Mock()
+    order.attach_mock(connector.get_data, "preview")
+    order.attach_mock(fs.create_feature_group, "create")
+    result = CliRunner().invoke(cli, _incremental(cursor))
+    assert result.exit_code == 0, result.output
+    # One read before the save; the save's own read is served from the backend's cache.
+    assert [c[0] for c in order.mock_calls if c[0] in ("preview", "create")] == [
+        "preview",
+        "create",
+    ]
+
+
+@pytest.mark.parametrize("raises", [None, RuntimeError("schema fetch failed")])
+def test_ingest_leaves_an_empty_or_failed_preview_to_the_save(mock_project, raises):
+    fs = _ingest_project(mock_project)
+    _previewing(fs, raises=raises)
+    result = CliRunner().invoke(cli, _incremental("polled_at"))
+    assert result.exit_code == 0, result.output
+    fs.create_feature_group.assert_called_once()
+
+
+@pytest.mark.parametrize("strategy", [[], ["--strategy", "append"]])
+def test_ingest_without_a_cursor_reads_no_preview(mock_project, strategy):
+    fs = _ingest_project(mock_project)
+    _saved_job_config(
+        mock_project,
+        {"loadingStrategy": "FULL_LOAD", "fullLoadConfig": {"append": True}},
+    )
+    connector = _previewing(fs, "id")
+    result = CliRunner().invoke(cli, _ingest_args(*strategy))
+    assert result.exit_code == 0, result.output
+    connector.get_data.assert_not_called()
