@@ -23,6 +23,7 @@ import os
 import posixpath
 import shutil
 import time
+import uuid
 from concurrent.futures import ThreadPoolExecutor, wait
 from typing import TYPE_CHECKING, Literal
 
@@ -77,10 +78,13 @@ class DatasetApi:
     DEFAULT_UPLOAD_MAX_CHUNK_RETRIES = 1
 
     DEFAULT_DOWNLOAD_FLOW_CHUNK_SIZE = 1024 * 1024
-    FLOW_PERMANENT_ERRORS = [404, 413, 415, 500, 501]
+    FLOW_PERMANENT_ERRORS = [404, 412, 413, 415, 500, 501]
 
     # Backend error code for DatasetErrorCode.UPLOAD_DISK_SPACE_ERROR (110000 + 55)
     DATASET_ERROR_CODE_UPLOAD_DISK_SPACE = 110055
+
+    # Backend error code for DatasetErrorCode.PROJECT_STORAGE_QUOTA_EXCEEDED (110000 + 59)
+    DATASET_ERROR_CODE_PROJECT_STORAGE_QUOTA = 110059
 
     # Backend error code for DatasetErrorCode.UPLOAD_NOT_ALLOWED (110000 + 56)
     DATASET_ERROR_CODE_UPLOAD_NOT_ALLOWED = 110056
@@ -411,6 +415,16 @@ class DatasetApi:
             else:
                 self._log.info("Upload finished")
 
+        # An older server answers 200 when HopsFS refused the bytes at the quota edge, leaving an empty file.
+        if file_size > 0:
+            remote_path = upload_path + "/" + file_name
+            stored_size = int(self._get(remote_path)["attributes"]["size"])
+            if stored_size != file_size:
+                raise DatasetException(
+                    f"Upload failed: {remote_path} holds {stored_size} of {file_size} bytes. "
+                    "The project's storage quota may be reached."
+                )
+
     def _upload_chunk(
         self,
         base_params,
@@ -439,6 +453,14 @@ class DatasetApi:
                     or chunk.retries > max_chunk_retries
                 ):
                     chunk.status = "failed"
+                    if (
+                        re.error_code
+                        == DatasetApi.DATASET_ERROR_CODE_PROJECT_STORAGE_QUOTA
+                    ):
+                        raise DatasetException(
+                            re.user_message
+                            or "Upload failed: the project's storage quota is reached."
+                        ) from re
                     if re.error_code == DatasetApi.DATASET_ERROR_CODE_UPLOAD_DISK_SPACE:
                         raise DatasetException(
                             "Upload failed: HopsFS storage is full. "
@@ -462,11 +484,13 @@ class DatasetApi:
             pbar.update(query_params["flowCurrentChunkSize"])
 
     def _get_flow_base_params(self, file_name, num_chunks, size, chunk_size):
+        # The uuid is per call, so every chunk of one attempt shares it and a retry cannot
+        # join the flow of an aborted attempt.
         return {
             "templateId": -1,
             "flowChunkSize": chunk_size,
             "flowTotalSize": size,
-            "flowIdentifier": str(size) + "_" + file_name,
+            "flowIdentifier": f"{size}_{file_name}_{uuid.uuid4().hex}",
             "flowFilename": file_name,
             "flowRelativePath": file_name,
             "flowTotalChunks": num_chunks,

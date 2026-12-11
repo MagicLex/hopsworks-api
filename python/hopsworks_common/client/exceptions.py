@@ -108,6 +108,12 @@ class MissingSnapshotError(FeatureStoreException):
     MARKER = "HOPSWORKS_MISSING_SNAPSHOT: "
 
 
+@public("hopsworks.client.exceptions.OnlineIngestionException")
+@also_available_as("hsml.client.exceptions.OnlineIngestionException")
+class OnlineIngestionException(FeatureStoreException):
+    """Online ingestion cannot complete, e.g. the project's online storage quota is reached."""
+
+
 @public("hopsworks.client.exceptions.TransformationFunctionException")
 @also_available_as("hsml.client.exceptions.TransformationFunctionException")
 class TransformationFunctionException(Exception):
