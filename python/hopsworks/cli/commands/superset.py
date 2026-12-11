@@ -193,7 +193,7 @@ def superset_chart_info(ctx: click.Context, chart_id: int) -> None:
     help="Superset dataset ID.",
 )
 @click.option("--params", required=True, help="JSON-string of viz parameters.")
-@click.option("--description", default="", help="Free-form description.")
+@click.option("--description", help="Free-form description.")
 @click.pass_context
 def superset_chart_create(
     ctx: click.Context,
@@ -201,7 +201,7 @@ def superset_chart_create(
     viz_type: str,
     datasource_id: int,
     params: str,
-    description: str,
+    description: str | None,
 ) -> None:
     """Create a Superset chart (slice).
 
