@@ -41,6 +41,8 @@ the sandbox may run a newer one, and an argument that works here can fail there.
 3. **Backfill here.** The program reads its window from `HOPS_START_TIME` and `HOPS_END_TIME`
    (ISO 8601, UTC) and writes into the group; run it once over the backfill window:
    `HOPS_START_TIME=<from> HOPS_END_TIME=<to> python features/<name>/pipeline.py`.
+   A source read as it is now (a live API, no history) is a snapshot: write every row it returns
+   with the read time as event time, unfiltered; a scheduled run reads after the window ends.
 4. **Schedule, only when `schedule` is given.** The same program, as a job:
 
    ```bash
