@@ -3226,6 +3226,7 @@ class FeatureView:
         n_processes: int | None = None,
         tags: tag.Tag | dict[str, Any] | list[tag.Tag | dict[str, Any]] | None = None,
         spine_df: SpineDataFrameTypes | None = None,
+        seed: int | None = None,
         **kwargs,
     ) -> tuple[
         TrainingDatasetDataFrameTypes,
@@ -3353,6 +3354,8 @@ class FeatureView:
                 recreating that version later requires the same `spine_df` again.
                 Cannot be combined with `spine`.
                 Accepts a pandas or polars DataFrame, a list of dicts, or, under the Spark engine, a Spark DataFrame.
+            seed: Optionally, define a seed to create the random splits with, in order
+                to guarantee reproducibility, defaults to `None`.
 
         Returns:
             (X, y): Tuple of dataframe of features and labels. If there are no labels, y returns `None`.
@@ -3376,6 +3379,7 @@ class FeatureView:
             extra_filter=extra_filter,
             lookback=Lookback.from_user_input(lookback),
             tags=normalized_tags,
+            seed=seed,
         )
         td, df = self._feature_view_engine._get_training_data(
             self,
