@@ -285,7 +285,7 @@ def test_deploy_reports_the_job_or_its_run(job_api):
     assert deployed.exit_code == 0, deployed.output
     run = _invoke("deploy", "ingest", "Resources/ingest.py", "--run")
     assert run.exit_code == 0, run.output
-    assert "Started ingest (execution #9, state=FINISHED)" in run.output
+    assert "ingest started: execution #9, FINISHED" in run.output
 
 
 def test_deploy_reports_the_job_or_its_run_as_json(job_api):
