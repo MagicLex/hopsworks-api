@@ -448,7 +448,10 @@ def current_ranking(
 
 
 # PROJECT_COMPUTE_BUSY of the Project, Job, Service, Serving and Kube families: the project's compute quota is held by another start or an ending workload. Not the platform class at capacity.
-_QUOTA_BUSY_CODES = frozenset({"150138", "130106", "100087", "240080", "510032"})
+# Job, Service and Serving have two codes each, before and after upstream took the first (130106, 100087, 240080); upstream's errors on those are never a 429, the only status read here.
+_QUOTA_BUSY_CODES = frozenset(
+    {"150138", "130106", "130125", "100087", "100092", "240080", "240118", "510032"}
+)
 
 
 def _job_name(name: str) -> str:
