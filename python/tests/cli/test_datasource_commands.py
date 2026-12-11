@@ -1121,9 +1121,17 @@ def test_create_posts_the_body(fs, send):
 @pytest.mark.parametrize(
     ("response", "exit_code", "message"),
     [
-        (RuntimeError("unreachable"), 1, "Connection test failed: unreachable"),
-        ("not a dict", 1, "Connection test failed: no output"),
-        ({"statusCode": 200}, 0, "Connection to src works\n"),
+        (
+            RuntimeError("unreachable"),
+            1,
+            "Could not connect to data source 'src': unreachable",
+        ),
+        ("not a dict", 1, "Could not connect to data source 'src': no output"),
+        (
+            {"statusCode": 200},
+            0,
+            "Connection to src works. Nothing was created: run the same command without --test to create it.\n",
+        ),
     ],
 )
 def test_test_connection_outcomes(fs, send, response, exit_code, message):
