@@ -71,6 +71,10 @@ finding is about, and `plugins.hopsLabels.format` for its value labels. `labelHe
 config heads the label column of the numbers table. Bars below 600px wide turn horizontal and
 a pie turns into bars on their own (`hopsNarrow`).
 
+A map (Leaflet, MapLibre, Mapbox, OpenLayers, Google Maps) keeps its library's controls, tiles and
+attribution in the library's own styles: the look checks the map's box and never reports what the
+library draws inside it, so leave those styles as they are.
+
 ## Components
 
 These are primitives. None of them is a page frame: the page's layout is composed for what the

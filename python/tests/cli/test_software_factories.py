@@ -3381,3 +3381,8 @@ def test_a_dashboard_over_external_groups_is_an_app_with_no_kind_question():
     # Superset, and Superset cannot chart a group with no SQL table.
     text = " ".join((TEMPLATES / "hops-piece-dashboard.md").read_text(encoding="utf-8").split())
     assert "or every group it reads is external (no SQL table, so Superset cannot chart it: an app, said in one line)" in text
+
+
+def test_look_md_says_a_map_keeps_its_library_styles():
+    text = " ".join((APP.parent / "look.md").read_text(encoding="utf-8").split())
+    assert "never reports what the library draws inside it" in text
