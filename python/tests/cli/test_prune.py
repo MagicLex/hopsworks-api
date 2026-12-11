@@ -66,6 +66,7 @@ class Project:
         self.models, self.views, self.groups = {}, {}, {}
         self.envs = {}
         self.view_creators = {}
+        self.shared_groups = set()
         self.jupyter_env = "python-feature-pipeline"
 
     def get_environment_api(self):
@@ -102,17 +103,36 @@ class Project:
         return NS(get_model=lambda name, version: self.models.get((name, version)))
 
     def get_feature_store(self):
+        def get_group(name, version):
+            # As the SDK does: the project's own store, else a raise naming a shared store that holds the name.
+            if (name, version) in self.groups:
+                return self.groups[(name, version)]
+            if (name, version) in self.shared_groups:
+                raise RuntimeError(
+                    f"Feature group `{name}` (version {version}) is not in feature store "
+                    "`demo_featurestore`, but exists in shared store `samples_featurestore`."
+                )
+            return None
+
+        def own(fs_id, name, version):
+            assert fs_id == 67
+            return self.groups.get((name, version))
+
+        def by_id(fs_id, group_id):
+            assert fs_id == 67
+            return next((g for g in self.groups.values() if g.id == group_id), None)
+
         return NS(
+            id=67,
             get_feature_view=lambda name, version: self.views.get((name, version)),
-            get_feature_group=lambda name, version: self.groups.get((name, version)),
+            get_feature_group=get_group,
+            _feature_group_api=NS(_get=own, _get_by_id=by_id),
         )
 
     # Builders.
     def app(self, name, creator=ME, **f):
         f = {"agent_deployment_id": None, **f}
-        self.apps[name] = Item(
-            self.apps, name, name=name, _creator=creator.username, **f
-        )
+        self.apps[name] = Item(self.apps, name, name=name, _creator=creator.email, **f)
         return self.apps[name]
 
     def deployment(self, name, creator=ME, **f):
@@ -174,6 +194,7 @@ class Project:
 
     def group(self, name, version, creator=ME, views=(), derived=(), configs=None, **f):
         f = {
+            "id": 100 + len(self.groups),
             "get_feature_monitoring_configs": lambda name=None: (configs or {}).get(
                 name
             ),
@@ -240,6 +261,20 @@ def test_a_versioned_kind_without_its_version_is_a_usage_error(project, flag, va
     assert result.exit_code == 2
     assert "NAME:VERSION" in result.output
     assert ("churn", 1) in project.models
+
+
+@pytest.mark.parametrize("flag", ["--model", "--fv", "--fg"])
+@pytest.mark.parametrize("version", ["0", "00"])
+def test_a_version_below_1_is_a_usage_error_and_deletes_nothing(project, flag, version):
+    # Hopsworks reads version 0 as no version and answers the first version listed.
+    project.model("churn", 1)
+    project.group("churn", 1)
+    project.view("churn", 1)
+    result = run(flag, f"churn:{version}", "--yes")
+    assert result.exit_code == 2, result.output
+    assert "a version is 1 or more" in result.output
+    assert ("churn", 1) in project.models
+    assert ("churn", 1) in project.groups and ("churn", 1) in project.views
 
 
 def test_no_asset_named_is_a_usage_error(project):
@@ -349,6 +384,16 @@ def test_every_kind_keeps_what_another_member_created(project, kind):
     assert item.calls == []
 
 
+def test_the_callers_app_is_matched_by_email(project):
+    # Hopsworks names an app's creator by email; a username compare kept every app.
+    app = project.app("dash")
+    result = run("--app", "dash", "--yes")
+    assert result.exit_code == 0, result.output
+    assert "kept app dash" not in result.output
+    assert app.calls == ["stop", ("delete", None)]
+    assert not project.apps
+
+
 def test_an_asset_without_a_creator_is_kept(project):
     item = project.model("churn", 1)
     item.user = None
@@ -441,6 +486,31 @@ def test_an_asset_still_listed_after_its_delete_fails_the_step(project):
     assert result.exit_code == 1
     assert "deleted, but Hopsworks still lists it after" in result.output
     assert "Still listed in Hopsworks: none" not in result.output
+
+
+def test_a_deleted_group_whose_name_is_in_a_shared_store_reads_as_gone(project):
+    # A read by name after the delete finds the shared store's group of that name and raises; the read is by id.
+    project.group("accounts", 1)
+    project.group("deals", 1)
+    project.shared_groups.add(("accounts", 1))
+    result = run("--fg", "accounts:1", "--fg", "deals:1", "--yes")
+    assert result.exit_code == 0, result.output
+    assert (
+        "feature group accounts v1: deleted: Hopsworks no longer lists it"
+        in result.output
+    )
+    assert (
+        "feature group deals v1: deleted: Hopsworks no longer lists it" in result.output
+    )
+    assert "Still listed in Hopsworks: none" in result.output
+    assert not project.groups
+
+
+def test_a_group_only_in_a_shared_store_is_not_found(project):
+    project.shared_groups.add(("accounts", 1))
+    result = run("--fg", "accounts:1", "--yes")
+    assert result.exit_code == 3, result.output
+    assert "not found: feature group accounts v1" in result.output
 
 
 def test_a_views_own_logging_job_goes_with_it_and_scheduled_jobs_are_named(project):
