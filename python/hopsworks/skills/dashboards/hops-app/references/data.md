@@ -103,6 +103,7 @@ words when it fails:
 | Function | Reads | SDK call |
 |---|---|---|
 | `rows(group, version, query)` | an external feature group (a source read in place: a database, files, Google Analytics), which has no Trino table | `fg.read(limit=100_001)` through the Query Service, kept 10 min per group (the Query Service serves one read at a time per replica) |
+| `online(group, version, query)` | the online rows of a live group (hops-fg `references/live.md`), the same parts as `rows` | `fg.read(online=True)`, kept 2 s per group: every tab shares one read; a group past 10,000 online rows is refused |
 | `vector(view, entry, version)` | one row of a feature view's online features, as an object | `fv.get_feature_vector(entry)` |
 | `predict(deployment, inputs)` | a deployment's predictions | `deployment.predict(inputs=...)` |
 | `chat(agent, text, conversationId)` | an agent deployment's reply, `{ text, conversation_id }` | `agent.chat(...)` |

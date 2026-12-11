@@ -47,6 +47,7 @@ Before creating a feature group, clarify these decisions with the user:
    - **Offline only** (`online_enabled=False`, `stream=False`): writes directly to Delta Lake. Best for batch training data, historical analytics, large-volume cold storage.
    - **Online + offline** (`online_enabled=True`, `stream=True`): writes go to Kafka → RonDB (online), then a Spark materialization job copies to Delta (offline). Required for low-latency serving, real-time feature lookups, and feature views with `get_feature_vector()`.
    - Default to offline unless the user needs online serving.
+   - **Live data** (live, real-time or streaming, a view that moves, values seconds old from an API): an online group a Python job keeps writing, as `hops skills info hops-fg references/live.md` says. `hops fg ingest` is a batch copy and never writes online.
    - An existing offline group that must serve goes online in place with
      `hops fg update <name> --version <v> --online`: Hopsworks enables it on a managed or external
      group and the command copies the offline rows, cast to the group's types; rows it cannot

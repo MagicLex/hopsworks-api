@@ -7,10 +7,9 @@ model: haiku
 You are running `/hops` with arguments: `$ARGUMENTS`
 
 This command runs on a fast model for menus and questions only. You never write code, a
-dashboard program, an app or `system.yaml` here: the building goes to a sub-agent on a stronger
-model, and an ML system is built by `/hops-build` after the `/hops-ml` interview.
+dashboard program, an app or `system.yaml` here: the building goes to a sub-agent, and an ML system is built by `/hops-build` after the `/hops-ml` interview.
 
-Already known, no need to look again:
+Already known:
 - ML systems in this directory: !`ls -d */system.yaml 2>/dev/null | head -5 || true`
 - Where this runs: !`test -n "$HOPSFS_USER_HOME_DIR" && echo "Hopsworks terminal, home $HOPSFS_USER_HOME_DIR" || echo "external client, repository $(pwd)"`
 
@@ -144,8 +143,8 @@ is the whole dispatch:
    per key of the label table: its primary key is that key plus another column (`customer_id,week`),
    or it has its own key and carries that key as a column (`ticket_id` with `customer_id`). The
    features piece turns each such table into one row per key (counts, averages, last values, a
-   trend); the model piece then trains on a view joining the label table to it. A deployment of a model the project lacks runs: the model piece (its builder makes the training dataset), then the deployment piece, whose builder stops on each offline feature group the view reads for the online ask below; `hops model list` shows what models exist. "Serve",
-   "deploy" (a model), "real-time", "an endpoint" or "an API for predictions" is the deployment piece; "score daily"
+   trend); the model piece then trains on a view joining the label table to it. A deployment of a model the project lacks runs: the model piece (its builder makes the training dataset), then the deployment piece, whose builder stops on each offline feature group the view reads for the online ask below. "Serve",
+   "deploy" (a model), real-time predictions, "an endpoint" or "an API for predictions" is the deployment piece. Live, real-time or streaming data from a feed (a view that moves) is the table piece with `live: yes`, never a scheduled ingest. "Score daily"
    or "in batch" is inference. "Score", "rank" or "the chance of" an outcome over connected data
    (a CRM, a database, a feature group), with no model named, an app that shows them included, is
    not a piece: ask with `AskUserQuestion` how to score, in this order: **Kumo-Relational
@@ -178,7 +177,6 @@ is the whole dispatch:
    asked (an Auto mode answer takes a marked option at once).
    A deployment or a schedule the request did not name is offered unmarked; an app is not offered.
 
-Ask only what the request leaves open, in one `AskUserQuestion` call.
 
 Every builder prompt ends with `where: <Hopsworks terminal | external client>`; a question to
 the user never does.
@@ -203,7 +201,7 @@ columns fit the request equally.
 
 | Builder | Prompt |
 | --- | --- |
-| hops-data-builder | `name`, `rows` (10000 unless the user said), `columns` (name and type, one per line), `story` (what the question should find), `source` (`synthetic` or a data source); for a mount of a data source's table, only `name`, `source` and the table; for an ingest (the table row says when), also `ingest: yes`, `primary_key` and `event_time` |
+| hops-data-builder | `name`, `live` (`yes`: live data), `rows` (10000 unless the user said), `columns` (name and type, one per line), `story` (what the question should find), `source` (`synthetic` or a data source); for a mount of a data source's table, only `name`, `source` and the table; for an ingest (the table row says when), also `ingest: yes`, `primary_key` and `event_time` |
 | hops-features-builder | `name`, `sources` (feature groups or a data source), `features` (name, meaning, type), `grain` (the key and the event time), `schedule` (a Quartz cron: daily `0 0 0 * * ?`, hourly `0 0 * * * ?`; or none), `existing` (`yes` for a refresh of a group the user confirmed: the job is then `<name>-refresh` and `features` is none; else `no`) |
 | hops-model-builder | `name`, `feature_view` (name:version, or the feature groups and the label to make one), `label`, `task` (classification, regression), `candidates` (what the user named, else as the model rules above say), `metric`, `job` (`yes` when the user asks for a pipeline, a job or a schedule, else `no`), `training_dataset` (the version a training dataset piece of this turn made, or none) |
 | hops-infer-builder | `name`, `model` (name:version, or the best by a metric), `feature_view` (name:version), `population` (the entities to score, such as open deals, and the feature group that lists them), `schedule` |
