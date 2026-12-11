@@ -1760,13 +1760,15 @@ def _schema_env_vars() -> tuple[str, ...]:
     "script_file",
     help="New predictor script: a local file (uploaded to HopsFS) or an existing "
     "HopsFS path. A deployment on the default predictor moves to this script and "
-    "drops that predictor's request schema, as `create --script` makes none.",
+    "drops that predictor's request schema and the variables it set (SERVING_SCHEMA_ID, SERVING_SCHEMA_ENFORCER, SERVING_FEATURE_VIEW_NAME, SERVING_FEATURE_VIEW_VERSION and SERVING_TRAINING_DATASET_VERSION), "
+    "as `create --script` makes none.",
 )
 @click.option(
     "--no-schema",
     "no_schema",
     is_flag=True,
-    help="Drop the request schema, so requests reach the predictor unchecked.",
+    help="Drop the request schema and the variables it set (SERVING_SCHEMA_ID, SERVING_SCHEMA_ENFORCER, SERVING_FEATURE_VIEW_NAME, SERVING_FEATURE_VIEW_VERSION and SERVING_TRAINING_DATASET_VERSION), so "
+    "requests reach the predictor unchecked.",
 )
 @click.option(
     "--model-version",
@@ -1831,9 +1833,10 @@ def deployment_update(
     `hops deployment start NAME`. Hopsworks refuses a version that does not
     fit in the project's quota; the refusal is passed on.
 
-    With --json: {name, result, accepted, write, phase, changes, before,
-    after, http_status, error}. changes maps each changed field to
-    [before, after]. result is unchanged, applied, refused, not_ready or
+    With --json: {name, result, accepted, write, phase, changes,
+    removed_env_vars, before, after, http_status, error}. changes maps each
+    changed field to [before, after]; removed_env_vars names the schema
+    variables a dropped schema takes out. result is unchanged, applied, refused, not_ready or
     unknown, as for set-env.
 
     \f
@@ -1890,6 +1893,7 @@ def deployment_update(
         "write": "not_sent",
         "phase": "login",
         "changes": {},
+        "removed_env_vars": [],
         "before": None,
         "after": None,
         "http_status": None,
@@ -1907,6 +1911,9 @@ def deployment_update(
     drop_schema = no_schema or bool(script_file and current["default_predictor"])
     if drop_schema:
         target["schema_id"] = None
+        result["removed_env_vars"] = [
+            k for k in _schema_env_vars() if k in (deployment.env_vars or {})
+        ]
     if environment is not None:
         target["environment"] = environment
     for key, value in (
@@ -2076,6 +2083,8 @@ def deployment_update(
         )
     else:
         text = _unknown_words(name, result)
+    if result["result"] in ("applied", "not_ready") and result["removed_env_vars"]:
+        text += f" Removed {', '.join(result['removed_env_vars'])}."
     _finish(ctx, result, text)
 
 
