@@ -466,3 +466,298 @@ def test_a_requested_stack_takes_the_four_checked_tokens_and_folds_the_rest():
         in text
     )
     assert "the rest are one `Other` in `chart context`" in text
+
+
+# Loads Chart.js and the theme, then prepares a line over time with `hopsChart.timed` (what
+# `draw` runs for a config with `time`) and reads its axis, ticks, numbers table and end label.
+_TIMED = """
+global.window = global; global.self = global;
+window.matchMedia = () => ({ matches: false, addEventListener() {} });
+const tokens = JSON.parse(process.argv[3]);
+const cell = () => ({ textContent: "", className: "" });
+const rows = [];
+const row = () => { const cells = []; rows.push(cells); return { insertCell: () => { const c = cell(); cells.push(c); return c; } }; };
+global.document = { documentElement: {}, createElement: (tag) => tag === "table"
+  ? { createTHead: () => ({ insertRow: () => ({ append() {} }) }), createTBody: () => ({ insertRow: row }) }
+  : cell() };
+window.getComputedStyle = () => ({ getPropertyValue: (name) => tokens[name] ?? "" });
+const Chart = require(process.argv[1]);
+window.Chart = Chart;
+require(process.argv[2]);
+const spec = JSON.parse(process.argv[4]);
+const config = { type: "line", time: spec.time, data: { datasets: [{ data: spec.points }] }, options: spec.options };
+const drawn = hopsChart.timed(config);
+const x = config.options.scales.x;
+const ticks = spec.axes.map(([min, max, width]) => {
+  const scale = { min: min ?? x.min, max: max ?? x.max, width };
+  x.afterBuildTicks(scale);
+  return scale.ticks.map((t) => x.ticks.callback.call(scale, t.value));
+});
+const dataset = config.data.datasets[0];
+const chart = { hopsTime: drawn, data: config.data, options: { plugins: {} }, ctx: { save() {}, restore() {},
+  measureText: (t) => ({ width: 6 * t.length }), fillText: (text) => labels.push(text) },
+  getDatasetMeta: () => ({ type: "line", hidden: false, data: dataset.data.map(() => ({ x: 10, y: 10 })) }) };
+const labels = [];
+Chart.registry.plugins.get("hopsLabels").afterDatasetsDraw(chart, {}, {});
+hopsChart.table(chart, "Time");
+console.log(JSON.stringify({ drawn, data: dataset.data, type: x.type, min: x.min, max: x.max, ticks, labels,
+  radius: dataset.data.map((_p, dataIndex) => dataset.pointRadius({ dataset, dataIndex })),
+  rows: rows.map((cells) => cells.map((c) => c.textContent)),
+  title: config.options.plugins.tooltip.callbacks.title([{ parsed: { x: x.max } }]),
+  kept: [x.grid, x.ticks.maxTicksLimit ?? null, config.options.scales.y ?? null] }));
+"""
+
+# 2026-12-11 22:44:34 UTC, the last tick of the prod chart this was found on.
+_T = 1797029074000
+
+
+def _timed(spec: dict) -> dict:
+    done = subprocess.run(
+        [
+            "node",
+            "-e",
+            _TIMED,
+            str(VENDOR),
+            str(THEME),
+            json.dumps(_root_tokens(CSS.read_text())),
+            json.dumps({"axes": [], "options": None, **spec}),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr[-600:]
+    return json.loads(done.stdout)
+
+
+def test_a_line_over_time_sits_on_an_axis_scaled_by_time_and_breaks_at_a_gap():
+    """hops-design Time: one stale point six minutes back, then uneven ticks, given newest first."""
+    ticks = [{"x": _T - s * 1000 - (s % 3) * 137, "y": 46790 - s} for s in range(4)]
+    stale = {"x": _T - 362000, "y": 46727.8}
+    out = _timed(
+        {
+            "time": {"window": 900000, "gap": 5000, "utc": True},
+            "points": [*ticks, stale],
+            "axes": [[_T - 362000, _T, 900], [_T - 60000, _T, 900], [_T - 60000, _T, 300]],
+        }
+    )
+
+    xs = [p["x"] for p in out["data"]]
+    assert xs == sorted(xs)
+    assert out["type"] == "linear"
+    assert (out["min"], out["max"]) == (_T - 362000, _T)
+    # The line is not drawn from the stale point to the next one: a null point sits between them.
+    assert out["data"][0] == stale
+    assert out["data"][1]["y"] is None
+    assert stale["x"] < out["data"][1]["x"] < out["data"][2]["x"]
+    assert [p["y"] for p in out["data"][2:]] == [46787, 46788, 46789, 46790]
+    # The stale point has a break on both sides of it: a dot, and no dot on the line's points.
+    assert out["radius"] == [2, 0, 0, 0, 0, 0]
+    assert out["drawn"] == {
+        "from": _T - 362000,
+        "to": _T,
+        "first": stale,
+        "last": ticks[0],
+        "utc": True,
+        "stamp": {"hour": "2-digit", "minute": "2-digit", "second": "2-digit"},
+        "years": False,
+    }
+    # Ticks at round clock times, fewer on a narrow chart, seconds only below a minute's step.
+    assert out["ticks"] == [
+        ["22:39", "22:40", "22:41", "22:42", "22:43", "22:44"],
+        ["22:43:40", "22:43:50", "22:44:00", "22:44:10", "22:44:20", "22:44:30"],
+        ["22:43:45", "22:44:00", "22:44:15", "22:44:30"],
+    ]
+    # The end label and the numbers table read a point's value, one row per time, the gap none.
+    assert out["labels"] == ["46,790"]
+    assert [r[1] for r in out["rows"]] == ["46,727.8", "46,787", "46,788", "46,789", "46,790"]
+    assert out["rows"][0][0] == "22:38:32"
+    assert out["title"].endswith("22:44:34")
+
+
+def test_a_line_over_time_keeps_its_window_and_finds_its_own_gap():
+    # One point a second for 20 s, a silence of 60 s, then 5 more; the first 10 are past the window.
+    early = [{"x": _T - 85000 + s * 1000, "y": s} for s in range(20)]
+    late = [{"x": _T - 4000 + s * 1000, "y": 50 + s} for s in range(5)]
+    out = _timed({"time": {"window": 75000}, "points": [*early, *late]})
+
+    assert out["drawn"]["from"] == _T - 75000
+    assert out["drawn"]["first"] == early[10]
+    assert out["drawn"]["last"] == late[-1]
+    assert [p["y"] for p in out["data"]] == [*range(10, 20), None, *range(50, 55)]
+
+
+def test_a_line_over_time_keeps_the_charts_own_options():
+    out = _timed(
+        {
+            "time": True,
+            "points": [{"x": _T, "y": 1}],
+            "options": {
+                "scales": {
+                    "x": {"grid": {"display": True}, "ticks": {"maxTicksLimit": 4}},
+                    "y": {"beginAtZero": False},
+                }
+            },
+        }
+    )
+
+    assert out["kept"] == [{"display": True}, 4, {"beginAtZero": False}]
+    # One point has no span: the axis still has a width, and the point is a dot.
+    assert (out["min"], out["max"]) == (_T - 1000, _T)
+    assert out["radius"] == [2]
+
+
+def test_a_line_over_time_with_no_point_yet_is_still_on_the_time_axis():
+    out = _timed({"time": True, "points": []})
+
+    assert out["type"] == "linear"
+    assert out["drawn"] == {
+        "from": None,
+        "to": None,
+        "first": None,
+        "last": None,
+        "utc": False,
+        "stamp": {},
+        "years": False,
+    }
+    assert out["rows"] == []
+
+
+_DAY = 86400000
+_MIDNIGHT = 1797033600000  # 2026-12-12 00:00:00 UTC
+
+
+def _back(count: int, step: int) -> list[dict]:
+    return [{"x": _MIDNIGHT - (count - 1 - i) * step, "y": i} for i in range(count)]
+
+
+def _month(i: int) -> int:
+    # The first of the month i months after December 2021, UTC, in ms.
+    import calendar
+
+    return calendar.timegm((2021 + (11 + i) // 12, (11 + i) % 12 + 1, 1, 0, 0, 0)) * 1000
+
+
+@pytest.mark.parametrize(
+    ("points", "ticks", "last_row"),
+    [
+        # Five years of monthly points, two years of daily ones: the year is on every tick.
+        (
+            [{"x": _month(i), "y": i} for i in range(61)],
+            ["2022", "2023", "2024", "2025", "2026"],
+            "Dec 1, 2026",
+        ),
+        (_back(731, _DAY), ["Jan 2025", "Jul 2025", "Jan 2026", "Jul 2026"], "Dec 12, 2026"),
+        # 45 days: weeks that restart on the first of the month.
+        (_back(45, _DAY), ["Nov 1", "Nov 8", "Nov 15", "Nov 22", "Dec 1", "Dec 8"], "Dec 12"),
+        # Two days of hourly points: a tick at midnight is its date, and the others carry theirs.
+        (
+            _back(49, 3600000),
+            ["Dec 10", "Dec 10, 12:00", "Dec 11", "Dec 11, 12:00", "Dec 12"],
+            "Dec 12, 00:00",
+        ),
+        (_back(20, _DAY), ["Nov 25", "Dec 1", "Dec 5", "Dec 9"], "Dec 12"),
+    ],
+    ids=["5 years monthly", "2 years daily", "45 days", "2 days hourly", "20 days"],
+)
+def test_a_line_over_days_or_years_names_the_part_that_changes(points, ticks, last_row):
+    """Gate btc-chart-time-b9ea73db7 MED 1: no two ticks alike, three to six, the year past a year."""
+    out = _timed({"time": {"utc": True}, "points": points, "axes": [[None, None, 900]]})
+
+    assert out["ticks"] == [ticks]
+    assert len(set(ticks)) == len(ticks)
+    assert 3 <= len(ticks) <= 6
+    # The numbers table and the tooltip tell every point from the next.
+    stamps = [r[0] for r in out["rows"]]
+    assert len(set(stamps)) == len(points)
+    assert stamps[-1] == last_row == out["title"]
+
+
+# Draws on one canvas several times through `hopsChart.draw`, with a stand-in for the Chart object
+# that keeps the options of its first draw, as Chart.js does on a redraw in place; after each
+# draw the tick labels at 900px and the tooltip title of the newest point are read.
+_REDRAWS = """
+global.window = global; global.self = global;
+window.matchMedia = () => ({ matches: false, addEventListener() {} });
+const tokens = JSON.parse(process.argv[3]);
+global.document = { documentElement: {} };
+window.getComputedStyle = () => ({ getPropertyValue: (name) => tokens[name] ?? "" });
+const Real = require(process.argv[1]);
+let made = 0;
+function Kept(canvas, config) {
+  made += 1;
+  Object.assign(this, { data: config.data, options: config.options, update() {}, destroy() {} });
+}
+Object.assign(Kept, { defaults: Real.defaults, register: Real.register.bind(Real), registry: Real.registry, helpers: Real.helpers });
+window.Chart = Kept;
+require(process.argv[2]);
+const canvas = { closest: () => null };
+const out = JSON.parse(process.argv[4]).map((points) => {
+  const chart = hopsChart.draw(canvas, { type: "line", time: { utc: true }, data: { datasets: [{ data: points }] } });
+  const x = chart.options.scales.x;
+  if (!points.length) return { ticks: [], title: null };
+  const scale = { chart, min: x.min, max: x.max, width: 900 };
+  x.afterBuildTicks(scale);
+  return { ticks: scale.ticks.map((t) => x.ticks.callback.call(scale, t.value)),
+    title: chart.options.plugins.tooltip.callbacks.title([{ chart, parsed: { x: x.max } }]) };
+});
+console.log(JSON.stringify({ made, out }));
+"""
+
+
+def _redraws(draws: list[list[dict]]) -> dict:
+    done = subprocess.run(
+        [
+            "node",
+            "-e",
+            _REDRAWS,
+            str(VENDOR),
+            str(THEME),
+            json.dumps(_root_tokens(CSS.read_text())),
+            json.dumps(draws),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr[-600:]
+    return json.loads(done.stdout)
+
+
+def test_a_live_chart_drawn_empty_first_shows_the_time_of_its_ticks():
+    """Gate btc-chart-time-a7b9d251e-r2 MED 1: a redraw in place keeps the first draw's options."""
+    ticks = [{"x": _T - 360000 + s * 1500, "y": s} for s in range(241)]
+    out = _redraws([[], ticks])
+
+    assert out["made"] == 1
+    assert out["out"][1] == {
+        "ticks": ["22:39", "22:40", "22:41", "22:42", "22:43", "22:44"],
+        "title": "22:44:34",
+    }
+
+
+def test_a_range_switch_on_one_canvas_names_the_year_it_now_spans():
+    stamp = _MIDNIGHT + 52205000  # 14:30:05
+    hours = [{"x": stamp - (720 - i) * 60000, "y": i} for i in range(721)]
+    years = [{"x": stamp - (730 - i) * _DAY, "y": i} for i in range(731)]
+    out = _redraws([hours, years, hours])
+
+    assert out["made"] == 1
+    assert out["out"][0]["title"] == "14:30:05"
+    assert out["out"][1] == {
+        "ticks": ["Jan 2025", "Jul 2025", "Jan 2026", "Jul 2026"],
+        "title": "Dec 12, 2026, 14:30:05",
+    }
+    assert out["out"][2] == out["out"][0]
+
+
+def test_the_charts_rules_name_the_time_axis():
+    text = " ".join(DESIGN.read_text(encoding="utf-8").split())
+    assert "A line over time has an x axis scaled by time, never one step per point" in text
+    assert "never drawn across the gap" in text
+    assert "computed from the points drawn" in text
+    look = " ".join((SKILLS / "hops-app" / "references" / "look.md").read_text(encoding="utf-8").split())
+    assert "time: { window: 15 * 60 * 1000, gap: 5000 }" in look
+    assert "chart.hopsTime" in look

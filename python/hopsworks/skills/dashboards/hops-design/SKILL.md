@@ -262,6 +262,11 @@ the research in [references/chart-research.md](references/chart-research.md).
   the mark it is about, that restates the finding in words ("Peak after the price change").
   Italic, muted text, a 1px leader to the mark.
 - **Zero.** Bars start at zero. A line may start elsewhere when its subtitle says so.
+- **Time.** A line over time has an x axis scaled by time, never one step per point: two
+  points a minute apart sit a minute apart. The line breaks where the data stops and is never
+  drawn across the gap. The title and the subtitle are computed from the points drawn: the
+  change from the first drawn point to the last, the span named as drawn ("last 6 min"),
+  never a fixed window the data does not fill (the hops-app helper: `time`).
 - **Direct labels.** Every bar carries its value at its end; every line carries its name and
   last value at its right end. Labels stay at least 18px apart; when they would collide,
   the less important one drops. Bars closer than 18px (a long list or a time series in
