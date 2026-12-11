@@ -70,7 +70,9 @@ path, while the SDK `create_app(app_path=...)` takes a **project-relative** one
 readiness are `--app-base-path` and `--readiness-probe-path`. `logs` / `redeploy`
 may be absent on older deployed `hops` binaries. A name in use is refused with
 HTTP 412; `--overwrite` (SDK `overwrite=True`) replaces that app or job with the
-new options.
+new options: its id, URL and public link stay, and an option not given goes back to
+its default. It can also change the kind. `hops app deploy <name> <dir> --replace`
+changes a deployed app's kind, file or environment and keeps its other settings.
 
 An app that calls an LLM uses a model of the project's LLM gateway, never an endpoint
 or API key of its own: `project.get_model_serving().get_workload_llm_client()` returns
@@ -121,8 +123,6 @@ skill's `references/` directory):
   with the UI of [references/app_skeleton/](references/app_skeleton/), or its Python `app.py`
   when Python is asked or needed (a worked app in [references/app_example/](references/app_example/)),
   and `hops app deploy`.
-- [references/templates.md](references/templates.md): the three templates a new app starts from
-  (`board`, `predict`, `inspect`), their routes, and the theme link.
 - [references/images.md](references/images.md): one royalty-free photo on the stage, when the
   app's subject is a thing a photo shows.
 - [references/data.md](references/data.md): reading feature groups (Trino by default), a model or
@@ -173,8 +173,8 @@ When the app fails to start, stops serving, or a smoke test fails:
 
 1. `hops app logs <name>`: read the error and name the cause in one line.
 2. A cause that one change fixes and the next deploy checks (a typo, an import,
-   a route, one missing pin in `app-requirements.txt`; out of memory: raise
-   `--memory` once and say so): fix it without asking, then
+   a route, one missing pin in `app-requirements.txt`; out of memory: run
+   `hops app create` again once, with the app's options, `--overwrite` and `--memory <MB>`, and say so): fix it without asking, then
    `hops app deploy <name> <dir>` (push, for a git-backed app) and rerun the
    smoke tests. One fix per cause, at most three fixes in a run. Never a workaround in the code.
 3. A cause that needs more (another environment, an install into an environment

@@ -8,8 +8,7 @@ import { getJSON, load, postJSON } from "./hops.js";
 // Chart.js (static/vendor/), styled once by static/chart-theme.js. An agent's reply is
 // Markdown, shown with renderMarkdown (marked and DOMPurify, also in static/vendor/).
 export { getJSON, load, postJSON };
-// A template's view.js (hops-app references/templates.md) imports from this file, so the mode
-// button, the tabs and the motion below run on every page.
+// The mode button, the tabs and the motion below run on every page that loads this file.
 
 export function el(tag, className, text) {
   const node = document.createElement(tag);
