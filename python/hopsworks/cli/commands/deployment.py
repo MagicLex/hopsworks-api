@@ -462,7 +462,7 @@ def deployment_create(
     # an existing HopsFS path passes through untouched. So does a file under
     # the project's HopsFS mounted at its own path: it is that HopsFS path, and
     # an upload onto itself removes it.
-    mounted = bool(script_file) and script_file.startswith(
+    mounted = bool(script_file) and os.path.normpath(script_file).startswith(
         f"/Projects/{project.backing_name}/"
     )
     if script_file and not mounted and Path(script_file).is_file():
