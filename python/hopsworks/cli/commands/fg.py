@@ -968,6 +968,8 @@ def fg_create_external(
         data_source.query = query
     if path:
         data_source.path = path
+        if connector is not None and connector.type == "HOPSFS":
+            _check_hopsfs_path(session.get_project(ctx), connector, path)
 
     fg = None
     try:
@@ -3037,6 +3039,45 @@ def _split_csv(value: str | None) -> list[str]:
     if not value:
         return []
     return [v.strip() for v in value.split(",") if v.strip()]
+
+
+def _check_hopsfs_path(project: Any, connector: Any, path: str) -> None:
+    """Refuse a path that is not in the HopsFS data source's dataset, before Hopsworks fails on it.
+
+    Hopsworks answers a missing path with "Schema fetch failed ... Detail: Failed". A
+    dataset outside this project, or a listing that fails, is left to Hopsworks.
+
+    Args:
+        project: The SDK project.
+        connector: The HopsFS storage connector.
+        path: The `--path`, relative to the connector's dataset.
+
+    Raises:
+        click.ClickException: If the path does not exist, naming what the dataset holds.
+    """
+    root = (getattr(connector, "_hopsfs_path", None) or "").rstrip("/")
+    prefix = f"/Projects/{getattr(project, 'backing_name', None)}/"
+    if not root.startswith(prefix):
+        return
+    dataset = getattr(connector, "_dataset_name", None) or root.rsplit("/", 1)[-1]
+    sub = path.strip("/")
+    api = project.get_dataset_api()
+    try:
+        if not sub or api.exists(f"{root}/{sub}"[len(prefix) :]):
+            return
+        names = sorted(
+            e.rstrip("/").rsplit("/", 1)[-1] for e in api.list(root[len(prefix) :])
+        )
+    except Exception:  # noqa: BLE001
+        return
+    if not names:
+        raise click.ClickException(
+            f"{sub} does not exist in dataset {dataset}: the dataset is empty."
+        )
+    shown = ", ".join(names[:10]) + (", ..." if len(names) > 10 else "")
+    raise click.ClickException(
+        f"{sub} does not exist in dataset {dataset}; it has {len(names)} entries: {shown}."
+    )
 
 
 def _build_features(spec: str | None) -> list[Any]:

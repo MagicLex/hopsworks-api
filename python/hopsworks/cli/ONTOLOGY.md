@@ -24,7 +24,7 @@ Leaves:
 - Core: `list`, `info`, `create`, `update`, `delete`.
 - Membership: `add`, `invite`, `remove`, `set`, `leave`.
 - Lifecycle: `start`, `stop`, `run`, `deploy`, `redeploy`, `extend`, `reset`, `enable`, `disable`, `wait`, `pause`, `resume`, `retry`, `schedule`.
-- Data: `insert`, `read`, `preview`, `lookup`, `query`, `predict`, `search`, `derive`, `compute`, `backfill`.
+- Data: `insert`, `read`, `preview`, `lookup`, `query`, `predict`, `search`, `derive`, `compute`, `backfill`, `cat`.
 - Transfer: `transfer`, `upload`, `download`, `import`, `export`, `clone`, `push`, `pull`, `mirror`, `share`, `unshare`, `install`, `register`.
 - Domain: `init`, `create-external`, `ingest`, `infer-metadata`, `test-access`, `validate`, `trigger`, `use`, `mkdir`, `acquire`, `release`, `renew`, `write-doc`, `delete-assets`, `plan`, `filter`, `sync`, `resync`, `copy`, `index`, `set-folder`, `reset-script`, `set-env`, `rollback`, `ingest-files`, `chat-template`.
 - Views: `env`, `versions`, `lineage`, `logs`, `history`, `runs`, `schema`, `columns`, `tables`, `databases`, `catalogs`, `schemas`, `triggered`, `url`, `dir`, `status`, `costs`, `labels`, `drives`, `folders`, `sync-jobs`, `files-jobs`, `audit`, `usage`.
