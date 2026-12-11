@@ -5,9 +5,9 @@ description: Use when creating, configuring, scheduling, or running Hopsworks jo
 
 # Creating Hopsworks Jobs
 
-Run a HopsFS-resident Python/PySpark script as a Hopsworks job — created, scheduled, executed, and (optionally) chained via Airflow.
+Run a HopsFS-resident Python/PySpark script as a Hopsworks job: created, scheduled, executed, and (optionally) chained via Airflow.
 
-A Hopsworks job is a **job orchestrator**: it schedules and runs a single program (one FTI pipeline — feature, training, or batch-inference). For a DAG of dependent programs you need a **workflow orchestrator** (Airflow, below). A single job is usually enough; reach for Airflow only when one program must run after another or fire on an event.
+A Hopsworks job is a **job orchestrator**: it schedules and runs a single program (one FTI pipeline: feature, training, or batch-inference). For a DAG of dependent programs you need a **workflow orchestrator** (Airflow, below). A single job is usually enough; reach for Airflow only when one program must run after another or fire on an event.
 
 ## Contract
 - **Input:** a script in HopsFS + job config (name, environment, schedule).
@@ -21,13 +21,13 @@ hops job info <name>
 ```
 
 Two equivalent interfaces:
-- `hops job ...` CLI — preferred for one-off creation and scripted operations as jobs.
-- `project.get_job_api()` Python SDK — preferred from inside a program / notebook / pipeline script that creates and runs the job
+- `hops job ...` CLI: preferred for one-off creation and scripted operations as jobs.
+- `project.get_job_api()` Python SDK: preferred from inside a program / notebook / pipeline script that creates and runs the job
 
 ## Creating a job, with its environment
 
 Hopsworks does **automatic containerization**: you pick a base environment and it
-builds/reuses the container behind the scenes — no Dockerfile to write. One
+builds/reuses the container behind the scenes, with no Dockerfile to write. One
 customized environment can back many jobs.
 
 `hops job deploy` is the one-shot: it uploads a local script, sets the Python
@@ -245,7 +245,7 @@ hops job alert list telco-churn-features
 
 ## Orchestrating Hopsworks Jobs with Airflow
 
-Airflow is the **workflow orchestrator**: it runs a DAG of jobs (tasks) with dependencies between them. Use it when you want to chain Hopsworks jobs together — e.g. derived-feature pipelines that run only after their upstream parents succeed — or trigger a job in response to an event like a file landing in HopsFS. One DAG to monitor beats five separate jobs. For a single pipeline, a plain scheduled job is enough.
+Airflow is the **workflow orchestrator**: it runs a DAG of jobs (tasks) with dependencies between them. Use it when you want to chain Hopsworks jobs together (derived-feature pipelines that run only after their upstream parents succeed) or trigger a job in response to an event like a file landing in HopsFS. One DAG to monitor beats five separate jobs. For a single pipeline, a plain scheduled job is enough.
 
 A minimal DAG that runs one Hopsworks job (`HopsworksJobSuccessSensor` / `HopsworksHdfsSensor` from `hopsworks.airflow.sensors` add the wait-for-job and file-landed triggers):
 
@@ -278,6 +278,6 @@ with DAG(
 ## Next Steps
 
 - What goes in the script: **hops-features** (feature pipeline), **hops-train** (training), **hops-batch-inference** (scoring).
-- Custom libraries for the job: [hops-environments](../hops-environments/SKILL.md) — clone a base env and install requirements.
-- Inspect runs: `hops job list`, `hops job info <name>` (the last run's state, read once), `hops job logs <name>`, `hops job history <name>`. Wait for a run with `hops job wait <name> [--execution ID] --timeout 840`, never a loop over `info` or `history`.
+- Custom libraries for the job: [hops-environments](../hops-environments/SKILL.md): clone a base env and install requirements.
+- Inspect runs: `hops job list`, `hops job info <name>` (the last run's state, read once), `hops job logs <name>`, `hops job history <name>`. Wait for a run with `hops job wait <name> [--execution ID] --timeout 840`, never a loop over `info` or `history`. Wait only for a run already started: with no run in progress, `hops job wait` reports the last run and names the next scheduled run. Never wait or sleep for a schedule to fire; end the turn with the job, that time and what to check then.
   `hops job logs` downloads `logs-job-<name>-exec-<id>_*` into the working directory unless given `--stdout` (print, no files) or `--dir <dir>`; never download logs into a git work tree such as an ML system's directory (factory logs go to `${HOPSFS_USER_HOME_DIR:-$HOME}/Logs/factory/<slug>/`).
