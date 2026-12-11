@@ -1144,15 +1144,24 @@ class Deleter:
             return f"kept {asset}: not created by {asset.owned_by}"
         # A job's id-checked delete removes its schedule; an unschedule goes by name.
         for item in mine:
-            # An app that is not running cannot be stopped.
-            if asset.kind == "app":
-                with contextlib.suppress(Exception):
-                    item.stop()
-            if asset.kind == "deployment":
-                item.delete(force=True)
-            else:
-                item.delete()
+            self.delete_one(asset.kind, item)
         return "deleted" if mine else "gone"
+
+    def delete_one(self, kind: str, item: Any) -> None:
+        """Delete one asset already read from Hopsworks: an app is stopped first, a running deployment is stopped by its delete and a job's delete removes its schedule.
+
+        Args:
+            kind: The asset's kind.
+            item: The asset.
+        """
+        # An app that is not running cannot be stopped.
+        if kind == "app":
+            with contextlib.suppress(Exception):
+                item.stop()
+        if kind == "deployment":
+            item.delete(force=True)
+        else:
+            item.delete()
 
     def _app(self, asset: Asset) -> str:
         return self._each(asset, [self.project.get_app_api().get_app(asset.name)])
