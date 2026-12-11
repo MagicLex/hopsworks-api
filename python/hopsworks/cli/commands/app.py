@@ -301,9 +301,17 @@ def app_logs(ctx: click.Context, name: str, stream: str) -> None:
     help="Python environment name backing the app.",
 )
 @click.option(
-    "--memory", type=int, default=2048, show_default=True, help="Memory in MB."
+    "--memory",
+    type=int,
+    default=None,
+    help="Memory in MB. Unset means the cluster default.",
 )
-@click.option("--cores", type=float, default=1.0, show_default=True, help="CPU cores.")
+@click.option(
+    "--cores",
+    type=float,
+    default=None,
+    help="CPU cores. Unset means the cluster default.",
+)
 @click.option(
     "--llm",
     metavar="default|SOURCE:ID",
@@ -345,8 +353,8 @@ def app_create(
     cold_start_timeout_seconds: int | None,
     description: str | None,
     environment: str,
-    memory: int,
-    cores: float,
+    memory: int | None,
+    cores: float | None,
     llm: dict[str, str] | None,
     start: bool,
     overwrite: bool,
@@ -379,8 +387,8 @@ def app_create(
         cold_start_timeout_seconds: Seconds the first request waits for the app to wake.
         description: Optional app description.
         environment: Python environment name.
-        memory: Memory in MB.
-        cores: CPU cores.
+        memory: Memory in MB; None leaves the choice to the cluster.
+        cores: CPU cores; None leaves the choice to the cluster.
         llm: The model of the project's LLM gateway the app's code gets, or None to follow the project default.
         start: When True, start the app and wait for serving.
         overwrite: When True, replace the app or job of the same name
@@ -423,9 +431,11 @@ def app_create(
         "name": name,
         "app_kind": app_kind,
         "environment": environment,
-        "memory": memory,
-        "cores": cores,
     }
+    if memory is not None:
+        create_kwargs["memory"] = memory
+    if cores is not None:
+        create_kwargs["cores"] = cores
     if description is not None:
         create_kwargs["description"] = description
     if app_path is not None:
