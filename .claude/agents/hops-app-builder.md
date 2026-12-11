@@ -113,7 +113,7 @@ blocker naming the agent piece.
 The UI is what the user sees of the whole system, so it has to look finished. Start from the
 skeleton's `static/app.css` and keep its tokens and components (the header band, the stats row,
 charts, tables with score bars, status dots, underline tabs, the question box, loading and empty states); add to it rather than
-restyling. Every view shows a loading state, an empty state and an error in words, numbers are
+restyling. The page's header is the band of the skeleton's `app.css` (`<header class="band">`, as in the example), with the title and the controls in it, never a header of its own. Every view shows a loading state, an empty state and an error in words, numbers are
 formatted (percentages, thousands separators, dates), and the layout works from a phone width up.
 Nothing moves when the user interacts: a list or panel that reloads keeps its current content,
 dimmed with `aria-busy`, until the new content replaces it (placeholders only on the first load),
