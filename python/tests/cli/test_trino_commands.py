@@ -273,11 +273,11 @@ def test_a_close_failure_is_not_fatal(trino_api):
     ("args", "sql"),
     [
         (["catalogs"], "SHOW CATALOGS"),
-        (["schemas", "delta"], "SHOW SCHEMAS FROM delta"),
-        (["tables", "delta.demo"], "SHOW TABLES FROM delta.demo"),
-        (["tables", "demo"], "SHOW TABLES FROM demo"),
-        (["describe", "demo.t_1"], "DESCRIBE demo.t_1"),
-        (["describe", "delta.demo.t_1"], "DESCRIBE delta.demo.t_1"),
+        (["schemas", "delta"], 'SHOW SCHEMAS FROM "delta"'),
+        (["tables", "delta.demo"], 'SHOW TABLES FROM "delta"."demo"'),
+        (["tables", "demo"], 'SHOW TABLES FROM "demo"'),
+        (["columns", "demo.t_1"], 'DESCRIBE "demo"."t_1"'),
+        (["columns", "delta.demo.t_1"], 'DESCRIBE "delta"."demo"."t_1"'),
     ],
 )
 def test_discovery_shortcuts_run_their_statement(trino_api, args, sql):
