@@ -22,7 +22,7 @@ import click
 from hopsworks.cli import output, session, versions, waits
 from hopsworks.cli.commands.agent import _llm_pick
 from hopsworks.cli.commands.alert import job_alert_group
-from hopsworks.cli.commands.embed import _send
+from hopsworks.cli.commands.embed import _rest_error, _send
 from hopsworks.cli.commands.files import makedirs
 
 
@@ -685,6 +685,46 @@ def job_deploy(
 LOG_TAIL = 50
 
 
+#: 429 codes of a platform class at its in-flight maximum (all of it, or the job's creator's share):
+#: a run ends in minutes, so the CLI does not wait for one.
+IN_FLIGHT_CODES = frozenset({"130112", "130113"})
+
+
+def _said(exc: BaseException, name: str) -> str:
+    """The platform's own words for a refused start of job `name`."""
+    cause = _rest_error(exc)
+    body: dict = {}
+    if cause is not None:
+        with contextlib.suppress(ValueError):
+            body = cause.response.json() or {}
+    said = (body.get("usrMsg") or body.get("errorMsg") or "").strip().rstrip(".")
+    return said or f"The platform refused to start job '{name}'"
+
+
+def _start_refusal(exc: BaseException, name: str) -> str | None:
+    """What `hops job run` says of a 429 it did not send again; None for any other failure.
+
+    The platform's message names the cause (its class's start rate, its in-flight
+    maximum, the project's compute quota). Nothing was started, and each cause
+    passes with time: run it again, at the time Retry-After names when it is given.
+    """
+    cause = _rest_error(exc)
+    if cause is None or cause.response.status_code != 429:
+        return None
+    after = (cause.response.headers.get("Retry-After") or "").strip()
+    if str(getattr(cause, "error_code", "")) in IN_FLIGHT_CODES:
+        when = "run it again once one of them ends" + (
+            f" (about {after} s)" if after.isdigit() else ""
+        )
+    else:
+        when = (
+            f"run it again after {after} s"
+            if after.isdigit()
+            else "run it again in a moment"
+        )
+    return f"{_said(exc, name)}; nothing was started; {when}"
+
+
 def _run(
     job: Any,
     name: str,
@@ -700,7 +740,8 @@ def _run(
     """Run `job` once, report it, and on a failed wait print its log tails and exit non-zero.
 
     A start the platform refuses with a short Retry-After (its class's start rate, a
-    lock) is sent again as `hops fg embed` does; `resend=False` leaves that to the caller.
+    lock) is sent again as `hops fg embed` does, and a 429 it gives up on is said as
+    `_start_refusal` says it; `resend=False` leaves both to the caller.
     """
 
     def start() -> Any:
@@ -714,12 +755,15 @@ def _run(
                 "job",
                 sleep=sleep,
                 jitter=jitter,
-                busy=f"The platform class of job '{name}' is starting jobs at its maximum rate",
+                busy=lambda exc: _said(exc, name),
             )
             if resend
             else start()
         )
     except Exception as exc:  # noqa: BLE001
+        refusal = _start_refusal(exc, name) if resend else None
+        if refusal is not None:
+            raise click.ClickException(refusal) from exc
         raise click.ClickException(f"Could not {verb} job '{name}': {exc}") from exc
     if execution is None:
         # A materialization job with an active execution starts none.
