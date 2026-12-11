@@ -217,9 +217,18 @@ def fg_info(
     if source is not None:
         rows += [[_SOURCE_LABELS[k], v or "-"] for k, v in source.items()]
         rows.append(["Access", _access_label(fg)])
+    rows += _location_rows(fg)
     output.print_table(["FIELD", "VALUE"], rows)
     if size_error:
         raise click.ClickException(size_error)
+
+
+def _location_rows(fg: Any) -> list[list[Any]]:
+    """The data source and location of a managed group whose files are on a data source."""
+    connector_store = _connector_store(fg)
+    if not connector_store:
+        return []
+    return [["Data source", connector_store], ["Location", fg.location]]
 
 
 @fg_group.command("test-access")
@@ -699,6 +708,7 @@ def _fg_to_dict(fg: Any) -> dict[str, Any]:
             }
             for f in getattr(fg, "features", []) or []
         ],
+        "location": fg.location if _connector_store(fg) else None,
     }
 
 
@@ -757,6 +767,12 @@ def _embeddings(fg: Any) -> list[dict[str, Any]]:
     help="Compute no statistics on insert (statistics_config=False).",
 )
 @click.option("--description", default="", help="Free-form description.")
+@click.option(
+    "--data-source",
+    "data_source_name",
+    help="Store the offline data on this S3, GCS or ADLS data source, in a new folder "
+    "hopsable/<name>_<8 hex>/ under its path. Deleting the feature group deletes that folder.",
+)
 @click.pass_context
 def fg_create(
     ctx: click.Context,
@@ -770,6 +786,7 @@ def fg_create(
     embedding_spec: str | None,
     no_statistics: bool,
     description: str,
+    data_source_name: str | None,
 ) -> None:
     """Register a new feature group in the feature store.
 
@@ -786,6 +803,7 @@ def fg_create(
         embedding_spec: `col:dim[:metric]` for a vector feature.
         no_statistics: Whether to turn statistics off.
         description: Free-form description.
+        data_source_name: S3, GCS or ADLS data source to store the offline data on.
     """
     fs = session.get_feature_store(ctx)
     pk_list = _split_csv(primary_key)
@@ -796,6 +814,11 @@ def fg_create(
         embedding_index, emb_feature = _build_embedding(embedding_spec)
         features.append(emb_feature)
         online = True
+    stored_on = (
+        {"data_source": _fresh_location(fs, name, data_source_name)}
+        if data_source_name
+        else {}
+    )
 
     try:
         with output.sdk_quiet():
@@ -810,6 +833,7 @@ def fg_create(
                 features=features or None,
                 embedding_index=embedding_index,
                 **({"statistics_config": False} if no_statistics else {}),
+                **stored_on,
             )
             fg.save()
     except Exception as exc:  # noqa: BLE001
@@ -822,6 +846,37 @@ def fg_create(
     )
     if output.JSON_MODE:
         output.print_json(_fg_to_dict(fg))
+
+
+_STORING_SOURCES = ("S3", "GCS", "ADLS")
+
+
+def _fresh_location(fs: Any, name: str, source_name: str) -> Any:
+    """A data source at a new folder of `source_name`, so no file of the user is under it.
+
+    Deleting the feature group deletes every object under its folder, so the folder is
+    always drawn here and never chosen.
+    """
+    import secrets
+
+    from hsfs.core.data_source import DataSource
+
+    try:
+        source = fs.get_data_source(source_name)
+    except Exception as exc:  # noqa: BLE001
+        raise click.ClickException(
+            f"Could not find data source '{source_name}': {exc}"
+        ) from exc
+    connector = source.storage_connector
+    kind = getattr(connector, "type", None)
+    if kind not in _STORING_SOURCES:
+        raise click.ClickException(
+            f"{source_name} is a {kind} data source: a feature group stores its data "
+            "on S3, GCS or ADLS only. Use `hops fg create-external` to read it in place."
+        )
+    return DataSource(
+        storage_connector=connector, path=f"hopsable/{name}_{secrets.token_hex(4)}/"
+    )
 
 
 @fg_group.command("create-external")
@@ -2843,6 +2898,12 @@ def fg_delete(
         else:
             wipes = "This wipes all offline and online data."
         target = f"feature group '{name}' v{getattr(fg, 'version', '?')}"
+        store = getattr(fg, "feature_store_name", None)
+        if isinstance(store, str) and store != session.get_feature_store(ctx).name:
+            target += f" of the shared feature store '{store}'"
+        if _connector_store(fg):
+            # The backend deletes every object under the location, whoever wrote it.
+            target += f" and every object under {fg.location}"
         output.confirm(f"Delete {target}? {wipes}{extra}", f"Deleting {target}")
     try:
         fg.delete(
