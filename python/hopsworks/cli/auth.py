@@ -436,11 +436,18 @@ def _quiet_login(hopsworks: Any, kwargs: dict[str, Any]) -> Project:
     command payload (``--json``, pipelines), so the banner is discarded, for
     the calling thread only.
     """
+    with quiet():
+        return hopsworks.login(**kwargs)
+
+
+@contextlib.contextmanager
+def quiet():
+    """Discard what the SDK prints, for the calling thread: a CLI's stdout carries its payload."""
     if not isinstance(sys.stdout, _ThreadSilencedStdout):
         sys.stdout = _ThreadSilencedStdout(sys.stdout)
     _ThreadSilencedStdout._silenced.on = True
     try:
-        return hopsworks.login(**kwargs)
+        yield
     finally:
         _ThreadSilencedStdout._silenced.on = False
 
