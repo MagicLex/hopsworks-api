@@ -344,7 +344,7 @@ def _open_window(
     held: dict | None,
     window: str | None,
 ) -> None:
-    from hopsworks.cli import system_doc
+    from hopsworks.cli import output, system_doc
 
     if held is None:
         added, cleared = _environment(agent, directory, None)
@@ -379,7 +379,7 @@ def _open_window(
         ],
         check=True,
     )
-    click.echo(
+    output.info(
         f"\nBuilding in the tmux window '{window or directory.name}'; the Hopsworks UI shows its progress."
     )
 

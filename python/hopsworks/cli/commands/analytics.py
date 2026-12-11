@@ -665,9 +665,11 @@ def _launch(target: Path, launch: bool, request: str | None = None) -> None:
         )
     command = agents.argv(agent, request)
     if not launch or not shutil.which(command[0]):
-        click.echo(
-            f"\nBuild it with:  cd {shlex.quote(str(target))} && hops factory launch -- {shlex.quote(request)}"
-        )
+        build = f"cd {shlex.quote(str(target))} && hops factory launch -- {shlex.quote(request)}"
+        if output.JSON_MODE:
+            output.print_json({"path": str(target), "build": build})
+        else:
+            click.echo(f"\nBuild it with:  {build}")
         return
     agents.start(target, agent, request, lease=True, here=bool(meta.get(agents.HERE)))
     meta[agents.HANDED] = True
