@@ -14,7 +14,7 @@ There is no ML system: no `system.yaml`, no build lease, no `set.py`, no deploym
 prompt names one. Load **hops-train** with `hops skills info hops-train` and follow it; load
 **hops-fv** only when step 1 creates a view that joins feature groups (step 1 gives the one-group command).
 
-**Already made?** The project inventory the prompt opens with (`[Hopsable: project ...]`) answers it only when its line for that kind names every item (no `+N more`, not `not listed`, not a count alone; an empty project lists every kind) and nothing in the prompt says an earlier step of this turn made or touched the piece (`touched: yes`, or a Hopsable line `[Hopsable: sub-agents ran earlier in this turn ...]` naming it): then, when that line lacks `<name>`, it is not made; go straight to the first write. Otherwise, for a create, run `hops model info <name>` first: when it shows the feature view of the prompt, the piece exists; return that in one line and stop. The same command is your exit check: run it again at the end, and the run is done only when it passes.
+**Already made?** The project inventory the prompt opens with (`[Hopsable: project ...]`) answers it only when its line for that kind names every item (no `+N more`, not `not listed`, not a count alone; an empty project lists every kind) and nothing in the prompt says an earlier step of this turn made or touched the piece (`touched: yes`, or a Hopsable line `[Hopsable: sub-agents ran earlier in this turn ...]` naming it): then, when that line lacks `<name>`, it is not made; go straight to the first write. Otherwise, for a create, run `hops model info <name>` first: when it shows the feature view of the prompt, the piece exists; return that in one line and stop. Your exit check is the three commands of step 5, run at the end: the run is done only when all three pass.
 
 ## Speed
 
@@ -60,14 +60,16 @@ sandbox may run a newer one, and an argument that works here can fail there. Pri
    version, so the sweep reads once: never per candidate, never in a loop. Use a training dataset
    the user named or the prompt's `training_dataset` gives (`fv.get_training_data(training_dataset_version=<v>, primary_key=True)`)
    only when one is given.
-3. **Fit every candidate at once.** `candidates` lists what the user named (`logistic
+3. **Fit every candidate's grid at once.** `candidates` lists what the user named (`logistic
    regression`, `random forest`, ...); with none, fit one model that fits `task` and the data's
    size. A count without names ("try 3 models") is that many distinct families that fit `task`,
    simplest first (for a classification: logistic regression, random forest, gradient boosting),
-   each named in its `description=`. Fit them in parallel in one process (`concurrent.futures.ProcessPoolExecutor`, one
-   candidate each), score each with `metric` on validation and test, and register each as a run:
-   a new version of model `<name>`, in the process that split, as "Runs and sweeps" in
-   **hops-train** says (`feature_view=fv`, `training_dataset_version=td_version`, the metrics with
+   each named in its `description=`. Each family tries a grid of its main parameters, as "A grid
+   per candidate" in **hops-train** says (at most 8 settings per family, 24 trials per sweep, one
+   core left free, no trial started after 10 minutes): every trial in one process pool, scored
+   with `metric` on validation; the best trial of each family is fitted again, scored on test, and
+   registered as a run: a new version of model `<name>`, in the process that split, with the
+   family's trials in its `run.json`, as "Runs and sweeps" in **hops-train** says (`feature_view=fv`, `training_dataset_version=td_version`, the metrics with
    the classification baseline, a `description=` naming the candidate, `run.json`, and the charts
    hops-train saves). One sweep id for the run of `train.py`. As a job, the same program in one run, so every candidate fits on
    the one split it registers: `hops job run <name>-train --wait`.
@@ -79,15 +81,21 @@ sandbox may run a newer one, and an argument that works here can fail there. Pri
    wrapper saves its own native file and the description names the file and how to load it.
 5. **Pick the best** with `hops model runs <name> --sweep <id>`: it ranks by the metric each
    `run.json` names (`val_macro_f1` for an imbalanced multiclass label). No tag: a model tag
-   needs a tag schema the cluster may not have. The run is done when that command lists one row
-   per fitted candidate, all with the same training dataset version under TD.
+   needs a tag schema the cluster may not have. The run is done when the three checks of "Done"
+   in **hops-train** "Runs and sweeps" pass, each command run alone: `hops model info <name>`
+   names the feature view of the prompt and a training dataset version; `hops model runs <name>
+   --sweep <id>` lists one row per family with a finished trial, all with the same training
+   dataset version under TD, and each row's TRIALS showing at least two finished for a family that
+   had a grid. A check that fails is a failed run: return it as failed, with the output.
 
 A failed fit: read its traceback (in a job, `hops job wait` prints the log tail), name the cause
-in one line, fix and rerun that candidate, at most three attempts each.
+in one line, fix and rerun that candidate, at most three attempts each. A trial that failed inside
+the grid is recorded with its error and needs no rerun while its family has finished trials.
 
 ## Return
 
-The `hops model runs <name> --sweep <id>` table, the best marked; for a classification the
+The `hops model runs <name> --sweep <id>` table, the best marked, and the trial count per family
+(finished, failed, not run); for a classification the
 baseline beside it, and the plain sentence of "Runs and sweeps" when the best is within 2 points of
 it; any candidate that failed, with its error; and the line to load the best
 (`mr.get_model("<name>", version=<v>)`).

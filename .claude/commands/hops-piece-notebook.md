@@ -35,9 +35,10 @@ A notebook is cells run on the user's own Jupyter kernel and saved with their ou
    `hops notebook info` to find it, since `--cell` refuses a cell the user edited.
 5. An experiment, candidates, a training run or a model asked for in the notebook: the cells
    run the code and **hops-train** is the contract, its "In a notebook" section (read it with
-   `hops skills info hops-train` once, when you reach this step). Every candidate is a run in
-   the model registry, the chosen model registered, both checked with `hops model runs <m>` and
-   `hops model info <m>` (the check is these commands, not a download). Data in a feature group
+   `hops skills info hops-train` once, when you reach this step). Every candidate tries its grid
+   ("A grid per candidate") and is a run in the model registry with its trials in `run.json`, the
+   chosen model registered, checked with the three commands of "Done" in "Runs and sweeps" (the
+   check is these commands, not a download). Data in a feature group
    trains on a feature view of it that leaves out the primary key and event time, so the view
    serves model inputs only and takes every other column (`hops fv create <v> --feature-group <fg>:<n> --except
    <key>,<event time> --labels <label>`, never a hand-picked `select`; text columns one-hot, as
