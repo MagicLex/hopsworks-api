@@ -32,8 +32,10 @@
   Chart.defaults.maintainAspectRatio = false;
   // Room on the right for the end labels, so they and the last tick are never clipped.
   Chart.defaults.layout.padding = { top: 16, right: 12, bottom: 0, left: 0 };
-  // A short entry on the first draw; `hopsChart.draw` updates without one.
-  Chart.defaults.animation = reduceMotion ? false : { duration: 400 };
+  // A short entry on the first draw; `hopsChart.draw` updates without one. Only the duration
+  // is set: Chart.js reads the animation's other defaults (its `type`) from the same object.
+  if (reduceMotion) Chart.defaults.animation = false;
+  else Chart.defaults.animation.duration = 400;
 
   Chart.defaults.elements.line.borderColor = tokens.focus;
   Chart.defaults.elements.line.backgroundColor = tokens.focusFill;
