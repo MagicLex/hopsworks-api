@@ -197,7 +197,10 @@ def _execute(
     cur = None
     try:
         cur = conn.cursor()
-        cur.execute(sql)
+        try:
+            cur.execute(sql)
+        except Exception as exc:  # noqa: BLE001 - the driver raises a mix of types
+            raise click.ClickException(f"Could not run the query: {exc}") from exc
         description = cur.description
         if description is None:
             # Statement that returned no rowset (e.g. CREATE/INSERT). Most users
@@ -209,7 +212,14 @@ def _execute(
             else:
                 output.print_json({"affected_rows": affected})
             return
-        _render_rows(description, _iter_rows(cur, limit), limit)
+        try:
+            _render_rows(description, _iter_rows(cur, limit), limit)
+        except click.ClickException:
+            raise
+        except Exception as exc:  # noqa: BLE001 - rows stream, so a failure can come late
+            raise click.ClickException(
+                f"Could not read the query's rows: {exc}"
+            ) from exc
     finally:
         # Closing the Trino cursor cancels outstanding pages. Closing the connection only closes HTTP.
         if cur is not None:

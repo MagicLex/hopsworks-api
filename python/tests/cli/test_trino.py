@@ -113,3 +113,20 @@ def test_sql_fetch_error_survives_cursor_cleanup_error(monkeypatch):
     assert "fetch failed" in str(result.exception) or "fetch failed" in result.output
     cursor.close.assert_called_once()
     conn.close.assert_called_once()
+
+
+def test_a_rejected_query_is_one_error_line(mock_project):
+    cursor = mock.MagicMock()
+    cursor.execute.side_effect = RuntimeError(
+        "error 401: b'Access Denied: Invalid credentials'"
+    )
+    connection = mock.MagicMock()
+    connection.cursor.return_value = cursor
+    with mock.patch.object(trino, "_connect", return_value=connection):
+        result = CliRunner().invoke(cli, ["sql", "SELECT 1"])
+    assert result.exit_code == 1
+    assert result.output.strip() == (
+        "Error: Could not run the query: error 401: "
+        "b'Access Denied: Invalid credentials'"
+    )
+    connection.close.assert_called_once()
