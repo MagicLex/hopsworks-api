@@ -716,16 +716,17 @@ def app_deploy(
     ) = _deploy_target(project, name, environment, has_requirements, kind, entry, chat)
 
     mountpoint = _project_mount(project)
+    unchanged = 0
     try:
         if mountpoint:
-            import shutil
-
             from hopsworks_common.client.base import _drain_mount
 
+            for relative in sorted({os.path.dirname(f) for f in files}):
+                os.makedirs(os.path.join(mountpoint, remote_dir, relative), exist_ok=True)
             for relative in files:
                 target = os.path.join(mountpoint, remote_dir, relative)
-                os.makedirs(os.path.dirname(target), exist_ok=True)
-                shutil.copyfile(os.path.join(local_dir, relative), target)
+                if not _copy_if_changed(os.path.join(local_dir, relative), target):
+                    unchanged += 1
             # Create or redeploy must read every file on HopsFS, not still staged in the mount.
             _drain_mount()
         else:
@@ -742,7 +743,15 @@ def app_deploy(
         raise click.ClickException(
             f"Could not upload app '{name}' to {remote_dir}: {exc}"
         ) from exc
-    output.success("✓ Uploaded %d files to %s", len(files), remote_dir)
+    if unchanged:
+        output.success(
+            "✓ Uploaded %d files to %s (%d unchanged)",
+            len(files) - unchanged,
+            remote_dir,
+            unchanged,
+        )
+    else:
+        output.success("✓ Uploaded %d files to %s", len(files), remote_dir)
 
     if own_env:
         used = _deploy_environment(
@@ -1465,6 +1474,33 @@ def _project_mount(project: Any) -> str | None:
     ):
         return mountpoint
     return None
+
+
+def _copy_if_changed(source: str, target: str) -> bool:
+    """Copy `source` over `target` unless `target` already holds the same bytes; True when it copied.
+
+    Through the mount a read costs one fetch, while an overwrite costs an open-truncate and an upload
+    behind close (prod 2026-12-10: 49 ms against 162 ms a small file, before the upload), and most of an
+    app's files are unchanged at a redeploy. The compare reads what HopsFS holds: hopsfs-mount serves
+    each open from HopsFS, so a file another writer changed through REST reads back new at once, at the
+    same size or not (prod 2026-12-10).
+    """
+    import os
+    import shutil
+
+    try:
+        if os.path.getsize(source) == os.path.getsize(target):
+            with open(source, "rb") as a, open(target, "rb") as b:
+                while True:
+                    chunk = a.read(1 << 20)
+                    if chunk != b.read(1 << 20):
+                        break
+                    if not chunk:
+                        return False
+    except FileNotFoundError:
+        pass
+    shutil.copyfile(source, target)
+    return True
 
 
 def _deploy_files(local_dir: str, node: bool = False) -> list[str]:
