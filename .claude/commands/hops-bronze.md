@@ -69,7 +69,7 @@ With a `semantic_project`: the metrics are defined in its `path`, a dbt project 
 For each grain in `semantic_project.time_spine.grains` (`day` when it names none), unless `hops fg list` shows `time_spine_<grain>`, write it with `hops semantic time-spine create --start <semantic_project.time_spine.start> --end <semantic_project.time_spine.end> --grain <grain>`; `dbt/models/time_spine.yml` declares each.
 Register it, `hops semantic create <name> --path "$(pwd)/<semantic_project.path>"`, then `hops semantic compile <name> --wait`; an `INVALID` build lists each issue at its file and line: fix the definitions, record why in `decisions`, and compile again.
 Then `hops semantic test <name>`, which runs every metric once on Trino and exits 1 on any failure.
-For each metric in `reconcile`, query its total over all time (`hops semantic query <name> --metrics <metric> -o json`) and run its SQL on Trino (`hops trino query --catalog delta --schema <project>_featurestore "<sql>"`, the project name lowercased); the two must be equal, to the cent for money.
+For each metric in `reconcile`, query its total over all time (`hops semantic query <name> --metrics <metric> -o json`) and run its SQL on Trino (`hops trino query --catalog delta --schema <backing name>_featurestore "<sql>"`, the backing name lowercased); the two must be equal, to the cent for money.
 A mismatch is a defect in the definitions or the generator: find it, fix it, and reconcile again.
 Run the saved queries (`hops semantic saved-queries <name>`, then `hops semantic query <name> --saved-query <saved query> --limit 5`) and check each returns rows.
 Record `outputs.semantic_project` (`name`, `id` from `hops --json semantic show <name>`, the serving `build`, the number of `metrics` from `hops semantic metrics <name>`, and `created: true` when a build of this layer created it) and each reconciliation in `outputs.reconciled` (`metric`, `semantic`, `sql`, `match`).
@@ -90,7 +90,7 @@ Record each in `outputs.jobs` (`{name, cadence, cron, environment, tables}`).
 
 ### verify
 
-Wait for the first catch-up run of the most frequent cadence to finish (`hops job wait <slug>-<cadence> --timeout 840`), then check from its log that it wrote its window and from the table that the rows of that window are there.
+Wait for the first catch-up run of the most frequent cadence to finish (`hops job wait <slug>-<cadence> --timeout 840`), then check from its log that it wrote its window and from the table that the rows of that window are there. When the wait answers that no run is in progress, the next run is a scheduled fire: end the turn and name the job, its next run time and what to check then; never wait in the turn for a schedule.
 Run the daily job once by hand for the last full day only when no daily window has run yet and the user wants it now: it writes yesterday's changes, which the next scheduled run would also write, and a rerun of the same window rewrites the same rows.
 Check the duplicate deliveries a silver layer will have to remove, for the clickstream example: `SELECT count(*) - count(DISTINCT click_id) FROM clickstream_clicks_1` (same catalog and schema) is about 0.001% of the clicks.
 With a `semantic_project`, reconcile `clicks` and `sessions` again: the hourly runs write the fact tables too, so the totals still agree.
