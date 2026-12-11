@@ -30,11 +30,11 @@ from typing import Any
 
 import click
 import yaml
-from hopsworks.cli import agents, factory_spec, output, session, system_doc
+from hopsworks.cli import agents, factory_spec, output, scaffold, session, system_doc
 from hopsworks.cli.commands import analytics, build, mlsystem
 
 
-TEMPLATE = Path(__file__).resolve().parent.parent / "templates" / "hops-factory.md"
+TEMPLATE = "hops-factory.md"
 # Subcommands that read only local files, so they run without a cluster.
 CLUSTER_FREE = {"validate", "launch", "github-token", "draft"}
 
@@ -1682,7 +1682,7 @@ def _write_build_files(target: Path, definition: dict, spec: dict, slug: str) ->
             else ""
         ),
     }
-    text = TEMPLATE.read_text(encoding="utf-8")
+    text = scaffold.load_template(TEMPLATE)
     for key, value in values.items():
         text = text.replace(key, value)
     # Last, so nothing in the user's instructions is read as a placeholder.

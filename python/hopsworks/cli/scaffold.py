@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 from dataclasses import dataclass, field
 from importlib import resources
@@ -58,8 +59,29 @@ class ScaffoldResult:
         return bool(self.written or self.refreshed or self.removed)
 
 
+def template_path(name: str):
+    """The template file to read: ``$HOPS_TEMPLATES/<name>`` when that variable is set and the
+    file exists there, else the packaged copy.
+
+    A host that ships newer playbook text than its installed package (Hopsable's sandbox) points
+    ``HOPS_TEMPLATES`` at it, so what the CLI writes matches what its agent reads.
+
+    Args:
+        name: Filename under ``hopsworks.cli.templates``.
+
+    Returns:
+        A path-like object with ``read_text``.
+    """
+    override = os.environ.get("HOPS_TEMPLATES")
+    if override:
+        candidate = Path(override).expanduser() / name
+        if candidate.is_file():
+            return candidate
+    return resources.files("hopsworks.cli.templates") / name
+
+
 def load_template(name: str = "AGENTS.md") -> str:
-    """Read a packaged template file.
+    """Read a template file (``template_path``).
 
     Args:
         name: Filename under ``hopsworks.cli.templates``.
@@ -67,9 +89,7 @@ def load_template(name: str = "AGENTS.md") -> str:
     Returns:
         The raw template text, placeholders and conditional blocks intact.
     """
-    return (resources.files("hopsworks.cli.templates") / name).read_text(
-        encoding="utf-8"
-    )
+    return template_path(name).read_text(encoding="utf-8")
 
 
 def render(template: str, tags: Iterable[str], variables: Mapping[str, str]) -> str:
