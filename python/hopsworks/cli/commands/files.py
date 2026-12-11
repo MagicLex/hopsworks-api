@@ -16,6 +16,7 @@ from typing import Any
 
 import click
 from hopsworks.cli import output, session
+from hopsworks_common.client.exceptions import RestAPIError
 
 
 # How many entries one listing request asks for.
@@ -86,7 +87,9 @@ def makedirs(dataset_api: Any, path: str) -> bool:
 
     Hopsworks creates one level per request and refuses a missing parent
     (HTTP 422), so the walk goes up to the first existing ancestor and
-    creates the rest top-down.
+    creates the rest top-down. A level another caller creates between the
+    walk and its create (two deployments created at once both make
+    `Resources/deployments`) answers 400; it is there, so the walk goes on.
 
     Args:
         dataset_api: The project's `DatasetApi`.
@@ -101,7 +104,11 @@ def makedirs(dataset_api: Any, path: str) -> bool:
         missing.append(current)
         current = current.rpartition("/")[0]
     for directory in reversed(missing):
-        dataset_api.mkdir(directory)
+        try:
+            dataset_api.mkdir(directory)
+        except RestAPIError:
+            if not dataset_api.exists(directory):
+                raise
     return bool(missing)
 
 
