@@ -294,3 +294,39 @@ def test_a_theme_ships_its_fonts(theme):
     for font in re.findall(r'url\("fonts/([^"]+)"\)', css):
         path = theme.parent / "fonts" / font
         assert path.read_bytes()[:4] == b"wOF2", font
+
+
+def _luminance(colour: str) -> float:
+    return sum(
+        w * c for w, c in zip((0.2126, 0.7152, 0.0722), _linear(colour), strict=True)
+    )
+
+
+@pytest.mark.parametrize("theme", THEMES, ids=lambda t: t.stem)
+def test_the_paper_sits_above_its_stage_in_dark(theme):
+    # hops-design: the output object is one step above the stage in dark, never sunk into it.
+    dark = _vars(_block(theme.read_text(), ':root[data-theme="dark"]'))
+    assert _luminance(dark["--paper"]) > _luminance(dark["--tint"])
+
+
+def _mix(a: str, b: str) -> str:
+    # app.css's zebra: color-mix(in srgb, var(--tint) 50%, transparent) over the page.
+    pa, pb = (
+        (int(a[i : i + 2], 16) for i in (1, 3, 5)),
+        (int(b[i : i + 2], 16) for i in (1, 3, 5)),
+    )
+    return "#" + "".join(
+        f"{round((x + y) / 2):02x}" for x, y in zip(pa, pb, strict=True)
+    )
+
+
+@pytest.mark.parametrize("theme", THEMES, ids=lambda t: t.stem)
+def test_text_holds_on_the_table_zebra(theme):
+    css = theme.read_text()
+    for mode, t in (
+        ("light", _root_tokens(css)),
+        ("dark", _vars(_block(css, ':root[data-theme="dark"]'))),
+    ):
+        zebra = _mix(t["--tint"], t["--bg"])
+        assert _contrast(t["--text"], zebra) >= 4.5, (mode, "text")
+        assert _contrast(t["--muted"], zebra) >= 4.5, (mode, "muted")
