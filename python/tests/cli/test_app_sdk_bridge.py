@@ -256,3 +256,31 @@ def test_a_fifth_sdk_call_in_flight_answers_503_at_once(tmp_path):
         node.terminate()
         log = node.communicate(timeout=30)[0]
     assert log.count("4 calls to sdk.py already in flight") == 1, log
+
+
+@pytest.mark.parametrize(
+    "name,expected",
+    [
+        ("vision_bundle.mjs", "text/javascript; charset=utf-8"),
+        ("pdf.worker.min.mjs", "text/javascript; charset=utf-8"),
+        ("app.js", "text/javascript; charset=utf-8"),
+        ("vision_wasm_internal.wasm", "application/wasm"),
+        ("data.json", "application/json"),
+        ("app.js.map", "application/json"),
+        ("inter.woff2", "font/woff2"),
+        ("inter.woff", "font/woff"),
+        ("inter.ttf", "font/ttf"),
+        ("LOGO.PNG", "image/png"),
+    ],
+)
+def test_static_files_are_served_with_the_type_a_browser_needs(tmp_path, name, expected):
+    """A module script (.mjs) or WebAssembly under application/octet-stream is refused by the browser."""
+    node, port = _start(tmp_path)
+    try:
+        (tmp_path / "app" / "static" / name).write_bytes(b"x")
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/static/{name}", timeout=10) as r:
+            assert r.status == 200
+            assert r.headers["Content-Type"] == expected
+    finally:
+        node.terminate()
+        node.communicate(timeout=30)
