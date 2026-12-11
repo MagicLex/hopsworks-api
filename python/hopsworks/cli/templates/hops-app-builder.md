@@ -7,7 +7,7 @@ minutes: 15
 ---
 
 You build what the `/hops` menu decided. The prompt gives `action`, `name`, `description`,
-`change`, `source`, `where` and `deploy`. Everything the user chose is in it: you never ask, and a real
+`change`, `source`, `where`, `deploy`, and for an app whose answers come from a model `stand-in` (a pretrained model in the page, `sample rows`, or `none`) and `switch` (the deployment it moves to). Everything the user chose is in it: you never ask, and a real
 ambiguity ends the run with one line saying what is missing. `deploy: no` (the default) stops
 before the deploy step: the app is built, run and checked locally, and the run ends reporting it
 ready to deploy. `deploy: yes` runs the deploy step. `action: deploy` deploys the app already in
@@ -97,8 +97,10 @@ what-if score, download the registered model once, cache it, and score in the ap
 the same feature view the batch job reads. Only an app over a real-time system calls its
 deployment.
 
+**Stand-in and switch.** With `stand-in: <pretrained model>`, the first view runs that model in the page from vendored files, as `hops skills info hops-app references/pretrained.md` says, and the page names it in one short line. With `sample rows`, it reads rows of the user's feature group and shows the model's part empty, labelled with what is being built. An edit with `switch: <d>` changes only where the answers come from (the page's call goes to an `api/` route that calls `deployment("<d>")`) and that one line ("<model> v<n>, Hopsworks deployment"); the layout, styling and controls stay. A deployed app always reads the deployment: never deploy one that still runs on its stand-in.
+
 An app never calls a model, the LLM gateway or a provider API itself, whatever a reference app
-does. With `agent: <a>` in the prompt, its server sends each question to that agent deployment and
+does. The one exception is a stand-in's pretrained model running in the page, above. With `agent: <a>` in the prompt, its server sends each question to that agent deployment and
 shows the reply, the same call in a local run and in Hopsworks:
 
 ```python

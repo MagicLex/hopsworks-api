@@ -181,6 +181,8 @@ line why, so `verify` and the next run see what was not done.
 
 ### data, features, train, infer, app
 
+When `system.yaml` lists an app, its Draft comes first, before the data phase, as `/hops` Pieces step 0 says (a pretrained model in the page or sampled real rows, the source named in the app); the app phase then switches it onto the deployment.
+
 When the first of these phases starts, read `hops skills info hops-reqs references/build-phases.md` and follow its
 section for each phase in turn.
 
