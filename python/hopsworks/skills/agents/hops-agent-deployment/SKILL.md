@@ -94,7 +94,7 @@ agent_app = AgentApp(
     description="Answers catalogue questions and handles refunds.",
     framework="langgraph",                 # picks the tracing instrumentation
     # No memory= here: the deployment's policy configures it (every tier by default).
-    welcome_message="How can I help?",
+    welcome_message="Ask about the music catalogue.",
     suggested_prompts=["What albums do you have by Prince?"],
     tool_events=True,                      # tool calls show as progress chips in the chat
 )
