@@ -95,7 +95,7 @@ Fix and rerun until the checks pass; record the counts in `outputs`.
 Schedule each job with catch-up (`hops job schedule set <slug>-<cadence> "<schedule.cadences.<cadence>.cron>" --start-time <when the backfill started> --catchup --max-catchup-runs <its max_catchup_runs>`), so the windows continue from the backfill and missed ones are replayed.
 The start time is the time that job's backfill run started, not rounded: the first run is the first time the cron fires after it, for the cron interval that ends then, so rows that arrived during the backfill are in it.
 The command prints the next run, which with a start in the past is a missed window being replayed; record the first window, in `outputs.jobs`.
-With `quality.alert_on_failure`, create a failure alert on each job (`hops job alert create <slug>-<cadence> --receiver <receiver> --status failed --severity critical`; `hops alert receiver list` for the receiver, asking which one when there are several, and recording it).
+With `quality.alert_on_failure`, create a failure alert on each job (`hops job alert create <slug>-<cadence> --receiver <receiver> --status failed --severity critical`; `hops alert receiver list` for the receiver, asking which one when there are several, and recording it; with none, no alert (**hops-job**, Alerts)).
 Tag every silver and rejects feature group `analytics_table` with `{"layer": "silver", "lifecycle": "<layer.lifecycle>"}` (`hops fg tag add <name> analytics_table --value '...'`).
 When the cluster has no `analytics_table` tag schema (HTTP 404, error 370000), leave the tables untagged, record it in `decisions`, and say once that an admin installs it (hops-analytics, The analytics_table tag).
 

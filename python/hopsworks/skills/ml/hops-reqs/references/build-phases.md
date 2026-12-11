@@ -51,7 +51,7 @@ never a snapshot or pre-joined group for point-in-time correctness, which the fe
 provides (**hops-fv**). Write the unit and integration tests. Commit, build the bundle, run the backfill
 in this shell when its sources fit (the Rules), else with `hops job backfill`, verify with bounded reads (`hops sql` count and newest event time,
 `hops fg preview`), attach the schedule with its offsets and a failure alert
-(`hops job alert create ... --status failed`), or start the continuous execution; for a batch
+(`hops job alert create ... --status failed`, only with a receiver: **hops-job**, Alerts), or start the continuous execution; for a batch
 system run `benchmarks/benchmark_features.py` over one full window. Record each pipeline with its
 environment, job, tests and benchmark. `met` when every pipeline has verified rows, a verified
 schedule or running execution with its alert, and passing tests.
