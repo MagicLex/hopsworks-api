@@ -370,6 +370,17 @@ hops search "transactions" --keyword fraud --keyword production
 hops search --tag "ownership:owner=jim" --tag "lifecycle:env=prod"
 ```
 
+## Free the project's compute
+
+Stop what runs; nothing is deleted and each starts again by its own command.
+
+```bash
+hops job stop <name> | hops app stop <name> | hops deployment stop <name>
+hops notebook stop | hops session stop     # your own Jupyter and terminal
+hops workload list                         # owner: every member's Jupyter, terminals, Ray, DAGs
+hops workload stop jupyter|terminal|ray|dag <ref>   # a DAG pauses; `hops workload resume dag <id>`
+```
+
 ## Session (teleport)
 
 Move a coding agent session between this machine and a Hopsworks terminal pod (Claude Code is pre-installed in the pod image). `push` hands the session you are in to the pod, which lands it on its own; `pull` reclaims it; `new` starts a fresh one on the pod; `mirror` streams the live pod terminal to your laptop.
@@ -389,11 +400,7 @@ hops git provider set --provider github --username <you>   # Register a personal
 hops git provider login            # Browser login saved as the account's GitHub provider (no delete_repo; gh's own login is untouched)
 ```
 
-Notes:
-1. Push and new wait briefly for the pod's landing ack, then print `Landed on pod`. On a cold start (the push that boots the pod) it may print `Not landed yet`; it still lands via the pod boot shell.
-2. The watcher lands a pushed session only once a terminal is open (a tmux session exists). Open the terminal tab first, then run `hops session start`.
-3. Sessions stage per working directory (a slug of the cwd). `claude --resume` resolves only from a path that hashes to the same slug, which `pull` prints for you.
-4. `push` can sync your git checkout to the pod. It asks once how the pod should authenticate: an existing SSH key, a new passphrase-free key it generates for Hopsworks (`ssh-keygen`, then `gh ssh-key add` when the GitHub CLI is logged in; Linux/macOS/WSL only), or a provider personal access token registered with Hopsworks (the pod clones over HTTPS; the only option for an HTTPS remote). The answer is remembered in `~/.hops.toml`.
+Landing, the working-directory slug and the git sync of a push: the `hops-session` skill (`hops skills info hops-session`).
 
 ## Context and LLM Integration
 
