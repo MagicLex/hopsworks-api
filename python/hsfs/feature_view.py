@@ -2350,7 +2350,7 @@ class FeatureView:
                 Where it applies, the training dataset data will be coalesced into a
                 single partition before writing, and the resulting training dataset
                 will be a single file per split.
-            seed: Optionally, define a seed to create the random splits with, in order to guarantee reproducability.
+            seed: Optionally, define a seed to create the random splits with, in order to guarantee reproducibility.
             statistics_config:
                 A configuration object, or a dictionary with keys:
 
@@ -2670,7 +2670,7 @@ class FeatureView:
                 single partition before writing, and the resulting training dataset
                 will be a single file per split. Default False.
             seed: Optionally, define a seed to create the random splits with, in order
-                to guarantee reproducability, defaults to `None`.
+                to guarantee reproducibility, defaults to `None`.
             statistics_config: A configuration object, or a dictionary with keys
                 "`enabled`" to generally enable descriptive statistics computation for
                 this feature group, `"correlations`" to turn on feature correlation
@@ -2983,7 +2983,7 @@ class FeatureView:
                 single partition before writing, and the resulting training dataset
                 will be a single file per split. Default False.
             seed: Optionally, define a seed to create the random splits with, in order
-                to guarantee reproducability, defaults to `None`.
+                to guarantee reproducibility, defaults to `None`.
             statistics_config: A configuration object, or a dictionary with keys
                 "`enabled`" to generally enable descriptive statistics computation for
                 this feature group, `"correlations`" to turn on feature correlation
