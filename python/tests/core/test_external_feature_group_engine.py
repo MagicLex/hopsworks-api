@@ -167,6 +167,51 @@ class TestExternalFeatureGroupEngine:
         assert "path 's3://bucket/events'" in str(e_info.value)
         assert "None" not in str(e_info.value)
 
+    @pytest.mark.parametrize("sampled_rows", [None, 3])
+    def test_schema_from_data_source_accepts_a_sample_with_rows(
+        self, mocker, sampled_rows
+    ):
+        mocker.patch("hsfs.engine._get_type")
+        mock_get_data = mocker.patch("hsfs.core.data_source.DataSource.get_data")
+        mock_get_data.return_value = dsd.DataSourceData(
+            features=[{"name": "id", "type": "bigint"}], sampled_rows=sampled_rows
+        )
+        fg = feature_group.ExternalFeatureGroup(
+            name="shop_orders",
+            version=1,
+            featurestore_id=99,
+            primary_key=["id"],
+            data_source=ds.DataSource(table="orders"),
+        )
+
+        features = external_feature_group_engine.schema_from_data_source(fg)
+
+        assert [f.name for f in features] == ["id"]
+
+    def test_schema_from_data_source_refuses_an_empty_sample(self, mocker):
+        mocker.patch("hsfs.engine._get_type")
+        mock_get_data = mocker.patch("hsfs.core.data_source.DataSource.get_data")
+        mock_get_data.return_value = dsd.DataSourceData(
+            features=[{"name": "id", "type": "bigint"}], sampled_rows=0
+        )
+        connector = mocker.MagicMock()
+        connector.name = "shopify_prod"
+        fg = feature_group.ExternalFeatureGroup(
+            name="shop_orders",
+            version=1,
+            featurestore_id=99,
+            primary_key=["id"],
+            data_source=ds.DataSource(storage_connector=connector, table="orders"),
+        )
+
+        with pytest.raises(exceptions.FeatureStoreException) as e_info:
+            external_feature_group_engine.schema_from_data_source(fg)
+
+        assert str(e_info.value) == (
+            "shopify_prod returned no row for orders, so its columns are not known."
+            " Ingest it once it has rows."
+        )
+
     def test_save_arrowflight_failed_schema_fetch(self, mocker):
         """A refused read reaches the caller as the source's own message, through _save.
 
