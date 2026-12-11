@@ -33,7 +33,6 @@ import decimal
 import json
 import logging
 import os
-import re
 import threading
 import time
 from functools import lru_cache
@@ -55,6 +54,7 @@ CATALOG_SECONDS = 600
 LLM_TIMEOUT_S = 90
 # A Data owner can set the project default model while the app runs: the LLM is looked up again after this long.
 LLM_SECONDS = 300
+LLM_MAX_TOKENS = 1024
 
 app = FastAPI(title="Ask the shop", docs_url=None, redoc_url=None)
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
@@ -137,25 +137,12 @@ def _llm() -> tuple[Any, str | None, str | None]:
         return _llm_found["value"]
 
 
-def _temperature(model: str) -> dict[str, float]:
-    """Temperature 0 for repeatable answers, left out for OpenAI's reasoning models.
-
-    The o-series, GPT-5 and GPT-6 set their own sampling, so they are sent none. Only
-    their whole ids match (o3, o4-mini, gpt-5.1), so a deployment named o11y keeps 0.
-    `default`, the project default model, may be one of them, so it is sent none too.
-    """
-    name = model.strip().lower().rsplit("/", 1)[-1]
-    if name == "default" or re.match(r"(o[134]|gpt-[56])([.-]|$)", name):
-        return {}
-    return {"temperature": 0}
-
-
 def _chat(messages: list[dict[str, str]]) -> str:
-    """One reply of the app's LLM, at temperature 0 where the model takes one."""
+    """One reply of the app's LLM. No temperature is sent: Claude 5 models on the gateway reject it."""
     client, model, _ = _llm()
     try:
         reply = client.chat.completions.create(
-            model=model, messages=messages, **_temperature(model)
+            model=model, messages=messages, max_tokens=LLM_MAX_TOKENS
         )
     except Exception as exc:
         # The gateway's reply can carry a provider's text, so it stays in the app's log.
@@ -244,6 +231,7 @@ def ask(body: Ask) -> dict:
         raise HTTPException(
             503,
             f"The app has no LLM on the project's LLM gateway: {problem} "
+            "(`hops llm gateway status` says why) "
             "Queries edited by hand still run.",
         )
     found = catalog()

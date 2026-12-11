@@ -2210,18 +2210,18 @@ def test_the_shop_app_asks_the_model_hopsworks_gave_it(shop_app):
     assert said == "ok"
     asked = shop_app.project.serving.asked
     assert asked[0] == ("client", {"timeout": shop_app.LLM_TIMEOUT_S})
-    # The project default may be a model that sets its own sampling.
+    # No temperature: Claude 5 models on the gateway reject it.
     assert asked[1] == (
         "chat",
         {
             "model": "default",
             "messages": [{"role": "user", "content": "revenue by month"}],
+            "max_tokens": shop_app.LLM_MAX_TOKENS,
         },
     )
     # Looked up once, then kept for LLM_SECONDS.
     shop_app._chat([{"role": "user", "content": "again"}])
     assert [kind for kind, _ in asked] == ["client", "chat", "chat"]
-    assert shop_app._temperature("openai/gpt-4.1") == {"temperature": 0}
 
 
 def test_the_shop_app_without_a_usable_model_says_why_and_takes_no_question(shop_app):

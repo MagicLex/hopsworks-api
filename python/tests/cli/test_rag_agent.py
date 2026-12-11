@@ -418,6 +418,7 @@ def test_the_llm_is_the_workload_model_through_the_sdk_client(monkeypatch):
         "base_url": "http://ingress/v1/proja/llmgateway/",
         # LangChain keeps api_key as a secret it masks; any other argument it serializes.
         "api_key": "serving-key",
+        "max_tokens": 1024,
     }
     assert async_client.made == {
         "base_url": "http://ingress/v1/proja/llmgateway/",
@@ -439,27 +440,6 @@ def test_a_failed_llm_lookup_keeps_its_text_out_of_the_answer():
     predict.serving = SimpleNamespace(get_workload_llm_client=failing)
     llm, problem = predict._llm()
     assert llm is None and "RAW-BODY" not in problem and "logs" in problem
-
-
-@pytest.mark.parametrize(
-    ("model", "temperature"),
-    [
-        # OpenAI's reasoning models set their own sampling
-        ("o3", None),
-        ("o4-mini", None),
-        ("openai/gpt-5.1", None),
-        ("gpt-6-luna", None),
-        # the project default model may be one of them
-        ("default", None),
-        # a deployment whose name only starts like one keeps temperature 0
-        ("o11y", 0),
-        ("gpt-oss-20b", 0),
-        ("llama-3.1-8b", 0),
-    ],
-)
-def test_temperature_zero_except_for_openai_reasoning_models(model, temperature):
-    assert agent._temperature(model).get("temperature") == temperature
-
 
 @pytest.mark.parametrize(
     "model,effort",

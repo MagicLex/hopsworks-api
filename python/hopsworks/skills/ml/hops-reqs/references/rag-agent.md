@@ -74,7 +74,7 @@ the count and `data.docs.status: present` when there is at least one.
 The LLM is not asked here.
 The `ml-agent` factory's form picked a model of the project's LLM gateway, recorded as `inference.agent.llm`: `{source: DEFAULT}` for the project default model, or `{source: PROJECT | SHARED | EXTERNAL, id: <id>}` as `ModelServing.get_llm_models()` lists it.
 The agent deployment is created with that pick, and Hopsworks gives it the gateway's address and the model in `HOPSWORKS_LLM_OPENAI_BASE_URL` and `HOPSWORKS_LLM_MODEL`; the agent calls the gateway with its own serving key, so no provider key is asked for, saved or recorded.
-Without a usable model (the gateway off for the project, no default model) the agent still deploys and answers with the retrieved passages only, and the report says who sets the default model (a Data Owner, in the project settings under LLM Gateway).
+Without a usable model (the gateway off for the project, no default model) the agent still deploys and answers with the retrieved passages only, and the report says, from `hops llm gateway status`, why access is off and who sets the default model (a Data Owner, in the project settings under LLM Gateway).
 A system recorded before the pick has `inference.agent.llm: {endpoint_env, api_key_env, model_env}` and its own `agent.py` reading the account variables: leave both as they are.
 
 ## data: the user's events
