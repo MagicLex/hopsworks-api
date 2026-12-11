@@ -1954,48 +1954,41 @@ def test_the_template_has_the_contracts_keys():
     assert list(template["jobs"]) == ["ingest", "compile", "embed", "reset", "resolve"]
 
 
-def test_the_skill_follows_a_branch_of_the_app_and_names_no_commit_of_it():
-    followed = re.findall(r"ontology-app@(\S+)", (REF / "requirements.txt").read_text())
-    assert len(followed) == 1
-    # The app's branch of this release line: a commit here would have to move with every app commit.
-    assert re.fullmatch(r"main|branch-\d+\.\d+", followed[0])
+def test_the_skill_pins_one_commit_of_the_apps_fork_in_requirements_only():
+    pinned = re.findall(
+        r"MagicLex/ontology-app@(\S+)", (REF / "requirements.txt").read_text()
+    )
+    # Hopsable's image ships the fork's commit with the platform embedder, which upstream's branch lacks.
+    assert len(pinned) == 1
+    assert re.fullmatch(r"[0-9a-f]{40}", pinned[0])
     skill = REF.parents[1]
     assert not [
         (path.name, commit)
         for path in skill.rglob("*")
         if path.is_file()
+        and path.name != "requirements.txt"
         and path.suffix in {".md", ".txt", ".yaml", ".template", ".py"}
         for commit in re.findall(r"ontology-app@([0-9a-f]{7,40})\b", path.read_text())
     ]
 
 
-def test_the_env_phase_takes_the_images_app_by_its_branch_and_a_clone_at_a_commit():
+def test_the_env_phase_takes_the_images_app_at_the_pinned_commit_and_a_clone_at_it():
     readme = _build_text()
     section = readme[readme.index("## env\n") : readme.index("## models\n")]
 
     assert (
-        "The image ships its release line's app when `ref` is a branch name, any value other than `null` and a 40-character commit."
+        "The app and the jobs run in `python-agent-pipeline` itself when its image already ships the ontology app at `$AO_COMMIT`"
         in section
     )
     assert (
-        "2. **The image's environment.** When it ships the app, `ENV=python-agent-pipeline` and `AO_COMMIT` is the `commit` the job printed: nothing is cloned or installed."
+        "2. **The image's environment.** When it matches, `ENV=python-agent-pipeline` and `AO_COMMIT` is the pinned commit: nothing is cloned or installed."
         in section
     )
     clone = section[section.index("3. **A clone.**") :]
-    # The clone is made for one commit, which the check after the install compares.
-    assert (
-        'AO_COMMIT=$(git ls-remote https://github.com/logicalclocks/ontology-app "refs/heads/$AO_REF" | cut -f1)'
-        in clone
-    )
-    assert (
-        'sed "s|ontology-app@$AO_REF|ontology-app@$AO_COMMIT|" $REF/requirements.txt > requirements.txt'
-        in clone
-    )
+    assert "`ENV=ontology-${AO_COMMIT:0:8}`" in clone
+    assert "cp $REF/requirements.txt ." in clone
     assert "A cluster without internet access cannot reach GitHub" in clone
-    assert (
-        "AO_REF=$(grep -o 'ontology-app@[^ ]*' $REF/requirements.txt | cut -d@ -f2)"
-        in readme
-    )
+    assert "`commit` equal to `$AO_COMMIT`" in clone
 
 
 def test_app_commit_prints_the_installed_apps_version_and_commit(monkeypatch, capsys):
@@ -2041,13 +2034,23 @@ def test_app_commit_prints_the_installed_apps_version_and_commit(monkeypatch, ca
     monkeypatch.delenv("HOPS_ONTOLOGY_EMBEDDING")
     wheel = SimpleNamespace(version="1.4.0", read_text=lambda name: None)
     monkeypatch.setattr(module.metadata, "distribution", lambda name: wheel)
-    assert module.installed() == {"version": "1.4.0", "commit": None, "ref": None, "embedding": None}
+    assert module.installed() == {
+        "version": "1.4.0",
+        "commit": None,
+        "ref": None,
+        "embedding": None,
+    }
 
     def missing(name):
         raise module.metadata.PackageNotFoundError(name)
 
     monkeypatch.setattr(module.metadata, "distribution", missing)
-    assert module.installed() == {"version": None, "commit": None, "ref": None, "embedding": None}
+    assert module.installed() == {
+        "version": None,
+        "commit": None,
+        "ref": None,
+        "embedding": None,
+    }
 
 
 def test_app_commit_says_whether_the_chat_agent_can_be_imported(monkeypatch):
@@ -2118,12 +2121,12 @@ def test_app_commit_prints_the_images_relate_version(monkeypatch, capsys):
 
 
 def test_the_pin_is_the_commit_hopsables_image_ships():
-    # The minihops python-feature-pipeline image 9121f73d installs this commit of the fork (HABLE-369).
+    # Hopsable's python-agent-pipeline image installs this commit of the fork (HABLE-369).
     assert re.findall(
         r"^auto-ontology-server @ git\+https://github.com/([\w-]+/[\w-]+)@([0-9a-f]{40})$",
         (REF / "requirements.txt").read_text(),
         re.M,
-    ) == [("MagicLex/ontology-app", "a6effac0470e244b373d11fdb96fda90e4eec36b")]
+    ) == [("MagicLex/ontology-app", "0aa1a95ccc110f2891f1d05617395a234a941ca0")]
 
 
 def _first_block() -> str:
@@ -2171,7 +2174,7 @@ def test_the_first_block_resolves_its_paths_from_the_installed_package(tmp_path)
     ref = Path(found["REF"])
     assert ref.resolve() == REF.resolve()
     assert found["SYSTEM_DIR"] == "Users/me/systems/sales"
-    assert found["AO_COMMIT"] == "a6effac0470e244b373d11fdb96fda90e4eec36b"
+    assert found["AO_COMMIT"] == "0aa1a95ccc110f2891f1d05617395a234a941ca0"
     # Every file a build step copies, reads or uploads from $REF or REF is there.
     named = set()
     for path in REF.glob("*.md"):
@@ -2897,9 +2900,7 @@ def test_the_agent_gets_its_chat_app_from_the_folder_holding_the_ontologys_page(
     # The page is in the folder before the chat app first starts from it.
     assert step.index(
         "mkdir -p /Projects/<backing name>/Resources/chat-apps/${AGENT}_chat/web"
-    ) < (
-        step.index("```python")
-    )
+    ) < (step.index("```python"))
     assert (
         'sed "s|<app>|$SLUG|" $REF/chat/web/main.jsx > '
         "/Projects/<backing name>/Resources/chat-apps/${AGENT}_chat/web/main.jsx"
