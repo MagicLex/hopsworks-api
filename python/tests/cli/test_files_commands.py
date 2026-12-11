@@ -163,25 +163,29 @@ def test_mkdir_reports_a_failure(dataset_api):
 
 
 @pytest.mark.parametrize(
-    ("remote", "upload_path"),
+    ("remote", "upload_path", "file_name"),
     [
-        ("Resources/data.csv", "Resources"),
-        ("data.csv", "."),
-        ("Resources/dir", "Resources/dir"),
+        ("Resources/data.csv", "Resources", "data.csv"),
+        ("data.csv", ".", "data.csv"),
+        ("Resources/dir", "Resources/dir", None),
     ],
 )
 def test_upload_uses_the_parent_when_the_remote_names_the_file(
-    dataset_api, tmp_path, remote, upload_path
+    dataset_api, tmp_path, remote, upload_path, file_name
 ):
     local = tmp_path / "data.csv"
     local.write_text("a\n")
+    dataset_api._get.return_value = {"attributes": {"dir": True}}
     dataset_api.upload.return_value = None
     result = CliRunner().invoke(
         cli, ["files", "upload", str(local), remote, "--overwrite"]
     )
     assert result.exit_code == 0, result.output
     dataset_api.upload.assert_called_once_with(
-        local_path=str(local), upload_path=upload_path, overwrite=True
+        local_path=str(local),
+        upload_path=upload_path,
+        overwrite=True,
+        file_name=file_name,
     )
     assert f"Uploaded to {remote}" in result.output
 
@@ -189,10 +193,11 @@ def test_upload_uses_the_parent_when_the_remote_names_the_file(
 def test_upload_reports_a_failure(dataset_api, tmp_path):
     local = tmp_path / "data.csv"
     local.write_text("a\n")
+    dataset_api._get.return_value = {"attributes": {"dir": True}}
     dataset_api.upload.side_effect = RuntimeError("quota")
     result = CliRunner().invoke(cli, ["files", "upload", str(local), "Resources"])
     assert result.exit_code == 1
-    assert "Upload failed: quota" in result.output
+    assert f"Could not upload '{local}': quota" in result.output
 
 
 def test_download_passes_destination_and_overwrite(dataset_api, tmp_path):
