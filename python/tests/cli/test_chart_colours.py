@@ -366,3 +366,93 @@ def test_a_line_is_drawn_straight_between_its_points():
         "defaults": [0, "default"],
         "datasets": [[0, "default"], [0, "default"], [0.4, None]],
     }
+
+
+# Loads Chart.js and the theme, then runs the label plugin's draw on a chart given as argv[4]:
+# the canvas records each label drawn, and measures text at 6px a character.
+_LABELS = """
+global.window = global; global.self = global;
+window.matchMedia = () => ({ matches: false, addEventListener() {} });
+const tokens = JSON.parse(process.argv[3]);
+global.document = { documentElement: {} };
+window.getComputedStyle = () => ({ getPropertyValue: (name) => tokens[name] ?? "" });
+const Chart = require(process.argv[1]);
+window.Chart = Chart;
+require(process.argv[2]);
+const spec = JSON.parse(process.argv[4]);
+const drawn = [];
+const ctx = { save() {}, restore() {}, measureText: (t) => ({ width: 6 * t.length }),
+  fillText: (text, x, y) => drawn.push(text) };
+const chart = {
+  ctx, options: { indexAxis: spec.indexAxis, plugins: {} },
+  data: { datasets: spec.datasets.map((d) => ({ data: d.data })) },
+  getDatasetMeta: (i) => ({ type: "bar", hidden: false, vScale: { options: { stacked: spec.stacked } },
+    data: spec.datasets[i].bars }),
+};
+Chart.registry.plugins.get("hopsLabels").afterDatasetsDraw(chart, {}, {});
+console.log(JSON.stringify(drawn));
+"""
+
+
+def _labels(spec: dict) -> list[str]:
+    done = subprocess.run(
+        [
+            "node",
+            "-e",
+            _LABELS,
+            str(VENDOR),
+            str(THEME),
+            json.dumps(_root_tokens(CSS.read_text())),
+            json.dumps(spec),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr[-400:]
+    return json.loads(done.stdout)
+
+
+def test_bar_labels_that_would_collide_keep_the_larger_value():
+    """hops-design Direct labels: labels 18px apart, the less important one dropped."""
+    # Two bars 12px apart with their ends 4px apart: their labels overlap; the third is clear.
+    spec = {
+        "stacked": False,
+        "datasets": [
+            {
+                "data": [120, 130, 40],
+                "bars": [
+                    {"x": 100, "y": 54},
+                    {"x": 112, "y": 50},
+                    {"x": 300, "y": 150},
+                ],
+            }
+        ],
+    }
+    assert _labels(spec) == ["130", "40"]
+
+
+def test_bar_labels_far_apart_are_all_drawn():
+    spec = {
+        "stacked": False,
+        "datasets": [
+            {
+                "data": [5, 7, 9],
+                "bars": [{"x": 50, "y": 90}, {"x": 150, "y": 80}, {"x": 250, "y": 70}],
+            }
+        ],
+    }
+    assert sorted(_labels(spec)) == ["5", "7", "9"]
+
+
+def test_stacked_segments_carry_no_value_label():
+    """hops-design Direct labels: a stacked segment's end is not its value."""
+    spec = {
+        "stacked": True,
+        "datasets": [
+            {"data": [5, 7], "bars": [{"x": 50, "y": 90}, {"x": 150, "y": 80}]},
+            {"data": [3, 4], "bars": [{"x": 50, "y": 60}, {"x": 150, "y": 40}]},
+        ],
+    }
+    assert _labels(spec) == []

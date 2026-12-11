@@ -83,7 +83,7 @@ layout needs it.
 | `.display` (`.label`, `.figure` with `.unit` parts) | the headline figure at display size; a `.unit` wears the accent |
 | `.split` of two or more children, then `.parts` | the headline's parts as one bar by share (`style="flex: <value>"`), its legend under it; two parts take the two series colours, three or more take context, and the part the finding names carries `.focus` in both |
 | `.chips` of `.chip` (`.av` initials, a value) | who or what the numbers belong to |
-| `.sheet`, `.sheet > .end`, `.mark-1` to `.mark-3` | the output as an object, paper on the page's own ground, never inside a tinted `.stage` (a panel on a fill; `.stage` only as `.stage.photo`); `.sheet.page` reserves a page's height for a page-shaped output; `.end` sits at its bottom; a mark tints a value on it: `.mark-1` the headline value (chart focus), `.mark-2` and `.mark-3` its two parts, in the colours of `.split`; a control that acts on the sheet (a find box, a legend) sits above it |
+| `.sheet`, `.sheet > .end`, `.mark-1` to `.mark-3` | the output as an object, paper on the page's own ground: a `.stage` around it has no fill, and only `.stage.photo` gives it a ground; `.sheet.page` reserves a page's height for a page-shaped output; `.end` sits at its bottom; a mark tints a value on it: `.mark-1` the headline value (chart focus), `.mark-2` and `.mark-3` its two parts, in the colours of `.split`; a control that acts on the sheet (a find box, a legend) sits above it |
 | `.thumbs` of `button.thumb` | the other objects, small; `aria-selected` on the open one |
 | `.drop` | a file drop: the primary button, then a drawing or two words |
 | `.badge`, `.badge.accent` | an attribute of a row as a pill |
