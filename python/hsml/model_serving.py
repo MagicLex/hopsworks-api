@@ -725,6 +725,7 @@ class ModelServing:
         chat_config: dict[str, Any] | str | None = None,
         public_card: bool | None = None,
         llm: dict[str, str] | None = None,
+        env_vars: dict[str, str] | None = None,
     ) -> Deployment:
         """Deploy a Python script or package as an agent.
 
@@ -814,6 +815,7 @@ class ModelServing:
                 Model of the project's LLM gateway that code in the agent gets by default, as `{"source": "PROJECT" | "SHARED" | "EXTERNAL", "id": ...}` taken from [`ModelServing.get_llm_models`][hsml.model_serving.ModelServing.get_llm_models].
                 When omitted, a new agent follows the project default model and an existing agent keeps its choice.
                 To make an existing agent follow the project default again, set `{"source": "DEFAULT"}`.
+            env_vars: Environment variables of the agent's predictor. A redeploy adds or replaces these keys and keeps the others.
 
         Returns:
             The deployment metadata object.
@@ -953,6 +955,7 @@ class ModelServing:
             git_auto_redeploy=git_auto_redeploy if git_backed else False,
             knative_mode=knative_mode,
             llm=llm,
+            env_vars=env_vars,
         )
 
         existing = self.get_deployment(name)
@@ -1005,6 +1008,13 @@ class ModelServing:
             # already preserved by the backend.
             if framework is None:
                 predictor._agent_framework = existing.predictor.agent_framework
+            # A redeploy keeps the agent's other variables (its own, and the ones Hopsworks reads back); the
+            # keys passed here win.
+            if existing.predictor.env_vars:
+                predictor._env_vars = {
+                    **existing.predictor.env_vars,
+                    **(env_vars or {}),
+                }
         # Always set, `custom` when nothing names one: the framework is what tells the platform this
         # deployment is an agent rather than a plain Python endpoint (it leaves the inference logger
         # sidecar out of an agent's pods, and a plain endpoint needs it for fv.log()).
