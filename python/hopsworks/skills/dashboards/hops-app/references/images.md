@@ -1,7 +1,7 @@
 # App images
 
 Part of **hops-app**: read when an app's subject is a thing a photo shows. An app carries at most
-one photo, the ground of its stage behind the output (hops-design "The first screen"). The app
+one photo, the ground of its stage behind the output (hops-design "Layout: qualities, not a frame"). The app
 serves it from `static/img/`: an app reaches no CDN, and the library forbids hotlinking.
 
 ## When
