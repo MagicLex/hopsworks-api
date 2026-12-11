@@ -4,35 +4,33 @@
 // (references/look.md, Charts).
 (() => {
   const { Chart } = window;
-  // hops-design "Chart colours": each at 3:1 or more on its mode's page and tint, each pair
-  // OKLab ΔE 8 or more in normal, protan and deutan vision. `tokens` holds the current mode's
-  // values; `theme(dark)` swaps them and recolours the charts already drawn.
-  const LIGHT = {
-    focus: "#1b7d5e",
-    focusFill: "rgba(27, 125, 94, 0.12)",
-    context: "#8a8a8a",
-    contextFill: "rgba(138, 138, 138, 0.12)",
-    series: ["#186781", "#8449bb"],
-    danger: "#e7000b",
-    muted: "#737373",
-    grid: "#e5e5e5",
-    text: "#252525",
-    bg: "#ffffff",
-  };
-  const DARK = {
-    focus: "#1eb182",
-    focusFill: "rgba(30, 177, 130, 0.12)",
-    context: "#7a7a7a",
-    contextFill: "rgba(122, 122, 122, 0.12)",
-    series: ["#41b7dc", "#9b51e0"],
-    danger: "#e7000b",
-    muted: "#9a9fa6",
-    grid: "#262a30",
-    text: "#ececec",
-    bg: "#0b0d10",
-  };
-  const tokens = { ...LIGHT, series: [...LIGHT.series] };
-  const font = 'Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+  // The chart colours are the page's tokens (app.css and the theme in static/themes/: hops-design
+  // "Chart colours"), read from CSS, so a chart follows the theme and the mode. `tokens` holds the
+  // current values; `theme()` reads them again and recolours the charts already drawn.
+  function hexFill(colour) {
+    const m = /^#([0-9a-f]{6})$/i.exec(colour);
+    if (!m) return colour;
+    const n = parseInt(m[1], 16);
+    return `rgba(${n >> 16}, ${(n >> 8) & 255}, ${n & 255}, 0.12)`;
+  }
+  function read() {
+    const style = getComputedStyle(document.documentElement);
+    const v = (name) => style.getPropertyValue(name).trim();
+    return {
+      focus: v("--chart-focus"),
+      focusFill: hexFill(v("--chart-focus")),
+      context: v("--chart-context"),
+      contextFill: hexFill(v("--chart-context")),
+      series: [v("--chart-series-1"), v("--chart-series-2")],
+      danger: v("--danger"),
+      muted: v("--muted"),
+      grid: v("--line"),
+      text: v("--text"),
+      bg: v("--bg"),
+    };
+  }
+  const tokens = read();
+  const font = getComputedStyle(document.documentElement).getPropertyValue("--font").trim() || "system-ui, sans-serif";
   const NARROW = 600;
   const LABEL_GAP = 18;
   const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -305,12 +303,12 @@
   // `series` for two equal series, `danger` for a breach. `colours(labels, focusLabel)` colours bars.
   const colours = (labels, focusLabel) => labels.map((l) => (l === focusLabel ? tokens.focus : tokens.context));
 
-  // Switch every chart to a mode: the tokens, the defaults, and each drawn chart's own colours
-  // (a dataset colour that is one mode's token becomes the other mode's).
-  function theme(dark) {
-    const from = dark ? LIGHT : DARK, to = dark ? DARK : LIGHT;
+  // Switch every chart to the page's current mode: the tokens, the defaults, and each drawn
+  // chart's own colours (a dataset colour that was a token becomes that token's new value).
+  function theme() {
+    const from = { ...tokens, series: [...tokens.series] }, to = read();
     const pairs = new Map();
-    for (const key of ["focus", "focusFill", "context", "contextFill", "muted", "grid", "text", "bg"]) pairs.set(from[key], to[key]);
+    for (const key of ["focus", "focusFill", "context", "contextFill", "danger", "muted", "grid", "text", "bg"]) pairs.set(from[key], to[key]);
     from.series.forEach((c, i) => pairs.set(c, to.series[i]));
     const swap = (c) => (Array.isArray(c) ? c.map(swap) : pairs.get(c) ?? c);
     Object.assign(tokens, to, { series: [...to.series] });
