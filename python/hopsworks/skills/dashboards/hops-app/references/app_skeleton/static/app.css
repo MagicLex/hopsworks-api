@@ -19,7 +19,25 @@
   --mono: "IBM Plex Mono", ui-monospace, monospace;
   /* The one spacing scale. */
   --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px;
+  /* An output shown as an object (.sheet) is paper in both modes. */
+  --paper: #ffffff; --paper-text: #252525; --paper-muted: #737373; --paper-line: #e5e5e5;
   color-scheme: light;
+}
+/* The dark mode (hops-design "Tokens", dark column): the system's choice unless the user
+   picked one with the band's mode button, which sets data-theme on <html> (app.js). */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --accent-soft: #12261f; --bg: #0b0d10; --tint: #14171b; --text: #ececec; --muted: #9a9fa6;
+    --line: #262a30; --danger: #ff6467;
+    --chart-focus: #1eb182; --chart-context: #7a7a7a; --chart-series-1: #41b7dc; --chart-series-2: #9b51e0;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --accent-soft: #12261f; --bg: #0b0d10; --tint: #14171b; --text: #ececec; --muted: #9a9fa6;
+  --line: #262a30; --danger: #ff6467;
+  --chart-focus: #1eb182; --chart-context: #7a7a7a; --chart-series-1: #41b7dc; --chart-series-2: #9b51e0;
+  color-scheme: dark;
 }
 
 * { box-sizing: border-box; }
@@ -36,8 +54,18 @@ h1, h2, h3 { line-height: 1.25; margin: 0; }
 h1 { font-size: 1.15rem; font-weight: 600; }
 h2 { font-size: 1rem; font-weight: 600; margin-bottom: var(--s3); }
 
-.band { padding: var(--s4) var(--s5); border-bottom: 1px solid var(--line); }
-.band .sub { color: var(--muted); font-size: 0.85rem; }
+.band {
+  padding: var(--s4) var(--s5); border-bottom: 1px solid var(--line);
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s4);
+}
+.band h1 { margin-right: auto; }
+.band .sub { color: var(--muted); font-size: 0.85rem; flex-basis: 100%; }
+/* The mode button: quiet, in the band of every app. */
+.band .mode {
+  background: none; color: var(--muted); font-weight: 500; font-size: 0.85rem;
+  border: 1px solid var(--line); padding: var(--s1) var(--s3);
+}
+.band .mode:hover { color: var(--text); filter: none; }
 
 /* Sections are grouped by spacing and a hairline between them: no box per section. */
 main {
@@ -111,6 +139,10 @@ button {
   border: none; background: var(--accent); color: #fff; font-weight: 600; cursor: pointer;
 }
 button:hover { filter: brightness(1.05); }
+/* Every click answers: the control gives under the pointer, then springs back. */
+button, .clickable, .thumb { transition: transform 0.15s, filter 0.15s; }
+button:active { transform: scale(0.96); transition-duration: 0.05s; }
+.clickable:active { transform: scale(0.985); transition-duration: 0.05s; }
 button:disabled { opacity: 0.6; cursor: progress; }
 
 /* Tabs are text on one hairline, and the selected tab is underlined in the accent: a filled
@@ -210,4 +242,100 @@ body[data-starting] .band::after {
   .band { padding: var(--s3) var(--s4); }
   main { padding: var(--s4); }
   input, select { min-width: 0; flex: 1; }
+}
+
+/* ---- The first screen (hops-design "The first screen"). ---------------------------------
+   A hero: the headline result on one side, the app's output as an object on the other. Below
+   60rem they stack. Its sizes are reserved, so nothing under it moves when its content changes. */
+.hero {
+  display: grid; gap: var(--s6); align-items: center;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+}
+@media (max-width: 60rem) { .hero { grid-template-columns: minmax(0, 1fr); } }
+/* The headline figure: a small label, then the number at display size. A .unit part (the
+   currency sign, the decimals, a %) wears the accent. */
+.display .label { color: var(--muted); font-size: 0.85rem; }
+.display .figure {
+  font-size: clamp(2.5rem, 9cqi + 1rem, 4.75rem); font-weight: 700; line-height: 1;
+  letter-spacing: -0.04em; font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.display { container-type: inline-size; }
+.display .figure .unit { color: var(--accent); }
+/* The parts of the headline figure: one bar split by share, its legend under it. */
+.split { display: flex; gap: 3px; height: 12px; margin-top: var(--s4); }
+.split > * { border-radius: 6px; min-width: 6px; background: var(--chart-series-1); }
+.split > :nth-child(2) { background: var(--chart-series-2); }
+.parts { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s5); margin-top: var(--s2); font-size: 0.85rem; color: var(--muted); }
+.parts b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; margin-left: var(--s2); }
+.parts > * > span::before {
+  content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 2px;
+  margin-right: 6px; background: var(--chart-series-1);
+}
+.parts > :nth-child(2) > span::before { background: var(--chart-series-2); }
+/* Who or what the numbers belong to: initials in a chip, a value beside it. */
+.chips { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s4); margin-top: var(--s4); }
+.chip { display: inline-flex; align-items: center; gap: var(--s2); font-size: 0.85rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.av {
+  display: inline-grid; place-items: center; flex: none; width: 28px; height: 28px;
+  border-radius: 8px; background: var(--accent-soft); color: var(--chart-focus);
+  font-size: 0.7rem; font-weight: 600; font-style: normal;
+}
+/* A file drop: the primary button, then a drawing or two words, never a sentence. */
+.drop {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--s4); margin-top: var(--s5);
+  padding: var(--s4); border-radius: var(--radius); background: var(--accent-soft);
+}
+.drop.over { outline: 2px solid var(--accent); }
+/* The stage holds the app's output as an object: a tinted, dotted surface, and on it a .sheet
+   (a page, a result, a card) that is the one place a shadow is used. The sheet keeps paper
+   colours in both modes and a reserved height. */
+.stage {
+  min-width: 0; padding: var(--s5); border-radius: 16px; background-color: var(--tint);
+  background-image: radial-gradient(var(--line) 1px, transparent 1px); background-size: 16px 16px;
+}
+.sheet {
+  --bg: var(--paper); --text: var(--paper-text); --muted: var(--paper-muted); --line: var(--paper-line);
+  --tint: #f7f7f7; --accent-soft: #e6f2ee; --danger: #e7000b;
+  --chart-focus: #1b7d5e; --chart-context: #8a8a8a; --chart-series-1: #186781; --chart-series-2: #8449bb;
+  color-scheme: light;
+  background: var(--bg); color: var(--text); border-radius: 6px; padding: var(--s5);
+  max-width: 35rem; min-height: 30rem; margin: 0 auto; display: flex; flex-direction: column;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06), 0 12px 32px rgba(0, 0, 0, 0.1);
+}
+.sheet > .end { margin-top: auto; }
+/* A value marked on the sheet: a tint of its series colour, the full text kept. */
+.mark-1, .mark-2, .mark-3 { border-radius: 4px; padding: 1px 5px; font-weight: 600; }
+.mark-1 { background: rgba(27, 125, 94, 0.3); }
+.mark-2 { background: rgba(24, 103, 129, 0.25); }
+.mark-3 { background: rgba(132, 73, 187, 0.25); }
+/* The other objects, small: click one to put it on the stage. */
+.thumbs { display: flex; flex-wrap: wrap; gap: var(--s3); justify-content: center; margin-top: var(--s4); }
+.thumb {
+  --bg: var(--paper); --text: var(--paper-text); --line: var(--paper-line);
+  width: 64px; height: 84px; padding: 8px 7px; border: 1px solid var(--line); border-radius: 5px;
+  background: var(--bg); color: var(--text); font-size: 8px; font-weight: 700; text-align: left;
+  display: flex; flex-direction: column; gap: 5px; overflow: hidden;
+}
+.thumb:hover { transform: translateY(-2px); filter: none; }
+.thumb[aria-selected="true"] { outline: 2px solid var(--accent); outline-offset: 0; }
+/* An attribute of a row (a rate, a type, a plan): a pill. A state stays a dot and a word. */
+.badge {
+  display: inline-block; padding: 1px 7px; border-radius: 999px; font-size: 0.7rem;
+  font-weight: 500; background: var(--tint); color: var(--muted);
+}
+.badge.accent { background: var(--accent-soft); color: var(--chart-focus); }
+/* A row's share of the total, under its number. */
+.share { display: block; height: 3px; border-radius: 2px; background: var(--line); margin-top: 6px; overflow: hidden; }
+.share > * { display: block; height: 100%; border-radius: 2px; background: var(--accent); }
+/* A row that opens something: it gives on a click, and the chosen one is a full tinted band. */
+tr.clickable { cursor: pointer; }
+tr.clickable[aria-selected="true"], tr.clickable.selected { background: var(--accent-soft); }
+
+/* Motion answers an action, never a load: .acted is set on <html> at the first pointer or key
+   press (app.js), so nothing animates while the page loads or reloads. */
+.acted .sheet.swap { animation: rise 0.35s ease both; }
+.acted, .acted body, .acted .stage { transition: background-color 0.2s, color 0.2s; }
+@keyframes rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; }
 }
