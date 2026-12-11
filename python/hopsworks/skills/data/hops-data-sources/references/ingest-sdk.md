@@ -4,6 +4,8 @@
 
 In the SDK the same settings sit inside `loading_config`: `SinkJobConfiguration(loading_config=LoadingConfig(loading_strategy="INCREMENTAL_ID", source_cursor_field="id", initial_value="0"))` (`from hopsworks.core import LoadingConfig, SinkJobConfiguration`). A dict passed as `sink_job_conf` takes the response shape: `{"loading_config": {"loading_strategy": "INCREMENTAL_ID", "incremental_loading_config": {"source_cursor_field": "id", "initial_value": "0"}}}`; loading keys at its top level are refused.
 
+`write_mode="APPEND"` does not keep earlier runs: a full load (the default `LoadingConfig`) replaces the group at the start of each run. To keep history, `LoadingConfig(loading_strategy="FULL_LOAD", append=True)` (`--strategy append` in the CLI), with a primary key that includes a column that differs per run. An incremental `source_cursor_field` must be a field the source returns; a column the transform below adds is not there when the cursor is read.
+
 ```python
 import hopsworks
 from hopsworks.core import SinkJobConfiguration
@@ -69,7 +71,7 @@ fg.add_tag("analytics_table", {"layer": "bronze", "lifecycle": "dev"})
 
 ## Ingest many tables with one job
 
-**This is the default whenever more than one table is ingested from the same connector.** The per-feature-group `sink_job` above creates one ingestion job per feature group — use it only for a single table. To copy several source tables under a **single** job — one worker pod per table, at most `table_parallelism` at a time — create the ingestion job first and pass it in as each feature group is created. Only fall back to a loop of per-FG sink jobs when the tables come from different connectors or genuinely need independent schedules.
+**This is the default whenever more than one table is ingested from the same connector.** The per-feature-group `sink_job` above creates one ingestion job per feature group: use it only for a single table. To copy several source tables under a **single** job (one worker pod per table, at most `table_parallelism` at a time), create the ingestion job first and pass it in as each feature group is created. Only fall back to a loop of per-FG sink jobs when the tables come from different connectors or genuinely need independent schedules.
 
 Create the empty job with `data_source.new_ingestion_job(name)`, then pass it as `sink_job=` to each feature group. A new feature group is registered as a target by its `.save()`, and one that exists already when `get_or_create_feature_group` returns it, both **locally**; nothing is created on the server until you call the job's `.save()`, so a failed or partial set of feature groups never leaves a half-built job behind. It is one job to schedule, run, and monitor instead of N.
 
@@ -113,7 +115,7 @@ job.save()   # ONE atomic create with both feature groups as targets
 job.run()    # runs the multi-table job server-side (see hops-job to monitor)
 ```
 
-A feature group's own `sink_job_conf` supplies that target's overrides: the settings the config was created with or assigned, whatever their value, so `SinkJobConfiguration(write_mode="APPEND")` appends under a job created with `write_mode="MERGE"`, and a feature group with a bare config (or none) inherits the job-level defaults. Each target's column mappings are generated automatically from its feature group's schema — where the SDK sanitized a source column name (e.g. `"Total Amount"` -> `total_amount`), the mapping back to the original source column is added for you, just like a single-table sink job. For REST sources, the endpoint from the feature group's data source is carried onto its target automatically. Attach a schedule with `schedule_config=` on `new_ingestion_job` to run the whole set on a cadence.
+A feature group's own `sink_job_conf` supplies that target's overrides: the settings the config was created with or assigned, whatever their value, so `SinkJobConfiguration(write_mode="APPEND")` appends under a job created with `write_mode="MERGE"`, and a feature group with a bare config (or none) inherits the job-level defaults. Each target's column mappings are generated automatically from its feature group's schema. Where the SDK sanitized a source column name (e.g. `"Total Amount"` -> `total_amount`), the mapping back to the original source column is added for you, just like a single-table sink job. For REST sources, the endpoint from the feature group's data source is carried onto its target automatically. Attach a schedule with `schedule_config=` on `new_ingestion_job` to run the whole set on a cadence.
 
 Passing `sink_job=` to `get_or_create_feature_group` registers the feature group whether it is newly created or already exists, so re-running the same script rebuilds the full job. To add a feature group object you already hold (not via `get_or_create`), call `job.add_target(fg)` before `job.save()`. `add_target` does not read the feature group's own `sink_job_conf`: give the table's settings as keywords, so `job.add_target(fg, write_mode="APPEND")` appends that table under a job that merges, as `sink_job_conf=SinkJobConfiguration(write_mode="APPEND")` does through `sink_job=`.
 
@@ -180,7 +182,7 @@ Ingestion uses DLTHub under the hood; the sheet tab name maps to `range_names` a
 
 In the UI: Storage Connectors → New → Google Sheets.
 Fill in the keyfile path.
-The spreadsheet ID is optional at connector level — you can leave it blank and provide it per feature group instead.
+The spreadsheet ID is optional at connector level: you can leave it blank and provide it per feature group instead.
 
 ```python
 # The connector only needs to be created once.

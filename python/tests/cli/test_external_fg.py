@@ -383,6 +383,67 @@ def test_ingest_full_keeps_the_backend_defaults(mock_project):
     assert fs.create_feature_group.call_args.kwargs["sink_job_conf"] is None
 
 
+def _saved_job_config(mock_project, loading_config):
+    mock_project.get_job_api.return_value.get_job.return_value.config = {
+        "loadingConfig": loading_config
+    }
+
+
+def test_ingest_append_sends_a_full_load_that_appends_and_runs(mock_project):
+    fs = _ingest_project(mock_project)
+    _saved_job_config(
+        mock_project,
+        {"loadingStrategy": "FULL_LOAD", "fullLoadConfig": {"append": True}},
+    )
+    result = CliRunner().invoke(cli, _ingest_args("--strategy", "append"))
+    assert result.exit_code == 0, result.output
+    conf = fs.create_feature_group.call_args.kwargs["sink_job_conf"]
+    assert conf.loading_config.to_dict() == {
+        "loadingStrategy": "FULL_LOAD",
+        "incrementalLoadingConfig": None,
+        "fullLoadConfig": {
+            "sourceCursorField": None,
+            "initialValue": None,
+            "append": True,
+        },
+    }
+    mock_project.get_job_api.return_value.get_job.assert_called_with("pg_to_events_1")
+    fs.create_feature_group.return_value.sink_job.run.assert_called_once()
+
+
+def test_ingest_append_stops_before_the_run_when_hopsworks_dropped_append(
+    mock_project,
+):
+    fs = _ingest_project(mock_project)
+    _saved_job_config(mock_project, {"loadingStrategy": "FULL_LOAD"})
+    result = CliRunner().invoke(cli, _ingest_args("--strategy", "append"))
+    assert result.exit_code != 0
+    assert "saved job pg_to_events_1 without append" in result.output
+    fs.create_feature_group.return_value.sink_job.run.assert_not_called()
+
+
+def test_ingest_append_refuses_a_cursor(mock_project):
+    fs = _ingest_project(mock_project)
+    result = CliRunner().invoke(
+        cli, _ingest_args("--strategy", "append", "--cursor", "id")
+    )
+    assert result.exit_code == 2
+    assert "--cursor and --start go with an incremental --strategy" in result.output
+    fs.create_feature_group.assert_not_called()
+
+
+def test_loading_config_append_only_with_a_full_load():
+    from hopsworks_common.core.sink_job_configuration import LoadingConfig
+
+    with pytest.raises(ValueError, match="FULL_LOAD loading strategy only"):
+        LoadingConfig(loading_strategy="INCREMENTAL_ID", append=True)
+    read = LoadingConfig.from_response_json(
+        {"loadingStrategy": "FULL_LOAD", "fullLoadConfig": {"append": True}}
+    )
+    assert read.append is True
+    assert LoadingConfig().to_dict()["fullLoadConfig"] is None
+
+
 @pytest.mark.parametrize("extra, expected", [((), None), (("--no-statistics",), False)])
 def test_ingest_statistics_off_only_when_asked(mock_project, extra, expected):
     fs = _ingest_project(mock_project)
