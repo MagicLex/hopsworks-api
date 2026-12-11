@@ -53,7 +53,7 @@ duckdb -init /opt/duckdb/init.sql -noheader -list -c "
 SELECT body FROM delta_scan('$T') WHERE page_id = '123456';"
 ```
 
-Attachments of matching pages; in a terminal `/Projects/<project>/<path>` is `/hopsfs/<path>`:
+Attachments of matching pages; in a terminal `/Projects/<backing name>/<path>` is `/hopsfs/<path>`:
 
 ```bash
 duckdb -init /opt/duckdb/init.sql -c "
