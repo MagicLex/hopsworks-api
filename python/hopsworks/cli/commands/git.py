@@ -492,8 +492,9 @@ def login_cmd(ctx: click.Context, host: str | None) -> None:
     "--host",
     help="Provider host (default: the cluster's GitHub host for GitHub, else the provider's public host).",
 )
+@click.option("--yes", is_flag=True, help="Skip the confirmation prompt.")
 @click.pass_context
-def delete_cmd(ctx: click.Context, provider: str, host: str | None) -> None:
+def delete_cmd(ctx: click.Context, provider: str, host: str | None, yes: bool) -> None:
     """Remove a registered Git provider token.
 
     \f
@@ -501,6 +502,7 @@ def delete_cmd(ctx: click.Context, provider: str, host: str | None) -> None:
         ctx: Click context.
         provider: github, gitlab or bitbucket.
         host: Provider host, defaulting to the cluster's GitHub host for GitHub, else the provider's public host.
+        yes: Skip confirmation when True.
     """
     label = canonical_provider(provider)
     host = (host or cluster_host(label)).strip()
@@ -508,6 +510,8 @@ def delete_cmd(ctx: click.Context, provider: str, host: str | None) -> None:
     found = find_provider(label, host)
     # Also when none is listed: the listing leaves out a credential the backend cannot read, or holds half of, which still stands in the way of a login, and the removal is the same request whether or not anything is stored.
     # Under the host as it is registered: a backend that names the secrets after it may tell its case apart.
+    if not yes:
+        output.confirm(f"Remove the {label} token for {host}?")
     try:
         git_provider_api.GitProviderApi()._delete_provider(
             label, (found.host if found else None) or host

@@ -85,11 +85,11 @@ def test_create_reports_the_project(sl, json_args, expected):
     ("args", "stdin", "expected"),
     [
         ([], "y\n", "Deleted semantic project sales."),
-        (["--json"], None, '"deleted": "sales"'),
+        (["--yes", "--json"], None, '"deleted": "sales"'),
     ],
 )
-def test_delete_asks_unless_json(sl, args, stdin, expected):
-    result = invoke(*args, "semantic", "delete", "sales", input=stdin)
+def test_delete_asks_unless_json(sl, args, stdin, expected, tty):
+    result = invoke("semantic", "delete", "sales", *args, input=stdin)
     assert result.exit_code == 0, result.output
     sl.delete_project.assert_called_once_with("sales")
     assert expected in result.output

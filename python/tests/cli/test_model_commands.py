@@ -268,7 +268,7 @@ def test_delete_asks_for_confirmation(fraud, tty, answer, exit_code, deleted):
 
 def test_delete_in_json_mode_does_not_ask(fraud):
     result = CliRunner().invoke(
-        cli, ["model", "delete", "fraud", "--version", "2", "--json"]
+        cli, ["model", "delete", "fraud", "--version", "2", "--yes", "--json"]
     )
     assert result.exit_code == 0, result.output
     fraud.delete.assert_called_once_with()

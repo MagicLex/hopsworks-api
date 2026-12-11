@@ -141,7 +141,8 @@ def test_delete_json_reports_the_removal(registry):
     providers, _, deletes = registry
     providers.append(_provider("BitBucket", "jim", "bitbucket.org"))
     result = CliRunner().invoke(
-        cli, ["--json", "git", "provider", "delete", "--provider", "bitbucket"]
+        cli,
+        ["--json", "git", "provider", "delete", "--provider", "bitbucket", "--yes"],
     )
     assert result.exit_code == 0, result.output
     assert deletes == [("BitBucket", "bitbucket.org")]
@@ -154,7 +155,7 @@ def test_delete_json_reports_the_removal(registry):
 
 def test_delete_of_a_host_that_is_not_listed_is_still_sent(registry):
     _, _, deletes = registry
-    result = CliRunner().invoke(cli, ["--json", "git", "provider", "delete"])
+    result = CliRunner().invoke(cli, ["--json", "git", "provider", "delete", "--yes"])
     assert result.exit_code == 0, result.output
     assert deletes == [("GitHub", "github.com")]
     assert json.loads(result.output) == {
@@ -170,7 +171,7 @@ def test_delete_says_what_is_missing_on_a_backend_that_does(registry, monkeypatc
         raise RestAPIError("url", mock.Mock(status_code=404, json=dict))
 
     monkeypatch.setattr(GitProviderApi, "_delete_provider", gone)
-    result = CliRunner().invoke(cli, ["git", "provider", "delete"])
+    result = CliRunner().invoke(cli, ["git", "provider", "delete", "--yes"])
     assert result.exit_code == 1
     assert "No GitHub token registered for github.com." in result.output
 

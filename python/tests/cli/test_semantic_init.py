@@ -1139,7 +1139,7 @@ class TestInitInANewRepository:
         return held
 
     def test_creates_pushes_registers_the_token_clones_and_registers(
-        self, sl, datasets, feature_groups, git_api, providers, mocker
+        self, sl, datasets, feature_groups, git_api, providers, mocker, tty
     ):
         shell = FakeShell(taken={"github.com/octo/hops-semantic-sales"})
         mocker.patch.object(semantic, "_sh", shell)
@@ -1277,7 +1277,7 @@ class TestInitInANewRepository:
         assert shell.ran("gh", "repo", "create")
 
     def test_save_login_is_the_consent_and_is_not_asked_again(
-        self, sl, datasets, feature_groups, git_api, providers, mocker
+        self, sl, datasets, feature_groups, git_api, providers, mocker, tty
     ):
         mocker.patch.object(semantic, "_sh", FakeShell())
         confirm = mocker.patch("click.confirm")
@@ -1361,7 +1361,7 @@ class TestInitInANewRepository:
         git_api._clone.assert_not_called()
 
     def test_a_registered_provider_is_kept_and_not_asked_about(
-        self, sl, datasets, feature_groups, git_api, providers, mocker
+        self, sl, datasets, feature_groups, git_api, providers, mocker, tty
     ):
         providers.find.return_value = SimpleNamespace(username="octo")
         shell = FakeShell(email=True)
@@ -1840,7 +1840,7 @@ class TestInitInANewRepository:
         sl.create_project.assert_not_called()
 
     def test_the_provider_removed_while_the_question_stood_open_creates_nothing(
-        self, sl, datasets, feature_groups, git_api, providers, account, mocker
+        self, sl, datasets, feature_groups, git_api, providers, account, mocker, tty
     ):
         # There when the login was chosen and when the name was free; gone by the time the user answered.
         account.credential = ("jim", "ghp_saved")
@@ -1858,7 +1858,7 @@ class TestInitInANewRepository:
         sl.create_project.assert_not_called()
 
     def test_the_provider_replaced_while_the_question_stood_open_creates_nothing(
-        self, sl, datasets, feature_groups, git_api, providers, mocker
+        self, sl, datasets, feature_groups, git_api, providers, mocker, tty
     ):
         # The GitHub CLI's login, octo's, with octo's provider until the user answered.
         octo = SimpleNamespace(username="octo")
@@ -1873,7 +1873,7 @@ class TestInitInANewRepository:
         assert not shell.ran("gh", "repo", "create")
 
     def test_the_accounts_token_replaced_while_the_question_stood_open_creates_nothing(
-        self, sl, datasets, feature_groups, git_api, providers, account, mocker
+        self, sl, datasets, feature_groups, git_api, providers, account, mocker, tty
     ):
         # Same user name throughout; by the answer the account's token is another one.
         account.credential = ("jim", "ghp_first")

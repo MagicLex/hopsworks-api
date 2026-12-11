@@ -34,7 +34,6 @@ import contextlib
 import platform
 import shutil
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 
@@ -431,7 +430,7 @@ def _ensure_clean_and_pushed(state: dict, interactive: bool) -> bool:
             "then re-run)."
         )
         return False
-    if not click.confirm(
+    if not output.ask(
         "You have uncommitted/unpushed work. Commit and push it now?",
         default=False,
     ):
@@ -450,7 +449,7 @@ def _ensure_clean_and_pushed(state: dict, interactive: bool) -> bool:
             output.info("Uncommitted changes:")
             for line in dirty.splitlines():
                 output.info("  %s", line)
-            if click.confirm(
+            if output.ask(
                 "Nothing is staged; stage the modified tracked files (untracked "
                 "files stay local)?",
                 default=False,
@@ -570,7 +569,7 @@ def _ensure_token(host: str, interactive: bool) -> bool:
         "in the manifest).",
         provider,
     )
-    if not click.confirm(f"Register a {provider} token for {host} now?", default=True):
+    if not output.ask(f"Register a {provider} token for {host} now?", default=True):
         output.info("git sync skipped.")
         return False
     username = click.prompt(f"{provider} username")
@@ -644,7 +643,7 @@ def maybe_collect(dataset_api, teleport_user_root: str) -> dict | None:
         return None
     host = _remote_host(url)
 
-    interactive = not output.JSON_MODE and sys.stdin.isatty()
+    interactive = not output.JSON_MODE and not output.no_input()
     prefs = _prefs()
     answer = prefs.get("answer")
     if answer == "never":

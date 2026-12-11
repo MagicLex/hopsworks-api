@@ -142,9 +142,9 @@ def stored(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("args", "stdin"), [(["--yes"], None), ([], "y\n"), (["--json"], None)]
+    ("args", "stdin"), [(["--yes"], None), ([], "y\n"), (["--json", "--yes"], None)]
 )
-def test_delete_sends_the_delete_request(fs, send, stored, args, stdin):
+def test_delete_sends_the_delete_request(fs, send, stored, tty, args, stdin):
     result = invoke("datasource", "delete", "s3_src", *args, input=stdin)
     assert result.exit_code == 0, result.output
     send.assert_called_once_with(
@@ -159,7 +159,7 @@ def test_delete_looks_the_source_up_without_its_credentials(fs, send, stored):
     stored.assert_called_once_with(67, "s3_src", temporary_credentials=False)
 
 
-def test_delete_declined_sends_nothing(fs, send, stored):
+def test_delete_declined_sends_nothing(fs, send, stored, tty):
     result = invoke("datasource", "delete", "s3_src", input="n\n")
     assert result.exit_code == 1
     send.assert_not_called()
@@ -1079,7 +1079,7 @@ def test_a_click_error_inside_an_sdk_call_is_shown_as_it_is(sharepoint):
 
 
 @pytest.mark.parametrize(("stdin", "reset"), [("y\n", True), ("n\n", False)])
-def test_reset_script_asks_first(sharepoint, stdin, reset):
+def test_reset_script_asks_first(sharepoint, tty, stdin, reset):
     result = invoke("datasource", "sharepoint", "reset-script", "n", input=stdin)
     assert "Overwrite the sync script, discarding its edits?" in result.output
     assert sharepoint.reset_script.called is reset

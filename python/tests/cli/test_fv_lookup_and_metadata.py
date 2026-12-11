@@ -421,7 +421,7 @@ def spec_view(mock_project):
 
 
 @pytest.mark.parametrize(("answer", "code"), [("y\n", 0), ("n\n", 1)])
-def test_fv_delete_asks_before_deleting(spec_view, answer, code):
+def test_fv_delete_asks_before_deleting(spec_view, tty, answer, code):
     result = invoke("fv", "delete", "view", input=answer)
     assert result.exit_code == code, result.output
     assert "Delete feature view 'view' v2?" in result.output
@@ -432,7 +432,7 @@ def test_fv_delete_failure_is_a_clean_error(spec_view):
     spec_view.delete.side_effect = RuntimeError("in use")
     result = invoke("fv", "delete", "view", "--yes", "--force")
     assert result.exit_code == 1
-    assert "Delete failed: in use" in result.output
+    assert "Could not delete feature view 'view': in use" in result.output
     spec_view.delete.assert_called_once_with(force=True)
 
 

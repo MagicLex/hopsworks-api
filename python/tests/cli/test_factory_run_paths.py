@@ -88,7 +88,7 @@ def _requirements(tmp_path, slug="every") -> dict:
 
 
 def test_each_kind_of_question_is_asked_and_its_answer_shaped(
-    tmp_path, factory, account
+    tmp_path, factory, account, tty
 ):
     factory.definition = _definition(
         [
@@ -243,7 +243,7 @@ def test_secrets_are_asked_until_each_has_a_value_and_named_once(
     assert _requirements(tmp_path)["creds"] == ["API_KEY"]
 
 
-def test_an_existing_repository_is_not_trusted(tmp_path, factory):
+def test_an_existing_repository_is_not_trusted(tmp_path, factory, tty):
     factory.definition = _definition(
         [SLUG, {"id": "repo", "type": "repository", "label": "Repo"}]
     )

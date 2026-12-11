@@ -30,6 +30,7 @@ from hopsworks.cli.factory_spec import repo_record, repository_problems
 
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from typing import Protocol
 
     class _OwnershipCheck(Protocol):
@@ -1265,6 +1266,7 @@ def delete_assets(
     job_names: list[str],
     tables: list[tuple[str, int | None]],
     check: _OwnershipCheck | None = None,
+    confirm: Callable[[list[str]], None] | None = None,
     *,
     whole_layer: bool = False,
 ) -> None:
@@ -1282,6 +1284,8 @@ def delete_assets(
         tables: Feature group names and versions.
             An omitted version must resolve uniquely.
         check: Checks service and job names, and feature group names, versions and descriptions, before deletion.
+        confirm: Called with what is left to delete, after every check and before anything
+            is deleted; raises to stop. Not called when nothing is left.
         whole_layer: Delete the entire layer, including its recorded services and owned tables shared between its marts.
     """
     project = session.get_project(ctx)
@@ -1331,18 +1335,31 @@ def delete_assets(
                 version=int(fg.version),
                 description=getattr(fg, "description", None),
             )
-    # Before the dashboards go: a refusal here says that nothing was deleted.
+    # Before anything goes: a refusal here says that nothing was deleted.
     apps, semantic_ids = _checked_services(project, services)
-    if whole_layer:
-        _delete_dashboards(project, doc)
-    _delete_services(project, apps, semantic_ids)
+    jobs = []
     for job_name in job_names:
         job = project.get_job_api().get_job(job_name)
         if job is None:
             output.info(f"job {job_name}: gone")
         else:
-            job.delete()
-            output.success(f"✓ Deleted job {job_name}")
+            jobs.append((job_name, job))
+    if not services and not jobs and not found and not whole_layer:
+        return
+    if confirm is not None and (services or jobs or found):
+        confirm(
+            [
+                *(f"{service_kind} {name}" for service_kind, name in services),
+                *(f"job {job_name}" for job_name, _ in jobs),
+                *(f"feature group {fg.name} v{fg.version}" for fg in found),
+            ]
+        )
+    if whole_layer:
+        _delete_dashboards(project, doc)
+    _delete_services(project, apps, semantic_ids)
+    for job_name, job in jobs:
+        job.delete()
+        output.success(f"✓ Deleted job {job_name}")
     for fg in found:
         fg.delete()
         output.success(f"✓ Deleted feature group {fg.name} v{fg.version}")

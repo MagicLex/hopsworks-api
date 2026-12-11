@@ -251,8 +251,8 @@ def delete_cmd(ctx: click.Context, name: str, yes: bool) -> None:
         name: Semantic project name.
         yes: Skip confirmation when True.
     """
-    if not yes and not output.JSON_MODE:
-        click.confirm(f"Delete semantic project {name} and its builds?", abort=True)
+    if not yes:
+        output.confirm(f"Delete semantic project {name} and its builds?")
     _api(ctx).delete_project(name)
     if output.JSON_MODE:
         output.print_json({"deleted": name})
@@ -395,11 +395,11 @@ def transfer_ownership_cmd(
         yes: Skip confirmation when True.
     """
     sp = _semantic_project(ctx, name)
-    if not yes and not output.JSON_MODE:
-        click.confirm(
+    if not yes:
+        output.confirm(
             f"Hand semantic project {name} over from {sp.owner or 'no owner'} to "
             f"{email}? Its export jobs will run as {email}.",
-            abort=True,
+            f"Handing over semantic project {name}",
         )
     sp = sp.transfer_ownership(email)
     if output.JSON_MODE:
@@ -2856,17 +2856,17 @@ def _new_repo(
             "with --json, pass --yes to confirm both."
         )
     if not yes:
-        click.confirm(
+        output.confirm(
             f"Create the private GitHub repository {owner}/{repo} with the scaffold, "
             f"and clone it into {parent}/{repo}?",
-            abort=True,
+            f"Creating the GitHub repository {owner}/{repo}",
         )
         if register and save_login is None:
-            click.confirm(
+            output.confirm(
                 "Hopsworks clones a private repository with the GitHub token registered "
                 "in your account, and you have none. Register your GitHub CLI token "
                 "(`gh auth token`) as it, for every project, job and terminal of yours?",
-                abort=True,
+                "Registering your GitHub CLI token",
             )
     if register:
         if git_cmd.register_provider_if_absent(owner, cli_token, host):

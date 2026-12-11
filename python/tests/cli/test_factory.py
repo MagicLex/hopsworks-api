@@ -822,7 +822,9 @@ def test_validate_runs_without_a_cluster(tmp_path):
     assert refused.exit_code != 0 and "kind must be Factory" in refused.output
 
 
-def test_import_reviews_the_instructions_then_creates(tmp_path, monkeypatch, logged_in):
+def test_import_reviews_the_instructions_then_creates(
+    tmp_path, monkeypatch, logged_in, tty
+):
     path = tmp_path / "review.yaml"
     path.write_text(REVIEW)
     created = []
@@ -907,7 +909,7 @@ def _recording(monkeypatch, tmp_path):
 
 
 def test_run_asks_each_question_then_resumes_from_system_yaml(
-    tmp_path, monkeypatch, logged_in
+    tmp_path, monkeypatch, logged_in, tty
 ):
     registered, launched = _recording(monkeypatch, tmp_path)
     typed = [
@@ -1771,7 +1773,7 @@ build:
 
 
 def test_run_leaves_a_file_without_a_kind_for_the_system_to_classify(
-    tmp_path, monkeypatch, logged_in
+    tmp_path, monkeypatch, logged_in, tty
 ):
     _recording(monkeypatch, tmp_path)
     monkeypatch.setattr(
@@ -1803,7 +1805,9 @@ def test_run_leaves_a_file_without_a_kind_for_the_system_to_classify(
     ]
 
 
-def test_run_asks_for_files_and_a_semantic_project(tmp_path, monkeypatch, logged_in):
+def test_run_asks_for_files_and_a_semantic_project(
+    tmp_path, monkeypatch, logged_in, tty
+):
     _recording(monkeypatch, tmp_path)
     monkeypatch.setattr(
         factory_api, "_get", lambda name, version=None: _definition(PICKER)
@@ -1975,7 +1979,7 @@ def _refusing(monkeypatch, status, code, message):
 
 @pytest.mark.parametrize("existing", [False, True])
 def test_hopsworks_refusing_the_registration_is_said_in_plain_words(
-    tmp_path, monkeypatch, logged_in, existing
+    tmp_path, monkeypatch, logged_in, existing, tty
 ):
     _, launched = _recording(monkeypatch, tmp_path)
     monkeypatch.setattr(
@@ -2172,7 +2176,7 @@ def test_reopening_older_answers_keeps_what_is_not_asked(
     ids=["defaults", "the-projects-own", "new"],
 )
 def test_an_older_semantic_project_name_stays_unresolved_when_the_lookup_fails(
-    tmp_path, monkeypatch, typed, expected
+    tmp_path, monkeypatch, typed, expected, tty
 ):
     from hopsworks_common.client.exceptions import RestAPIError
 
@@ -2232,7 +2236,7 @@ def test_an_item_without_dir_is_a_directory_unless_a_read_format_ends_its_name(
 
 
 def test_a_preset_directory_made_a_file_loses_its_directory_settings_only(
-    tmp_path, monkeypatch, logged_in
+    tmp_path, monkeypatch, logged_in, tty
 ):
     _recording(monkeypatch, tmp_path)
     shared = {"scan": True, "language": "sv", "role_addresses": ["lager"]}

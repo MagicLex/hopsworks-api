@@ -677,7 +677,9 @@ def test_one_shot_logs_as_json(logs):
 @pytest.mark.parametrize(
     ("answer", "exit_code", "deleted"), [("y\n", 0, True), ("n\n", 1, False)]
 )
-def test_delete_asks_for_confirmation(agent, monkeypatch, answer, exit_code, deleted):
+def test_delete_asks_for_confirmation(
+    agent, tty, monkeypatch, answer, exit_code, deleted
+):
     delete = mock.Mock()
     monkeypatch.setattr(agent, "delete", delete)
     result = CliRunner().invoke(cli, ["agent", "delete", "helpdesk"], input=answer)
@@ -690,7 +692,7 @@ def test_delete_in_json_mode_does_not_ask(agent, monkeypatch):
     delete = mock.Mock()
     monkeypatch.setattr(agent, "delete", delete)
     result = CliRunner().invoke(
-        cli, ["agent", "delete", "helpdesk", "--force", "--json"]
+        cli, ["agent", "delete", "helpdesk", "--force", "--yes", "--json"]
     )
     assert result.exit_code == 0, result.output
     delete.assert_called_once_with(force=True)
