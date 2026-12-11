@@ -150,7 +150,10 @@ def test_clone_reports_a_failure(env_api):
     env_api.create_environment.side_effect = RuntimeError("exists")
     result = CliRunner().invoke(cli, ["env", "clone", "mine"])
     assert result.exit_code == 1
-    assert "Clone failed: exists" in result.output
+    assert (
+        "Could not clone environment 'python-feature-pipeline' to 'mine': exists"
+        in result.output
+    )
 
 
 # endregion
@@ -164,7 +167,7 @@ def test_install_reports_a_failing_lookup(env_api):
         cli, ["env", "install", "training", "-f", "Users/r.txt"]
     )
     assert result.exit_code == 1
-    assert "Lookup failed: forbidden" in result.output
+    assert "Could not find environment 'training': forbidden" in result.output
 
 
 @pytest.fixture
@@ -181,7 +184,7 @@ def test_install_reports_a_failing_install(training):
         cli, ["env", "install", "training", "-f", "Users/r.txt"]
     )
     assert result.exit_code == 1
-    assert "Install failed: conflict" in result.output
+    assert "Could not install into environment 'training': conflict" in result.output
 
 
 def test_install_in_json_mode_reports_what_was_installed(training):

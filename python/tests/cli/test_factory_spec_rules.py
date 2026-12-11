@@ -283,7 +283,7 @@ def test_a_list_item_that_is_not_a_mapping_is_checked_as_empty():
     }
     spec = {"form": {"sections": [{"fields": [field]}]}}
     assert factory_spec.answer_problems(spec, {"x": ["orders"]}) == [
-        "X 1: Name is required."
+        "X 1: Name (`name`) is required."
     ]
 
 

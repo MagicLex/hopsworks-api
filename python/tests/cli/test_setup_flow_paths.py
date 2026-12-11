@@ -198,7 +198,7 @@ def test_without_a_browser_the_url_is_printed(monkeypatch):
 def test_a_failed_wait_names_the_host_and_saves_nothing(monkeypatch, wait, message):
     result = _setup(monkeypatch, _poster(wait))
     assert result.exit_code != 0
-    assert f"Failed to connect to {HOST}: {message}" in result.output
+    assert f"Could not connect to {HOST}: {message}" in result.output
     assert not config.CONFIG_PATH.exists()
 
 
@@ -234,7 +234,7 @@ def test_a_failed_internal_login_is_reported(monkeypatch, tmp_path):
     )
     result = CliRunner().invoke(cli, ["setup", "--no-scaffold"])
     assert result.exit_code != 0
-    assert "Internal login failed: no token" in result.output
+    assert "Could not log in inside the cluster: no token" in result.output
 
 
 def _cached_setup(monkeypatch):

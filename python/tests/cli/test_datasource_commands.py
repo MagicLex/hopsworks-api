@@ -93,7 +93,7 @@ LOOKUPS = [
     ["labels", "nope"],
     ["sync-jobs", "nope"],
     ["files-jobs", "nope"],
-    ["credentials", "show", "nope"],
+    ["credentials", "info", "nope"],
 ]
 
 
@@ -112,7 +112,7 @@ def test_a_failed_lookup_names_the_data_source(fs, send, args):
     fs.get_data_source.side_effect = RuntimeError("no such connector")
     result = invoke("datasource", *args)
     assert result.exit_code == 1
-    assert "Data source 'nope' not found: no such connector" in result.output
+    assert "Could not find data source 'nope': no such connector" in result.output
     send.assert_not_called()
 
 
@@ -733,7 +733,7 @@ def test_preview_table_shows_no_cell_it_cannot_place_under_its_column(data_sourc
     ("failing", "message"),
     [
         ("get_tables", "Could not list tables: denied"),
-        ("get_data", "Preview failed: denied"),
+        ("get_data", "Could not preview data source 'sf': denied"),
     ],
 )
 def test_preview_reports_failures(data_source, failing, message):
@@ -776,7 +776,7 @@ def test_infer_metadata_reports_a_failed_inference(data_source):
     data_source.get_tables.return_value = [_table_with(error=RuntimeError("llm down"))]
     result = invoke("datasource", "infer-metadata", "sf", "users")
     assert result.exit_code == 1
-    assert "Infer metadata failed: llm down" in result.output
+    assert "Could not infer metadata of table 'users': llm down" in result.output
 
 
 def test_infer_metadata_json_prints_the_suggestion(data_source):
@@ -950,7 +950,7 @@ def test_sync_jobs_lists_the_jobs_as_json(data_source):
 @pytest.mark.parametrize(
     ("found", "message"),
     [
-        (RuntimeError("gone"), "Data source 's' not found: gone"),
+        (RuntimeError("gone"), "Could not find data source 's': gone"),
         (None, "Data source 's' not found."),
     ],
 )
@@ -1093,7 +1093,7 @@ def test_create_reports_a_failed_request(fs, send):
     send.side_effect = RuntimeError("name taken")
     result = invoke("datasource", "create", "s3", "src", "--bucket", "b")
     assert result.exit_code == 1
-    assert "Create failed: name taken" in result.output
+    assert "Could not create data source 'src': name taken" in result.output
 
 
 def test_create_posts_the_body(fs, send):
@@ -1262,7 +1262,7 @@ def test_snowflake_creation_failure_hides_the_key_pair(fs, send, monkeypatch, fl
     )
     result = invoke(*flags, *SNOWFLAKE_CREATE)
     assert result.exit_code == 1
-    assert "Snowflake connector creation failed" in result.output
+    assert "Could not create the Snowflake connector" in result.output
     assert "sensitive" not in result.stdout
     assert "sensitive" not in result.stderr
 
@@ -1314,7 +1314,10 @@ def test_a_failed_key_upload_removes_what_it_created(mock_project, fs, send, tmp
         "abc",
     )
     assert result.exit_code == 1
-    assert "Key upload failed: quota" in result.output
+    assert (
+        "Could not upload the key file 'Resources/datasources/gd/sa.json': quota"
+        in result.output
+    )
     datasets.remove.assert_called_once_with("Resources/datasources/gd")
     assert (
         "Could not remove the uploaded Resources/datasources/gd: busy" in result.output

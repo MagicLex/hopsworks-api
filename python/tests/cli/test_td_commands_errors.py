@@ -130,7 +130,7 @@ def test_td_list_shows_each_split_with_its_share(view):
     [
         (
             mock.Mock(side_effect=RuntimeError("boom")),
-            "Feature view 'view' not found: boom",
+            "Could not find feature view 'view': boom",
         ),
         (mock.Mock(return_value=None), "Feature view 'view' not found."),
     ],
@@ -171,7 +171,7 @@ def test_removing_a_keyword_without_a_feature_view_version_refuses_when_several_
         (["list", "view"], "get_training_datasets", "Could not list training datasets"),
         (["compute", "view", "1"], "create_training_data", "Could not materialize training data"),
         (["read", "view", "1", "--td-version", "1"], "get_training_data", "Could not read training data"),
-        (["delete", "view", "1", "--yes"], "delete_all_training_datasets", "Delete failed"),
+        (["delete", "view", "1", "--yes"], "delete_all_training_datasets", "Could not delete training data of feature view 'view'"),
         (["keywords", "view", "1"], "get_training_dataset_keywords_metadata", "Could not read keywords"),
         (["add-keyword", "view", "1", "pii"], "add_training_dataset_keywords", "Could not add keyword"),
         (["remove-keyword", "view", "1", "pii"], "delete_training_dataset_keyword", "Could not remove keyword"),

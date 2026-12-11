@@ -42,10 +42,13 @@ CLUSTER_FREE = {"validate", "launch", "github-token", "draft"}
 @click.group("factory")
 @click.pass_context
 def factory_group(ctx: click.Context) -> None:
-    """The software factories: the built-in ML system and analytics layer factories, and the project's own.
+    """Software factories: built-in and the project's own.
+
+    The software factories: the built-in ML system and analytics layer factories, and the project's own.
 
     Every subcommand but validate refuses to run unless the cluster's factory_enabled variable is true.
 
+    \f
     Args:
         ctx: Click context.
     """
@@ -83,8 +86,11 @@ factory_group.add_command(mlsystem.system_group)
 @factory_group.command("list")
 @click.pass_context
 def factory_list(ctx: click.Context) -> None:
-    """List the factories: the built-in ones and the project's own, with how many systems each built.
+    """List factories and how many systems each built.
 
+    List the factories: the built-in ones and the project's own, with how many systems each built.
+
+    \f
     Args:
         ctx: Click context.
     """
@@ -116,13 +122,14 @@ def factory_list(ctx: click.Context) -> None:
     )
 
 
-@factory_group.command("get")
+@factory_group.command("info")
 @click.argument("name")
 @click.option("--version", type=int, help="An earlier version of the definition.")
 @click.pass_context
 def factory_get(ctx: click.Context, name: str, version: int | None) -> None:
     """Print the YAML definition of factory NAME.
 
+    \f
     Args:
         ctx: Click context.
         name: The factory.
@@ -152,8 +159,11 @@ def factory_get(ctx: click.Context, name: str, version: int | None) -> None:
 def factory_export(
     ctx: click.Context, name: str, version: int | None, out: Path | None
 ) -> None:
-    """Write the YAML definition of factory NAME to a file, to import in another project or cluster.
+    """Write a factory definition to a YAML file.
 
+    Write the YAML definition of factory NAME to a file, to import in another project or cluster.
+
+    \f
     Args:
         ctx: Click context.
         name: The factory.
@@ -175,6 +185,7 @@ def factory_export(
 def factory_validate(file: Path) -> None:
     """Check the factory definition in FILE, without a cluster.
 
+    \f
     Args:
         file: The definition.
     """
@@ -197,11 +208,14 @@ def factory_validate(file: Path) -> None:
 def factory_import(
     ctx: click.Context, file: Path, name: str | None, update: bool, yes: bool
 ) -> None:
-    """Import the factory definition in FILE, written here or exported from another project.
+    """Import a factory definition from a YAML file.
+
+    Import the factory definition in FILE, written here or exported from another project.
 
     The review prints its questions, phases, skills and its build instructions in full:
     Claude Code follows those instructions in your Terminal, with your credentials.
 
+    \f
     Args:
         ctx: Click context.
         file: The definition.
@@ -237,8 +251,11 @@ def factory_import(
 def factory_clone(
     ctx: click.Context, source: str, name: str, title: str | None
 ) -> None:
-    """Clone factory SOURCE, built-in or the project's own, into a new project factory NAME.
+    """Clone a factory into a new project factory.
 
+    Clone factory SOURCE, built-in or the project's own, into a new project factory NAME.
+
+    \f
     Args:
         ctx: Click context.
         source: The factory to clone.
@@ -262,6 +279,7 @@ def factory_clone(
 def factory_enable(ctx: click.Context, name: str) -> None:
     """Show the project factory NAME in the Factory again.
 
+    \f
     Args:
         ctx: Click context.
         name: The factory.
@@ -273,8 +291,9 @@ def factory_enable(ctx: click.Context, name: str) -> None:
 @click.argument("name")
 @click.pass_context
 def factory_disable(ctx: click.Context, name: str) -> None:
-    """Hide the project factory NAME from the Factory; its systems are kept.
+    """Hide a project factory; its systems are kept.
 
+    \f
     Args:
         ctx: Click context.
         name: The factory.
@@ -287,8 +306,11 @@ def factory_disable(ctx: click.Context, name: str) -> None:
 @click.option("--yes", is_flag=True, help="Skip the confirmation prompt.")
 @click.pass_context
 def factory_delete(ctx: click.Context, name: str, yes: bool) -> None:
-    """Delete the project factory NAME; refused while systems it built still exist.
+    """Delete a project factory.
 
+    Delete the project factory NAME; refused while systems it built still exist.
+
+    \f
     Args:
         ctx: Click context.
         name: The factory.
@@ -355,12 +377,12 @@ def _review(doc: dict) -> None:
 )
 @click.option(
     "--preset",
-    help="Start from one of the factory's examples (`hops factory get NAME` lists them under presets).",
+    help="Start from one of the factory's examples (`hops factory info NAME` lists them under presets).",
 )
 @click.option(
     "--change",
     "change_id",
-    help="Request this change of a recorded system (`hops factory get NAME` lists the factory's changes); its answers come from --answers or are asked here.",
+    help="Request this change of a recorded system (`hops factory info NAME` lists the factory's changes); its answers come from --answers or are asked here.",
 )
 @click.option(
     "--no-launch",
@@ -389,7 +411,9 @@ def factory_run(
     agent: str | None,
     here: bool,
 ) -> None:
-    """Build a system with the factory NAME, resume the system SLUG, or change it.
+    """Build, resume or change a system with a factory.
+
+    Build a system with the factory NAME, resume the system SLUG, or change it.
 
     A new system's answers come from --answers, or each of the factory's
     questions is asked in turn. The system is recorded in ./<slug>/system.yaml,
@@ -401,6 +425,7 @@ def factory_run(
     the change's answers are recorded in system.yaml as a pending request,
     which the build carries out when it resumes.
 
+    \f
     Args:
         ctx: Click context.
         name: The factory.
@@ -418,12 +443,12 @@ def factory_run(
     definition = factory_api._get(name)
     if not definition.get("enabled", True):
         raise click.ClickException(
-            f"the factory {name} is disabled; `hops factory enable {name}` turns it on"
+            f"The factory {name} is disabled; `hops factory enable {name}` turns it on"
         )
     existing = _recorded(slug)
     if change_id and existing is None:
         raise click.ClickException(
-            "a change is made to a recorded system: name its SLUG, or run this in its directory"
+            "A change is made to a recorded system: name its SLUG, or run this in its directory"
         )
     if existing is not None:
         if not factory_spec.SLUG.match(existing.name):
@@ -479,7 +504,7 @@ def factory_run(
         return
     if slug:
         raise click.ClickException(
-            f"no system {slug!r} under {Path.cwd()}; leave SLUG out to build a new one"
+            f"No system {slug!r} under {Path.cwd()}; leave SLUG out to build a new one"
         )
     spec = definition["spec"]
     _check_requires(name, spec)
@@ -581,7 +606,9 @@ def factory_launch(
     prompt_file: Path | None,
     prompt: tuple[str, ...],
 ) -> None:
-    """Open the agent that builds the system in --dir, in this terminal tab, on PROMPT.
+    """Open a system's agent in this terminal tab.
+
+    Open the agent that builds the system in --dir, in this terminal tab, on PROMPT.
 
     A system is opened with the agent its system.yaml records (Claude Code for one
     recorded before agents could be chosen), under its build lease, which refuses
@@ -589,6 +616,7 @@ def factory_launch(
     Claude Code by default, with no lease. Put the prompt after `--`, or in
     --prompt-file.
 
+    \f
     Args:
         directory: The system's directory.
         agent: The agent for a directory that holds no system.
@@ -633,13 +661,16 @@ def factory_draft(
     kickoff: str,
     message: tuple[str, ...],
 ) -> None:
-    """Start or carry on the Factory's draft chat in this draft directory (factory-drafts/<factory>), in this terminal tab.
+    """Start or carry on the Factory's draft chat.
+
+    Start or carry on the Factory's draft chat in this draft directory (factory-drafts/<factory>), in this terminal tab.
 
     The draft records its agent (`.agent`, Claude Code for a draft that predates
     it) and its session id (`.claude-session` or `.copilot-session`), so a reopened
     page resumes the same conversation. The instructions are Claude Code's
     appended system prompt, and GitHub Copilot's AGENTS.md in the draft directory.
 
+    \f
     Args:
         agent: The draft's agent.
         instructions_file: The draft chat's instructions.
@@ -715,7 +746,9 @@ def _draft_session_exists(agent: str, session: str) -> bool:
     help="The git remote a push from this directory goes to, such as origin. Unless git sends this token to every push URL of it, nothing is printed.",
 )
 def factory_github_token(account: str | None, remote: str | None) -> None:
-    """Print the GitHub token the user saved in Hopsworks for the cluster's GitHub host, for `gh` (GH_TOKEN).
+    """Print the GitHub token saved in Hopsworks, for `gh`.
+
+    Print the GitHub token the user saved in Hopsworks for the cluster's GitHub host, for `gh` (GH_TOKEN).
 
     In a Hopsworks Terminal it is the token the account holds now, which Hopsworks keeps mounted there.
     Git over HTTPS is made to push with the same credential, so it acts as the account `gh` acts as;
@@ -723,6 +756,7 @@ def factory_github_token(account: str | None, remote: str | None) -> None:
     Elsewhere it is the token ~/.git-credentials holds for exactly that host, and nothing is written.
     Nothing is printed, and the exit status is 1, when there is none; what holds it back is said on stderr.
 
+    \f
     Args:
         account: The login the token must authenticate as on the host, ignoring case; GitHub is asked. None accepts any.
         remote: The remote a push from this directory goes to; every push URL of it must be an HTTPS URL on the host that git sends this token to. None checks the host alone.

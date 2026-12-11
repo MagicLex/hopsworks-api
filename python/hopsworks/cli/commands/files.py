@@ -23,18 +23,22 @@ _PAGE_SIZE = 1000
 
 @click.group("files")
 def files_group() -> None:
-    """File-system commands on HopsFS (list, mkdir, upload, download, share, remove)."""
+    """Files and datasets on HopsFS.
+
+    File-system commands on HopsFS (list, mkdir, upload, download, share, remove).
+    """
 
 
 @files_group.command("list")
 @click.argument("path", required=False, default="")
 @click.pass_context
 def dataset_list(ctx: click.Context, path: str) -> None:
-    """List files under ``path`` in the project's HopsFS.
+    """List files under PATH.
 
     An empty path lists the project root.
     The SDK takes a slash for that listing, and a dataset path for the entries inside a dataset.
 
+    \f
     Args:
         ctx: Click context.
         path: HopsFS path relative to the project root.
@@ -82,6 +86,7 @@ def _project_relative(path: str, project_name: str) -> str:
 def dataset_mkdir(ctx: click.Context, path: str) -> None:
     """Create a directory in the project's HopsFS.
 
+    \f
     Args:
         ctx: Click context.
         path: HopsFS path to create.
@@ -90,7 +95,9 @@ def dataset_mkdir(ctx: click.Context, path: str) -> None:
     try:
         created = project.get_dataset_api().mkdir(path)
     except Exception as exc:  # noqa: BLE001
-        raise click.ClickException(f"mkdir failed: {exc}") from exc
+        raise click.ClickException(
+            f"Could not create directory '{path}': {exc}"
+        ) from exc
     output.success("✓ Created %s", created or path)
 
 
@@ -104,12 +111,13 @@ def dataset_upload(
 ) -> None:
     """Upload a local file to HopsFS.
 
-    ``REMOTE_PATH`` is the destination path (``cp``/``scp``-style), not the
+    `REMOTE_PATH` is the destination path (`cp`/`scp`-style), not the
     parent directory. When its basename matches the local file's basename
-    the parent is used as the SDK's ``upload_path``; otherwise the remote
+    the parent is used as the SDK's `upload_path`; otherwise the remote
     path is passed through unchanged and the SDK treats it as a directory
-    (file lands under ``REMOTE_PATH/<local basename>``).
+    (file lands under `REMOTE_PATH/<local basename>`).
 
+    \f
     Args:
         ctx: Click context.
         local_path: Local source file.
@@ -128,7 +136,7 @@ def dataset_upload(
             local_path=local_path, upload_path=upload_path, overwrite=overwrite
         )
     except Exception as exc:  # noqa: BLE001
-        raise click.ClickException(f"Upload failed: {exc}") from exc
+        raise click.ClickException(f"Could not upload '{local_path}': {exc}") from exc
     output.success("✓ Uploaded to %s", uploaded or remote_path)
 
 
@@ -147,6 +155,7 @@ def dataset_download(
 ) -> None:
     """Download a file from HopsFS to the local filesystem.
 
+    \f
     Args:
         ctx: Click context.
         remote_path: HopsFS source path.
@@ -160,7 +169,7 @@ def dataset_download(
         )
     except Exception as exc:  # noqa: BLE001
         raise click.ClickException(
-            f"Download of '{remote_path}' failed: {exc}"
+            f"Could not download '{remote_path}': {exc}"
         ) from exc
     output.success("✓ Downloaded to %s", path)
 
@@ -189,11 +198,12 @@ def dataset_share(
     Requires the **Data Owner** role in the active (source) project; the
     backend rejects the share otherwise.
 
+    \f
     Args:
         ctx: Click context.
-        path: HopsFS path of the dataset to share (e.g. ``Resources/my_dir``).
+        path: HopsFS path of the dataset to share (e.g. `Resources/my_dir`).
         target_project: Name of the project to share with.
-        permission: One of ``READ_ONLY``, ``EDITABLE``, ``EDITABLE_BY_OWNERS``.
+        permission: One of `READ_ONLY`, `EDITABLE`, `EDITABLE_BY_OWNERS`.
     """
     project = session.get_project(ctx)
     try:
@@ -203,7 +213,7 @@ def dataset_share(
     except PermissionError as exc:
         raise click.ClickException(str(exc)) from exc
     except Exception as exc:  # noqa: BLE001
-        raise click.ClickException(f"Share failed: {exc}") from exc
+        raise click.ClickException(f"Could not share '{path}': {exc}") from exc
     output.success(
         "✓ Shared %s with project '%s' (%s)", path, target_project, permission
     )
@@ -219,10 +229,11 @@ def dataset_share(
 )
 @click.pass_context
 def dataset_unshare(ctx: click.Context, path: str, target_project: str) -> None:
-    """Revoke a previously-granted dataset share with another project.
+    """Revoke a dataset share with another project.
 
     Requires the **Data Owner** role in the active (source) project.
 
+    \f
     Args:
         ctx: Click context.
         path: HopsFS path of the dataset.
@@ -234,17 +245,18 @@ def dataset_unshare(ctx: click.Context, path: str, target_project: str) -> None:
     except PermissionError as exc:
         raise click.ClickException(str(exc)) from exc
     except Exception as exc:  # noqa: BLE001
-        raise click.ClickException(f"Unshare failed: {exc}") from exc
+        raise click.ClickException(f"Could not unshare '{path}': {exc}") from exc
     output.success("✓ Unshared %s from project '%s'", path, target_project)
 
 
-@files_group.command("remove")
+@files_group.command("delete")
 @click.argument("path")
 @click.option("--yes", is_flag=True, help="Skip confirmation prompt.")
 @click.pass_context
 def dataset_remove(ctx: click.Context, path: str, yes: bool) -> None:
     """Remove a file or directory from HopsFS.
 
+    \f
     Args:
         ctx: Click context.
         path: HopsFS path.
@@ -256,5 +268,5 @@ def dataset_remove(ctx: click.Context, path: str, yes: bool) -> None:
     try:
         project.get_dataset_api().remove(path)
     except Exception as exc:  # noqa: BLE001
-        raise click.ClickException(f"Remove failed: {exc}") from exc
+        raise click.ClickException(f"Could not delete '{path}': {exc}") from exc
     output.success("✓ Removed %s", path)

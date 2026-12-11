@@ -191,7 +191,7 @@ def test_push_fails_loudly_when_the_transcript_upload_fails(env):
     env.store.failing_uploads.add("sid1.jsonl")
     result = invoke("session", "push")
     assert result.exit_code == 1
-    assert "Failed to ship session" in result.output
+    assert "Could not push session" in result.output
     assert "sid1.teleport.json" not in env.store.uploads
 
 
@@ -336,7 +336,7 @@ def _dead_pod_baton(lines: int) -> dict:
 
 def test_pull_rejects_ours_and_theirs_together(env):
     result = invoke("session", "pull", "--ours", "--theirs")
-    assert result.exit_code == 1
+    assert result.exit_code == 2
     assert "mutually exclusive" in result.output
 
 
@@ -419,7 +419,7 @@ def test_pull_reports_a_failed_download(env):
     env.store.broken_downloads[f"{env.dest}/sid1.jsonl"] = rest_error(500)
     result = invoke("session", "pull")
     assert result.exit_code == 1
-    assert "Failed to pull session" in result.output
+    assert "Could not pull session" in result.output
 
 
 def test_pull_of_a_fork_refuses_to_replace_a_different_local_copy(env):
@@ -660,7 +660,7 @@ def test_stop_as_json_with_no_terminal_running_changes_nothing(env):
     ("failing", "message"),
     [
         ("session", "Could not check the terminal session"),
-        ("DELETE", "Failed to stop the terminal"),
+        ("DELETE", "Could not stop the terminal"),
     ],
 )
 def test_stop_reports_a_failed_request(env, failing, message):

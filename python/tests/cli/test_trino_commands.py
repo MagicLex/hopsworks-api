@@ -128,7 +128,7 @@ def test_query_reports_a_connect_failure(trino_api):
     trino_api.connect.side_effect = RuntimeError("refused")
     result = CliRunner().invoke(cli, ["trino", "query", "select 1"])
     assert result.exit_code == 1
-    assert "Trino connect failed: refused" in result.output
+    assert "Could not connect to Trino: refused" in result.output
 
 
 @pytest.mark.parametrize(
@@ -284,4 +284,4 @@ def test_info_reports_a_failure(trino_api):
     trino_api.get_host.side_effect = RuntimeError("no service")
     result = CliRunner().invoke(cli, ["trino", "info"])
     assert result.exit_code == 1
-    assert "Trino info failed: no service" in result.output
+    assert "Could not read Trino server info: no service" in result.output

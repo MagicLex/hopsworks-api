@@ -193,29 +193,33 @@ def test_dashboard_create_sends_title_slug_and_published(api):
         (
             ["dataset", "create", "--database-id", "1", "--table-name", "t"],
             "create_dataset",
-            "Create dataset failed: denied",
+            "Could not create Superset dataset 't': denied",
         ),
         (
             ["chart", "create", "--name", "c", "--viz-type", "bar"]
             + ["--datasource-id", "3", "--params", "{}"],
             "create_chart",
-            "Create chart failed: denied",
+            "Could not create Superset chart 'c': denied",
         ),
         (
             ["dashboard", "create", "KPIs"],
             "create_dashboard",
-            "Create dashboard failed: denied",
+            "Could not create Superset dashboard 'KPIs': denied",
         ),
         (
             ["dataset", "delete", "1", "--yes"],
             "delete_dataset",
-            "Delete failed: denied",
+            "Could not delete Superset dataset 1: denied",
         ),
-        (["chart", "delete", "1", "--yes"], "delete_chart", "Delete failed: denied"),
+        (
+            ["chart", "delete", "1", "--yes"],
+            "delete_chart",
+            "Could not delete Superset chart 1: denied",
+        ),
         (
             ["dashboard", "delete", "1", "--yes"],
             "delete_dashboard",
-            "Delete failed: denied",
+            "Could not delete Superset dashboard 1: denied",
         ),
     ],
 )

@@ -89,7 +89,7 @@ Fix and rerun until the checks pass; record the counts and the reconciliation in
 
 ### schedule
 
-Schedule each job with catch-up (`hops job schedule <job> "<cron>" --start-time <end of the backfill> --catchup --max-catchup-runs <48 hourly, 14 daily, 4 weekly>`) and, with a receiver configured (`hops alert receiver list`), a failure alert (`hops alert job create <job> --receiver <receiver> --status failed --severity critical`).
+Schedule each job with catch-up (`hops job schedule set <job> "<cron>" --start-time <end of the backfill> --catchup --max-catchup-runs <48 hourly, 14 daily, 4 weekly>`) and, with a receiver configured (`hops alert receiver list`), a failure alert (`hops job alert create <job> --receiver <receiver> --status failed --severity critical`).
 Tag every gold feature group `analytics_table` with `{"layer": "gold", "lifecycle": "<layer.lifecycle>"}`.
 Apply `access` and `share`: share the feature groups with the projects named (`hops files share` of the feature store dataset, or ask how when the requirement names rows or columns rather than projects).
 
@@ -100,7 +100,7 @@ Rerun the `example_queries` and `reconcile` checks after the refresh, record eve
 A mart with a failing check is not `built`: fix it, or ask the user, and do not start its dashboards.
 **Semantic layer.**
 For a mart with `semantic_models:`, register and test its semantic project as described in the Semantic layer section of `references/gold-marts.md`.
-Record its `id` from `hops --json semantic show <layer>_<mart>` in the mart's `semantic_project.id`, and `created: true` there when a build of this layer created it with `hops semantic create`.
+Record its `id` from `hops --json semantic info <layer>_<mart>` in the mart's `semantic_project.id`, and `created: true` there when a build of this layer created it with `hops semantic create`.
 
 ### dashboards
 

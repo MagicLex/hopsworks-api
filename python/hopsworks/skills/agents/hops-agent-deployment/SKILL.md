@@ -184,7 +184,7 @@ Streaming, multimodal content, memory tiers, progress events and the structure g
 
 ```bash
 hops agent create my_agent.py --name myagent \
-  --requirements requirements.txt --environment myagent \
+  --requirements requirements.txt --env myagent \
   --framework langgraph --chat-contract hopsworks [--memory 3072]
 hops agent start myagent                       # waits for RUNNING
 hops agent info myagent                        # status + URL

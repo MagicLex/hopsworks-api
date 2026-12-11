@@ -210,7 +210,7 @@ def test_download_reports_a_failure(dataset_api):
     dataset_api.download.side_effect = RuntimeError("missing")
     result = CliRunner().invoke(cli, ["files", "download", "x"])
     assert result.exit_code == 1
-    assert "Download of 'x' failed: missing" in result.output
+    assert "Could not download 'x': missing" in result.output
 
 
 def test_share_sends_target_and_permission(dataset_api):
@@ -239,9 +239,9 @@ def test_unshare_revokes_the_share(dataset_api):
     ("command", "error", "message"),
     [
         ("share", PermissionError("not a data owner"), "Error: not a data owner"),
-        ("share", RuntimeError("down"), "Share failed: down"),
+        ("share", RuntimeError("down"), "Could not share 'd': down"),
         ("unshare", PermissionError("not a data owner"), "Error: not a data owner"),
-        ("unshare", RuntimeError("down"), "Unshare failed: down"),
+        ("unshare", RuntimeError("down"), "Could not unshare 'd': down"),
     ],
 )
 def test_share_and_unshare_report_failures(dataset_api, command, error, message):

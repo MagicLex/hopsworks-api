@@ -110,7 +110,7 @@ def test_a_failed_registration_is_a_clean_error(fs):
     [
         ("def broken(:\n", "Invalid Python source"),
         ("@staticmethod\ndef plain(x):\n    return x\n", "No @udf-decorated function found"),
-        ("@udf(float)\ndef bad(x):\n    return x\nraise RuntimeError('import time')\n", "UDF import failed: import time"),
+        ("@udf(float)\ndef bad(x):\n    return x\nraise RuntimeError('import time')\n", "Could not import the transformation function: import time"),
         ("@udf(float)\ndef gone(x):\n    return x\ndel gone\n", "Function 'gone' disappeared after import"),
     ],
 )  # fmt: skip
