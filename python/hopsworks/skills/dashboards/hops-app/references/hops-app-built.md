@@ -27,11 +27,13 @@ the Trino helpers; `static/` with the look, the chart theme and Chart.js). A wor
   `app.css` reserves the scrollbar gutter, so content that shrinks for a moment
   never shifts the page sideways.
 - **Charts are Chart.js**, vendored in `static/vendor/chart.umd.min.js` (MIT,
-  licence beside it) and themed once by `static/chart-theme.js` (hops-design
-  tokens, no legend for one series, area fills, padded ticks). A chart sets only
-  its data, labels and axis titles, inside a `.chart` box that fixes its height;
-  the example draws a line over time and bars by category. Never hand-drawn SVG,
-  never a CDN.
+  licence beside it) and set once by `static/chart-theme.js` to the hops-design
+  chart rules: focus and context colours, bars from zero, direct value labels, one
+  note on the chart (`hopsNote`), horizontal bars and no pie below 600px. Each chart
+  is a `figure` whose caption states the finding with its number and a unit line,
+  then the `.chart` box that fixes its height, a `Numbers` table and a source line
+  (look.md, Charts); `hopsChart.draw` draws it and fills the table. The example
+  draws a line over time and bars by category. Never hand-drawn SVG, never a CDN.
 - **Nothing spills sideways.** A table goes in the skeleton's `.table-wrap`, which
   scrolls it inside its own frame (`contain: inline-size` keeps its width out of
   the layout around it), and every grid the app adds gives its columns

@@ -26,13 +26,17 @@
       <div class="stat"><div class="label">Highest risk</div><div class="value danger" id="max">–</div></div>
     </section>
     <section class="charts">
-      <figure>
-        <figcaption>Is risk going up?</figcaption>
-        <div class="chart"><canvas id="trend" aria-label="Average risk per day"></canvas></div>
+      <figure id="trend-fig">
+        <figcaption><div class="finding">–</div><div class="unit">Average churn risk per day, %</div></figcaption>
+        <div class="chart"><canvas id="trend" role="img" aria-label="Average risk per day"></canvas></div>
+        <details class="numbers"><summary>Numbers</summary><div class="table-wrap"></div></details>
+        <p class="source">Source: telco_churn_predictions</p>
       </figure>
-      <figure>
-        <figcaption>How many customers are at risk?</figcaption>
-        <div class="chart"><canvas id="bands" aria-label="Customers per risk band"></canvas></div>
+      <figure id="bands-fig">
+        <figcaption><div class="finding">–</div><div class="unit">Customers per risk band, latest prediction each</div></figcaption>
+        <div class="chart"><canvas id="bands" role="img" aria-label="Customers per risk band"></canvas></div>
+        <details class="numbers"><summary>Numbers</summary><div class="table-wrap"></div></details>
+        <p class="source">Source: telco_churn_predictions</p>
       </figure>
     </section>
     <section>
