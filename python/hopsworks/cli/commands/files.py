@@ -150,6 +150,10 @@ def dataset_mkdir(ctx: click.Context, path: str) -> None:
         output.success("✓ %s already exists", path)
 
 
+# Hopsworks answers a missing path with 400: 110018 (path) or 110011 (dataset).
+PATH_NOT_FOUND = (110018, 110011)
+
+
 @files_group.command("upload")
 @click.argument("local_path", type=click.Path(exists=True))
 @click.argument("remote_path")
@@ -160,12 +164,13 @@ def dataset_upload(
 ) -> None:
     """Upload a local file or directory to HopsFS.
 
-    `REMOTE_PATH` is the destination path (`cp`/`scp`-style), not the
-    parent directory. When its basename matches the local file's basename
-    the parent is used as the SDK's `upload_path`; otherwise the remote
-    path is passed through unchanged and the SDK treats it as a directory
-    (file lands under `REMOTE_PATH/<local basename>`). Missing remote
-    parent directories are created.
+    `REMOTE_PATH` is the destination path, as with `cp`. It names the
+    uploaded file or directory itself when its last part equals the local
+    name, when it is an existing file, or when it does not exist, does not
+    end in `/` and names a file with an extension (`a.json` to
+    `Resources/new/b.json` writes `Resources/new/b.json`). Otherwise it is
+    a directory and the upload lands at `REMOTE_PATH/<local name>`.
+    Missing remote parent directories are created.
 
     \f
     Args:
@@ -176,17 +181,31 @@ def dataset_upload(
     """
     import os
 
+    into_folder = remote_path.endswith("/")
     remote_path = remote_path.rstrip("/") or remote_path
-    upload_path = remote_path
-    if os.path.basename(remote_path) == os.path.basename(local_path):
-        upload_path = os.path.dirname(remote_path) or "."
+    name = os.path.basename(remote_path)
 
     project = session.get_project(ctx)
     dataset_api = project.get_dataset_api()
     try:
+        if name == os.path.basename(local_path):
+            as_name = True
+        elif into_folder:
+            as_name = False
+        else:
+            try:
+                as_name = not dataset_api._get(remote_path)["attributes"]["dir"]
+            except RestAPIError as exc:
+                if exc.error_code not in PATH_NOT_FOUND:
+                    raise
+                as_name = os.path.isfile(local_path) and bool(os.path.splitext(name)[1])
+        upload_path = (os.path.dirname(remote_path) or ".") if as_name else remote_path
         makedirs(dataset_api, upload_path)
         uploaded = dataset_api.upload(
-            local_path=local_path, upload_path=upload_path, overwrite=overwrite
+            local_path=local_path,
+            upload_path=upload_path,
+            overwrite=overwrite,
+            file_name=name if as_name else None,
         )
     except Exception as exc:  # noqa: BLE001
         raise click.ClickException(f"Could not upload '{local_path}': {exc}") from exc

@@ -205,6 +205,7 @@ class DatasetApi:
         max_chunk_retries: int = DEFAULT_UPLOAD_MAX_CHUNK_RETRIES,
         chunk_retry_interval: int = 1,
         *,
+        file_name: str | None = None,
         _into_new_folder: bool = False,
     ) -> str:
         """Upload a file or directory to the Hopsworks filesystem.
@@ -232,6 +233,7 @@ class DatasetApi:
             simultaneous_chunks: Number of simultaneous chunks to upload for each file upload.
             max_chunk_retries: Maximum retry for a chunk.
             chunk_retry_interval: Chunk retry interval in seconds.
+            file_name: Name of the uploaded file or directory in `upload_path`; defaults to the local name.
 
         Returns:
             The path to the uploaded file or directory.
@@ -248,7 +250,7 @@ class DatasetApi:
         ):
             local_path = os.path.join(os.getcwd(), local_path)
 
-        _, file_name = os.path.split(local_path)
+        file_name = file_name or os.path.basename(local_path)
 
         destination_path = upload_path + "/" + file_name
 
@@ -320,7 +322,7 @@ class DatasetApi:
                     chunk_retry_interval,
                     change,
                 )
-        return upload_path + "/" + os.path.basename(local_path)
+        return destination_path
 
     def _upload_tracked_file(self, file_name, local_path, upload_path, *args):
         # One line per file of a directory upload, as a single-file upload writes.
