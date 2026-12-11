@@ -311,11 +311,11 @@ body[data-starting]::before {
   padding: var(--s4); border-radius: var(--radius); background: var(--accent-soft);
 }
 .drop.over { outline: 2px solid var(--accent); }
-/* The stage holds the app's output as an object: a plain tinted surface, and on it a .sheet
+/* The stage holds the app's output as an object on the page's own ground, and on it a .sheet
    (a page, a result, a card) that is the one place a shadow is used. The sheet takes the paper
-   tokens, so it follows the mode like the page. No texture: a dotted
-   ground around an empty sheet reads as a placeholder. */
-.stage { min-width: 0; padding: var(--s5); border-radius: 16px; background-color: var(--tint); }
+   tokens, so it follows the mode like the page. No fill of its own: a card on a tinted panel is a
+   panel on a fill; only a photo (.stage.photo) gives the stage a ground. */
+.stage { min-width: 0; }
 .sheet {
   --bg: var(--paper); --text: var(--paper-text); --muted: var(--paper-muted); --line: var(--paper-line);
   background: var(--bg); color: var(--text); border-radius: 6px; padding: var(--s5);
@@ -328,16 +328,14 @@ body[data-starting]::before {
 .sheet.page { min-height: 30rem; }
 /* A chart or a form shown as the object on the stage: the paper look at its own size. */
 .sheet.wide { max-width: none; min-height: 0; }
-/* On a phone the stage gives up its ground and padding: the paper with its shadow is the one box,
-   and the output keeps the width of the page. */
+/* On a phone the paper with its shadow is the one box, and the output keeps the width of the page. */
 @media (max-width: 40rem) {
-  .stage { padding: 0; background: none; }
   .sheet, .sheet.wide { padding: var(--s4); }
 }
 /* A photo as the stage's ground (hops-app references/images.md): it fills the stage behind the
    sheet, and the sheet keeps its paper. Its credit sits in the foot. */
 .stage.photo {
-  padding: var(--s6); background-color: var(--tint);
+  padding: var(--s6); border-radius: 16px; background-color: var(--tint);
   background-image: url("img/cover.jpg"); background-size: cover; background-position: center;
 }
 @media (max-width: 40rem) { .stage.photo { padding: var(--s4); } }
