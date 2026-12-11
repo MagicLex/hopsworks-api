@@ -252,7 +252,7 @@ def test_tables_without_a_database_show_a_dash(data_source):
     data_source.get_tables.return_value = [DataSource(table="users")]
     result = invoke("datasource", "tables", "sf")
     assert result.exit_code == 0, result.output
-    assert result.output.splitlines()[2].split() == ["users", "-"]
+    assert result.output.splitlines()[2].split() == ["users", "-", "-"]
 
 
 def _listed(data_source, *tables):
@@ -307,7 +307,7 @@ def test_preview_reads_the_named_table(data_source):
             {"name": "id", "type": "bigint"},
             {"name": "city", "type": "string"},
         ],
-        "rows": [{"id": "1", "city": "Oslo"}, {"id": "2", "city": ""}],
+        "preview": [{"id": "1", "city": "Oslo"}, {"id": "2", "city": ""}],
     }
 
 
@@ -334,7 +334,7 @@ def test_preview_json_rows_use_the_feature_names(data_source):
     assert result.exit_code == 0, result.output
     shown = json.loads(result.stdout)
     assert [f["name"] for f in shown["features"]] == ["customer_id", "order_date"]
-    assert shown["rows"] == [{"customer_id": "7", "order_date": "2024-01-02"}]
+    assert shown["preview"] == [{"customer_id": "7", "order_date": "2024-01-02"}]
 
 
 def test_preview_shows_the_rows_as_a_table(data_source):
@@ -413,7 +413,7 @@ def test_preview_of_an_empty_reply_has_no_rows(data_source):
     _listed(data_source, ("users", None))
     result = invoke("--json", "datasource", "preview", "sf", "users")
     assert result.exit_code == 0, result.output
-    assert json.loads(result.stdout) == {"features": [], "rows": []}
+    assert json.loads(result.stdout) == {"features": [], "preview": []}
 
 
 @pytest.mark.parametrize(
@@ -470,7 +470,7 @@ def test_preview_reads_the_table_of_the_named_schema(data_source):
         "--json", "datasource", "preview", "sf", "orders", "--schema", "archive"
     )
     assert result.exit_code == 0, result.output
-    assert json.loads(result.stdout)["rows"] == [{"v": "archive"}]
+    assert json.loads(result.stdout)["preview"] == [{"v": "archive"}]
 
 
 @pytest.fixture
@@ -531,7 +531,7 @@ def test_qualified_bigquery_table_overrides_the_saved_selection(
     reply = json.loads(result.stdout)
     endpoints = [call.args[1][-1] for call in bigquery_orders.call_args_list]
     if command == "preview":
-        assert reply["rows"] == [{"source": "billing.archive.orders"}]
+        assert reply["preview"] == [{"source": "billing.archive.orders"}]
         assert endpoints == ["data"]
     else:
         assert reply["suggestedDescription"] == "billing.archive.orders"
@@ -612,7 +612,7 @@ def test_preview_and_infer_metadata_read_the_file_at_the_path_given(data_source)
     north, south = _files(data_source, "north/orders.csv", "south/orders.csv")
     result = invoke("--json", "datasource", "preview", "s3", "south/orders.csv")
     assert result.exit_code == 0, result.output
-    assert json.loads(result.stdout)["rows"] == [{"v": "south/orders.csv"}]
+    assert json.loads(result.stdout)["preview"] == [{"v": "south/orders.csv"}]
     invoke("datasource", "infer-metadata", "s3", "south/orders.csv")
     # The SDK takes the rows the backend nests, each with a cell per feature.
     preview = south.infer_metadata.call_args.kwargs["preview_data"]
@@ -1326,13 +1326,16 @@ def test_a_failed_key_upload_removes_what_it_created(mock_project, fs, send, tmp
 
 
 def test_preview_uses_the_connectors_saved_selection(data_source):
-    preview = mock.Mock()
-    preview.to_dict.return_value = PREVIEW
-    data_source.get_data.return_value = preview
+    # As the feature store returns a data source: the saved selection stays on its connector.
+    data_source.table = data_source.query = data_source.path = None
+    data_source.get_data.return_value = DataSourceData.from_response_json(PREVIEW)
     result = invoke("--json", "datasource", "preview", "sf")
     assert result.exit_code == 0, result.output
-    assert json.loads(result.stdout) == PREVIEW
-    assert str(preview) in invoke("datasource", "preview", "sf").stdout
+    assert json.loads(result.stdout) == {
+        "features": PREVIEW["features"],
+        "preview": [{"id": "1", "city": "Oslo"}, {"id": "2", "city": ""}],
+    }
+    assert "Oslo" in invoke("datasource", "preview", "sf").stdout
     data_source.get_tables.assert_not_called()
 
     data_source.get_data.side_effect = ValueError("no table configured")
