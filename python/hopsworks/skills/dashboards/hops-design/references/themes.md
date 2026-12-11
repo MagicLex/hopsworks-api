@@ -31,7 +31,7 @@ only their values change.
 |---|---|
 | `--bg`, `--tint`, `--line`, `--text`, `--muted` | the page, a tinted region, hairlines, text, labels |
 | `--accent`, `--on-accent`, `--accent-soft` | the one primary action and its label, a selection's ground |
-| `--paper`, `--paper-text`, `--paper-muted`, `--paper-line` | the output object on its stage |
+| `--paper`, `--paper-text`, `--paper-muted`, `--paper-line` | the output object on the page |
 | `--danger` | errors and a breach only |
 | `--chart-focus`, `--chart-context`, `--chart-series-1`, `--chart-series-2` | chart marks; `chart-theme.js` reads them, so charts follow the theme and the mode |
 | `--font`, `--font-head`, `--mono` | body, headings and display figures, code |
