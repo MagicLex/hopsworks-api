@@ -645,6 +645,7 @@ def _send(
     kind: str,
     sleep: Any = time.sleep,
     jitter: Any = random.random,
+    busy: str | None = None,
 ) -> Any:
     """What start() returns, sent again after a capacity refusal with a short Retry-After.
 
@@ -664,7 +665,9 @@ def _send(
                 or waited + wait > START_WAIT_BUDGET_S
             ):
                 raise
-            output.info("%s jobs are at capacity; waiting %d s", kind, wait)
+            output.info(
+                "%s; waiting %d s", busy or f"{kind} jobs are at capacity", wait
+            )
             waited += wait
             sleep(wait + jitter())
     raise AssertionError("unreachable: the last send returns or raises")

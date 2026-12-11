@@ -506,7 +506,7 @@ def _start(
     waited = 0
     for send in range(1, START_SENDS + 1):
         try:
-            return job_cmd._run(job, _job_name(name), False, "run")
+            return job_cmd._run(job, _job_name(name), False, "run", resend=False)
         except click.ClickException as exc:
             wait = short_wait(exc)
             if (
