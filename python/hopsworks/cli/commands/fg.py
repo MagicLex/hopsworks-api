@@ -1046,6 +1046,7 @@ def fg_create_external(
 
 _INGEST_STRATEGIES = {
     "full": "FULL_LOAD",
+    "append": "FULL_LOAD",
     "incremental-id": "INCREMENTAL_ID",
     "incremental-timestamp": "INCREMENTAL_TIMESTAMP",
     "incremental-date": "INCREMENTAL_DATE",
@@ -1084,11 +1085,18 @@ _INGEST_STRATEGIES = {
     type=click.Choice(list(_INGEST_STRATEGIES)),
     default="full",
     show_default=True,
-    help="full copies the whole table each run; incremental-* copies only rows past the last run's cursor.",
+    help=(
+        "full replaces the group with the whole table each run; append adds every row the source returns "
+        "each run, so the group keeps history (its primary key needs a column that differs per run, or rows "
+        "of the same key are replaced); incremental-* copies only rows past the last run's cursor."
+    ),
 )
 @click.option(
     "--cursor",
-    help="Column the incremental strategies track (an id, timestamp or date column).",
+    help=(
+        "Column the incremental strategies track (an id, timestamp or date column). It must be a field "
+        "the source returns: the cursor is read before any transform runs."
+    ),
 )
 @click.option(
     "--start",
@@ -1148,7 +1156,7 @@ def fg_ingest(
         version: Version; auto-assigned when omitted.
         primary_key: Comma-separated primary keys.
         event_time: Event-time column.
-        strategy: Loading strategy, full or incremental-*.
+        strategy: Loading strategy, full, append or incremental-*.
         cursor: Column an incremental strategy tracks.
         start: First run's start value.
         online: Whether to enable the online store.
@@ -1198,6 +1206,8 @@ def fg_ingest(
             sink_job_conf,
             statistics,
         )
+        if strategy == "append":
+            _require_saved_append(ctx, fg.sink_job.name)
         execution = _run_ingest(fg, wait)
         rows = _report_rows(fg, execution, wait)
     if output.JSON_MODE:
@@ -1211,6 +1221,27 @@ def fg_ingest(
         )
 
 
+def _require_saved_append(ctx: click.Context, job_name: str) -> None:
+    """Stop before the first run when the saved job does not append: a Hopsworks without fullLoadConfig.append drops it, and every run would replace the group."""
+    from hopsworks.cli.commands import job as job_cmd  # noqa: PLC0415 - job imports fg
+
+    config = job_cmd._get_job(ctx, job_name).config or {}
+    loading = [config.get("loadingConfig")] + [
+        t.get("loadingConfig") for t in config.get("targets") or []
+    ]
+    appends = [
+        ((lc or {}).get("fullLoadConfig") or {}).get("append") is True
+        for lc in loading
+        if lc is not None
+    ]
+    if not appends or not all(appends):
+        raise click.ClickException(
+            f"Hopsworks saved job {job_name} without append, so each run would replace "
+            "the group: this cluster does not support --strategy append yet. The job was "
+            "not run; the group and its job stay as created."
+        )
+
+
 def _sink_job_conf(strategy: str, cursor: str | None, start: str | None):
     """The sink job's loading config, or None for a full load with the backend defaults."""
     from hopsworks_common.core.sink_job_configuration import (  # noqa: PLC0415 - SDK loaded on use
@@ -1218,12 +1249,16 @@ def _sink_job_conf(strategy: str, cursor: str | None, start: str | None):
         SinkJobConfiguration,
     )
 
-    if strategy == "full":
+    if strategy in ("full", "append"):
         if cursor or start:
             raise click.UsageError(
                 "--cursor and --start go with an incremental --strategy."
             )
-        return None
+        if strategy == "full":
+            return None
+        return SinkJobConfiguration(
+            loading_config=LoadingConfig(loading_strategy="FULL_LOAD", append=True)
+        )
     if not cursor:
         raise click.UsageError(f"--strategy {strategy} needs --cursor.")
     return SinkJobConfiguration(
