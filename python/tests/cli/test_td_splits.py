@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import functools
 import inspect
 import json
+import types
 from unittest import mock
 
 import pandas as pd
 from click.testing import CliRunner
 from hopsworks.cli.main import cli
+from hsfs.core.feature_view_engine import FeatureViewEngine
 from hsfs.feature_view import FeatureView
 
 
@@ -38,11 +41,13 @@ def test_compute_with_validation_makes_a_three_way_split(mock_project):
 
 def test_read_returns_one_split_with_its_labels(mock_project):
     fv = _fv(mock_project)
-    td = mock.MagicMock(version=4, splits=[mock.MagicMock()] * 3)
-    fv.get_training_datasets.return_value = [td]
-    frames = [pd.DataFrame({"x": [i]}) for i in range(3)]
-    labels = [pd.DataFrame({"y": [10 + i]}) for i in range(3)]
-    fv.get_train_validation_test_split.return_value = (*frames, *labels)
+    parts = {
+        name: (pd.DataFrame({"x": [i]}), pd.DataFrame({"y": [10 + i]}))
+        for i, name in enumerate(["train", "validation", "test"])
+    }
+    fv._get_training_data_split.side_effect = lambda version, split, dataframe_type: (
+        parts[split]
+    )
     result = CliRunner().invoke(
         cli,
         ["--json", "td", "read", "orders"]
@@ -50,18 +55,57 @@ def test_read_returns_one_split_with_its_labels(mock_project):
     )
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout) == [{"x": 1, "y": 11}]
+    fv._get_training_data_split.assert_called_once_with(
+        4, "validation", dataframe_type="pandas"
+    )
+
+
+def test_read_table_keeps_integers_beside_floats(mock_project):
+    fv = _fv(mock_project)
+    fv._get_training_data_split.return_value = (
+        pd.DataFrame({"customer_id": [14], "hours": [8.1]}),
+        pd.DataFrame({"churned": [1]}),
+    )
+    result = CliRunner().invoke(
+        cli,
+        ["td", "read", "orders"]
+        + ["--fv-version", "1", "--td-version", "4", "--split", "validation"],
+    )
+    assert result.exit_code == 0, result.output
+    assert "14.0" not in result.output
+    assert "14" in result.output and "8.1" in result.output
+
+
+def test_fv_read_table_keeps_integers_beside_floats(mock_project):
+    fv = _fv(mock_project)
+    fv._batch_scoring_server._model_dependent_transformation_functions_execution_graph = None
+    query = fv._feature_view_engine._get_batch_query.return_value
+    query._limit = None
+    query.limit.return_value = query
+    query.read.return_value = pd.DataFrame({"customer_id": [14], "hours": [8.1]})
+    result = CliRunner().invoke(cli, ["fv", "read", "orders", "--version", "1"])
+    assert result.exit_code == 0, result.output
+    assert "14.0" not in result.output
+    assert "14" in result.output and "8.1" in result.output
 
 
 def test_read_refuses_a_split_the_dataset_does_not_have(mock_project):
     fv = _fv(mock_project)
-    td = mock.MagicMock(version=4, splits=[mock.MagicMock()] * 2)
-    fv.get_training_datasets.return_value = [td]
-    result = CliRunner().invoke(
-        cli,
-        ["td", "read", "orders", "--td-version", "4", "--split", "validation"],
+    splits = [types.SimpleNamespace(name=name) for name in ("train", "test")]
+    td = mock.MagicMock(version=4, splits=splits)
+    fv._feature_view_engine = FeatureViewEngine(67)
+    fv._get_training_data_split = functools.partial(
+        FeatureView._get_training_data_split, fv
     )
-    assert result.exit_code == 2
-    assert "train, test" in result.output
+    with mock.patch.object(
+        FeatureViewEngine, "_get_training_dataset_metadata", return_value=td
+    ):
+        result = CliRunner().invoke(
+            cli,
+            ["td", "read", "orders", "--td-version", "4", "--split", "validation"],
+        )
+    assert result.exit_code == 1
+    assert "Training dataset version 4 has no 'validation' split." in result.output
 
 
 def test_start_without_waiting_passes_zero(mock_project):
