@@ -65,7 +65,7 @@ def dataset_list(ctx: click.Context, path: str) -> None:
 
     rows = []
     for entry in entries:
-        name = _project_relative(entry.path, project.name)
+        name = _project_relative(entry.path, project.backing_name)
         # The project root lists datasets, which are directories.
         if isinstance(entry, Inode) and not entry.dir:
             rows.append([name, "file", entry._size])

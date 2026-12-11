@@ -65,7 +65,7 @@ def _entry_slug(entry: dict) -> str:
     return (unquote(relative) if marker else location).rstrip("/").rsplit("/", 1)[-1]
 
 
-def code_location(path: Path, project: str | None = None) -> str:
+def code_location(path: Path, project_backing_name: str | None = None) -> str:
     """Where a system's code is, as the registry stores it.
 
     A directory under the Hopsworks terminal's HopsFS mount becomes its HopsFS path
@@ -74,7 +74,7 @@ def code_location(path: Path, project: str | None = None) -> str:
 
     Args:
         path: The system's directory.
-        project: The project's name, when the environment does not say.
+        project_backing_name: The project's backing name, when the environment does not say.
 
     Returns:
         The HopsFS path or the Git URL.
@@ -93,7 +93,7 @@ def code_location(path: Path, project: str | None = None) -> str:
             # The mount is the pod's own project folder, named by its backing name.
             name = (
                 os.environ.get("HOPSWORKS_PROJECT_BACKING_NAME")
-                or project
+                or project_backing_name
                 or os.environ.get("PROJECT_NAME")
                 or os.environ.get("HOPSWORKS_PROJECT")
             )
@@ -168,7 +168,7 @@ def register(
                 f"--location must be a folder of this project: /Projects/{project.backing_name}/..."
             )
     else:
-        location = code_location(path, getattr(project, "name", None))
+        location = code_location(path, getattr(project, "backing_name", None))
         if _GIT_DIRECTORY in location:
             name = path.resolve().name if name is None else name
         if not location.startswith("/Projects/"):
@@ -300,9 +300,9 @@ def system_register(
     factory: str | None,
     location: str | None,
 ) -> None:
-    """Register a system by slug or directory, or refresh its entry.
+    """Register a system, or refresh its entry.
 
-    Register the system in PATH (default: the current directory), or refresh its entry.
+    SLUG_OR_DIR is the system's slug or its directory, the current directory by default.
 
     \f
     Args:
@@ -314,7 +314,7 @@ def system_register(
     """
     path = _system_path(slug_or_dir) or Path(slug_or_dir)
     if not path.is_dir():
-        raise click.ClickException(f"no system {slug_or_dir!r} under {Path.cwd()}")
+        raise click.ClickException(f"No system {slug_or_dir!r} under {Path.cwd()}")
     entry = register(ctx, path, name, factory, location)
     output.success(f"Registered {entry.get('name')} at {entry.get('pathToCode')}")
 
@@ -1677,7 +1677,7 @@ def _check_path(path: Path, entry: dict, project: Any) -> None:
     """Refuse a --path that is not the directory of the registry entry `entry`."""
     registered = str(entry.get("pathToCode") or "").rstrip("/")
     if registered.startswith("/Projects/"):
-        location = code_location(path, getattr(project, "name", None))
+        location = code_location(path, getattr(project, "backing_name", None))
     else:
         location = _git_location(path.resolve())
     origin, marker, relative = location.partition(_GIT_DIRECTORY)

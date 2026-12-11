@@ -2227,7 +2227,7 @@ def _main(argv: list[str] | None = None) -> None:
             source,
             writer,
             fs_root,
-            f"/Projects/{project.name}",
+            f"/Projects/{project.backing_name}",
             f"{config.job_name}/{execution_id}",
             _execution_liveness(project, config.job_name),
         )._run()

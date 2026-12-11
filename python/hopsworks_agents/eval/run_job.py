@@ -1028,7 +1028,7 @@ def _execute(run_id: str, session, base: str, project, host: str, args) -> bool:
             session=session,
             api_base=host,
             project_id=project.id,
-            project_name=project.name,
+            project_name=project.backing_name,
             deployment_id=run["deploymentId"],
             # set when the deployment scales to zero: the route that wakes it
             agent_url=run.get("agentUrl"),
@@ -1056,12 +1056,12 @@ def _execute(run_id: str, session, base: str, project, host: str, args) -> bool:
             # the picture beside it could be kept.
             try:
                 _store_output_parts(
-                    outputs_api, project.name, run_id, trials, state=storing
+                    outputs_api, project.backing_name, run_id, trials, state=storing
                 )
             except Exception:  # noqa: BLE001 -- the trial rows are written all the same
                 log.exception("could not store what %d trials returned", len(trials))
 
-        unwritten = _Unwritten(outputs_api, project.name, run_id)
+        unwritten = _Unwritten(outputs_api, project.backing_name, run_id)
 
         def record(finished: list) -> None:
             keep_parts(finished)
@@ -1216,7 +1216,7 @@ def _check_sources(session, base: str, host: str, project, run: dict[str, Any]):
             ).json()
             if str(suite.get("status") or "").upper() == "PUBLISHED":
                 snapshot_dir = (
-                    f"/Projects/{project.name}/Resources/agent_evals/suites/"
+                    f"/Projects/{project.backing_name}/Resources/agent_evals/suites/"
                     f"{suite_id}/v{suite.get('version') or version or 1}/checks"
                 )
         except Exception:  # noqa: BLE001 -- then this run does not pin
@@ -1227,7 +1227,7 @@ def _check_sources(session, base: str, host: str, project, run: dict[str, Any]):
         dataset_api = None
     return _CheckSources(
         dataset_api=dataset_api,
-        project_name=project.name,
+        project_name=project.backing_name,
         serving_view=serving_view,
         snapshot_dir=snapshot_dir,
     )
