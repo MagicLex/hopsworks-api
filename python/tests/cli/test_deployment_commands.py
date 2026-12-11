@@ -504,7 +504,11 @@ def test_follow_ends_when_the_stream_ends(fraud):
 @pytest.mark.parametrize(
     ("text", "args", "expected"),
     [
-        (None, [], "<no logs>\n"),
+        (
+            None,
+            [],
+            "<no logs> (a restarted container starts empty: --previous reads the last one)\n",
+        ),
         ("line\n", ["--json"], {"component": "predictor", "logs": "line\n"}),
     ],
 )
