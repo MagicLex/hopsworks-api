@@ -651,7 +651,7 @@ def _execute(run_id: str, session: Any, base: str, project: Any, host: str) -> b
             session=session,
             api_base=host,
             project_id=project.id,
-            project_name=project.name,
+            project_name=project.backing_name,
             deployment_id=deployment_id,
             # set when the deployment scales to zero: the route that wakes it
             agent_url=run.get("agentUrl"),

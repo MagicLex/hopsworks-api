@@ -110,7 +110,9 @@ def collected(tmp_path, monkeypatch):
     }
     trino = _Trino()
     project = SimpleNamespace(
-        name="shop", get_trino_api=lambda: SimpleNamespace(connect=lambda **kw: trino)
+        name="shop",
+        backing_name="shop",
+        get_trino_api=lambda: SimpleNamespace(connect=lambda **kw: trino),
     )
     scheduled, unscheduled = pipeline_data.collect(project, doc, hours=24)
     return scheduled, unscheduled, trino

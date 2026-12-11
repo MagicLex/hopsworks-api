@@ -26,6 +26,7 @@ ORIGIN = "https://github.com/o/r"
 def project(monkeypatch):
     project = mock.Mock(name="Project")
     project.name = "churndemo"
+    project.backing_name = "churndemo"
     project.get_model_serving.return_value.get_deployment.return_value = None
     monkeypatch.setattr(session, "get_project", lambda ctx: project)
     monkeypatch.setattr(teardown, "require_data_owner", lambda project: None)

@@ -667,7 +667,9 @@ def test_files_mkdir_of_a_top_level_dataset_exits_0_with_its_path(mock_project):
     sdk_mkdir = api.mkdir
     api.mkdir = lambda path: created.append(sdk_mkdir(path))
     mock_project.get_dataset_api.return_value = api
-    backend = mock.MagicMock(_project_id=119, _project_name="demo")
+    backend = mock.MagicMock(
+        _project_id=119, _project_name="Demo", _project_backing_name="demo"
+    )
     backend._send_request.return_value = {
         "name": "my_dataset",
         "datasetType": "DATASET",
