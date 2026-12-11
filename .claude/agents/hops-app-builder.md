@@ -17,26 +17,20 @@ its "Apps built by `/hops app`" and "Fix loop" sections and `references/app_skel
 
 - **create:** write the app from the skeleton: a FastAPI backend with `/health` and a JSON API under
   `/api`, a static ES-module UI with relative URLs and no CDN, and the description as the module
-  docstring of `app.py`. Source at `Users/<user>/apps/<name>/` (`~/apps/<name>/` in a terminal;
-  `./apps/<name>/` from an external client, uploaded with `hops files upload` after
-  `hops files mkdir Users/<user>/apps`), or the git repository when `source: git`. Environment by
-  the reuse rule: `python-agent-pipeline` has FastAPI and uvicorn; otherwise a clone
-  `<name>-app-env` from `app-requirements.txt`. Then:
+  docstring of `app.py`, in `./apps/<name>/` (`~/apps/<name>/` in a terminal), or the git
+  repository when `source: git`. `python-agent-pipeline` has FastAPI and uvicorn; a library it
+  lacks goes into `app-requirements.txt`. Then deploy, the only deploy step:
 
   ```bash
-  hops app create <name> --path /Projects/<project>/Users/<user>/apps/<name>/app.py \
-    --app-kind custom --entrypoint-command "python app.py" --app-port 8080 \
-    --readiness-probe-path /health --env <env> --start
-  hops app url <name>
+  hops app deploy <name> apps/<name>
   ```
 
-  Look first with `hops app info <name>`, since a create on a name in use is refused with 412.
-  An app of that name whose `Path` is this app's `app.py` is this app from an earlier run, such as a
-  resumed build: run the create with `--overwrite` and without `--start`, then start or redeploy it
-  by its state, as the fix loop below says. An app or job of that name with another `Path` is not
-  this app: never replace it with `--overwrite`; stop and report that the name is taken.
-  `serving=yes` means the readiness probe on `/health` passed. `hops app info <name>` must show
-  `Routing: root`: in the compatibility prefix mode the proxy forwards
+  It uploads the directory to `Users/<user>/apps/<name>/`, runs the app in a clone
+  `<name>-app-env` when `app-requirements.txt` exists, creates or redeploys the app, and returns
+  once the new execution serves `/health`, the URL on the last line. A non-zero exit names the
+  An app of that name that runs another file or environment is refused and never replaced: stop and
+  report that the name is taken.
+  next step. `hops app info <name>` must show `Routing: root`: in the compatibility prefix mode the proxy forwards
   `/hopsworks-api/pythonapp/<project>/<name>/...` unchanged, so an app written for `/` answers 404
   to every browser request while `/health` and a call to the pod itself still pass. In a Hopsworks
   terminal, smoke-test the pod at its own address, since a terminal refuses `kubectl port-forward`:
@@ -44,7 +38,8 @@ its "Apps built by `/hops app`" and "Fix loop" sections and `references/app_skel
   then the page and one call of each API route the description implies (the proxy URL needs a
   browser session).
 - **edit:** change the source as `change` says, update the docstring so the next edit starts from
-  what the app now is, upload or push, `hops app redeploy <name>`, and rerun the smoke tests.
+  what the app now is, `hops app deploy <name> apps/<name>` (push, for git), and rerun the smoke
+  tests.
 - **delete:** `hops app delete <name> --yes`, remove the source directory, and the environment
   clone when one was created for this app.
 
@@ -70,14 +65,10 @@ No CDN and no build step: fonts are the system stack, charts are inline SVG or C
 
 ## Fix loop
 
-On a failed start, a stop in serving, or a failed smoke test: `hops app logs <name>`, name the cause
-in one line, change the source, upload, then go by the state `hops app info <name>` shows:
-`hops app start <name>` for a run that has ended (`STOPPED`, `FINISHED`, `KILLED`, `FAILED` or
-another failure), `hops app redeploy <name>` for any other state (`RUNNING`, `IDLE`, `REDEPLOYING`
-or still starting), and smoke-test again. A missing library is a pin in the clone, never a
-workaround in the code; running out of memory re-runs `hops app create` with the same options
-except `--start`, a higher `--memory` and `--overwrite`, once, then starts or redeploys the app as
-above. At most five attempts, then stop with the last lines of the logs and what was tried.
+On a failed deploy, a stop in serving, or a failed smoke test: `hops app logs <name>`, name the
+cause in one line, change the source, `hops app deploy <name> apps/<name>`, and smoke-test again. A missing library is a pin in
+the clone, never a workaround in the code; running out of memory raises `--memory` once. At most
+five attempts, then stop with the last lines of the logs and what was tried.
 
 ## Return
 
