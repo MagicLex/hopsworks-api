@@ -295,14 +295,11 @@ body[data-starting] .band::after {
   padding: var(--s4); border-radius: var(--radius); background: var(--accent-soft);
 }
 .drop.over { outline: 2px solid var(--accent); }
-/* The stage holds the app's output as an object: a tinted, dotted surface, and on it a .sheet
+/* The stage holds the app's output as an object: a plain tinted surface, and on it a .sheet
    (a page, a result, a card) that is the one place a shadow is used. The sheet takes the paper
-   tokens, so it follows the mode like the page, and has a reserved height. A texture (the
-   stage's dots, a grid) is drawn in --line on its own ground, never a literal colour. */
-.stage {
-  min-width: 0; padding: var(--s5); border-radius: 16px; background-color: var(--tint);
-  background-image: radial-gradient(var(--line) 1px, transparent 1px); background-size: 16px 16px;
-}
+   tokens, so it follows the mode like the page, and has a reserved height. No texture: a dotted
+   ground around an empty sheet reads as a placeholder. */
+.stage { min-width: 0; padding: var(--s5); border-radius: 16px; background-color: var(--tint); }
 .sheet {
   --bg: var(--paper); --text: var(--paper-text); --muted: var(--paper-muted); --line: var(--paper-line);
   background: var(--bg); color: var(--text); border-radius: 6px; padding: var(--s5);
