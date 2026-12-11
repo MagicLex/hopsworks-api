@@ -187,7 +187,7 @@ The TPC-H blueprint, [references/tpch_duckdb/](references/tpch_duckdb/README.md)
 - A silver table never takes the name of an existing feature group, bronze above all: `get_or_create_feature_group` would return that group and the job would write into it. Prefix the names with the domain or the layer (`shop_orders`) when they would collide, and check `hops fg list` at design.
 - Bronze is never modified: no updates, deletes or masking in place; the silver layer reads it.
 - The silver tables' names, keys and columns are recorded in `system.yaml` before any code is written, and `system.yaml` always reflects what runs.
-- A silver feature group has a description, and each of its features a description of what was done to it.
+- A silver feature group has a description, and each of its features a description of what was done to it, each at most 256 characters (Hopsworks refuses a longer one).
 - Logs never go into the layer's directory; see its `AGENTS.md`.
 - Every silver feature group records its bronze parents, and its partitioning is decided from the data, never by default.
 
