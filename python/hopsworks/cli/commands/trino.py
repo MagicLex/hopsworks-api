@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any
 import click
 import requests
 from hopsworks.cli import output, session
+from hopsworks_common.client.exceptions import TrinoAccountPendingError
 
 
 if TYPE_CHECKING:
@@ -60,6 +61,9 @@ def _connect(ctx: click.Context, catalog: str | None, schema: str | None) -> Any
         http = _VerifyingSession()
         http.verify = api._get_ca_chain_path(verify)
         return api.connect(catalog=cat, schema=sch, verify=verify, http_session=http)
+    except TrinoAccountPendingError as exc:
+        # from None: the root's REST rewrite would replace the message with the 409 behind it.
+        raise click.ClickException(str(exc)) from None
     except Exception as exc:  # noqa: BLE001 - SDK raises a mix of types
         raise click.ClickException(f"Could not connect to Trino: {exc}") from exc
 
@@ -458,6 +462,9 @@ def trino_info(ctx: click.Context) -> None:
         host = api.get_host()
         port = api.get_port()
         user, _ = api.get_basic_auth()
+    except TrinoAccountPendingError as exc:
+        # from None: the root's REST rewrite would replace the message with the 409 behind it.
+        raise click.ClickException(str(exc)) from None
     except Exception as exc:  # noqa: BLE001
         raise click.ClickException(f"Could not read Trino server info: {exc}") from exc
     payload = {"host": host, "port": port, "user": user}
