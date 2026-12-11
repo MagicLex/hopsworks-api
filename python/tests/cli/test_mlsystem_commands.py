@@ -181,7 +181,7 @@ def test_register_finds_the_system_by_its_slug(project, home, monkeypatch, where
     (system / "system.yaml").write_text("schema_version: 1\n")
     seen = []
 
-    def register(ctx, path, name=None, factory=None):
+    def register(ctx, path, name=None, factory=None, location=None):
         seen.append(path.resolve())
         return {"name": "helpdesk-example", "pathToCode": "/Projects/p/x"}
 
