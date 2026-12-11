@@ -659,7 +659,10 @@ def test_one_shot_logs_say_when_there_are_none(logs):
     logs.read_logs.return_value = ""
     result = CliRunner().invoke(cli, ["agent", "logs", "helpdesk"])
     assert result.exit_code == 0, result.output
-    assert result.output == "<no logs>\n"
+    assert (
+        result.output
+        == "<no logs> (a restarted container starts empty: --previous reads the last one)\n"
+    )
 
 
 def test_one_shot_logs_as_json(logs):
