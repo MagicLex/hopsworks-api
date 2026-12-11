@@ -78,7 +78,7 @@ a pie turns into bars on their own (`hopsNarrow`).
 | `header.band` with `h1`, `button.mode` and `.sub` | the title, the mode button, the app's controls, one muted line |
 | `.hero` of two children | the first screen: the headline on one side, the stage on the other; stacks when narrow |
 | `.display` (`.label`, `.figure` with `.unit` parts) | the headline figure at display size; a `.unit` wears the accent |
-| `.split` of two or more children, then `.parts` | the headline's parts as one bar by share (`style="flex: <value>"`), its legend under it |
+| `.split` of two or more children, then `.parts` | the headline's parts as one bar by share (`style="flex: <value>"`), its legend under it; two parts take the two series colours, three or more take context, and the part the finding names carries `.focus` in both |
 | `.chips` of `.chip` (`.av` initials, a value) | who or what the numbers belong to |
 | `.stage > .sheet`, `.sheet > .end`, `.mark-1` to `.mark-3` | the output as an object on a plain tinted stage (below 40rem the sheet alone, at the page's width); `.sheet.page` reserves a page's height for a page-shaped output; `.end` sits at its bottom; a mark tints a value on it: `.mark-1` the headline value (chart focus), `.mark-2` and `.mark-3` its two parts, in the colours of `.split`; a control that acts on the sheet (a find box, a legend) sits in the stage above it |
 | `.thumbs` of `button.thumb` | the other objects, small; `aria-selected` on the open one |
