@@ -104,7 +104,9 @@ reply = agent.chat(question, conversation_id=conversation_id, timeout=120)
 ```
 
 `reply.text` is the answer, `reply.conversation_id` threads a follow-up; a reply the agent
-returns as JSON (a query, a chart's rows) is parsed and checked like any input. With
+returns as JSON (a query, a chart's rows) is parsed and checked like any input. The page shows
+the answer with the skeleton's `renderMarkdown(element, text)` (`static/app.js`: sanitized
+Markdown, tables and code included), never as text or through `innerHTML`. With
 `agent: none` the app has no question box, and a description that asks for one comes back as a
 blocker naming the agent piece.
 
