@@ -20,9 +20,11 @@ The UI calls the API with relative URLs, so the Hopsworks proxy mount
 
 from __future__ import annotations
 
+import logging
 import os
 import threading
 import time
+from contextlib import asynccontextmanager, suppress
 from functools import lru_cache
 from pathlib import Path
 
@@ -38,6 +40,11 @@ CACHE_SECONDS = 30
 TREND_DAYS = 30
 # Score at or above each bound, highest first; the UI colors the first band.
 BANDS = (("high", 0.6), ("mid", 0.3), ("low", 0.0))
+LOGIN_TRIES = 3  # 1 s, then 2 s between tries; the page retries on top
+
+log = logging.getLogger("app")
+_login_lock = threading.Lock()
+_project: list = []
 
 # Trino picks each customer's latest prediction and the top k, so a request reads k rows,
 # not the prediction history.
@@ -74,7 +81,51 @@ ORDER BY predicted_at DESC
 LIMIT 1
 """
 
-app = FastAPI(title="Customer lookup", docs_url=None, redoc_url=None)
+
+def project():
+    """The logged-in project, made once for every route: the only place the app logs in.
+
+    Routes call this and nothing else to reach Hopsworks, and nothing resets it: a second
+    `hopsworks.login()` replaces the process's client while other requests still use it.
+    """
+    with _login_lock:
+        if not _project:
+            # Deferred so the app starts and answers /health before the SDK connects.
+            import hopsworks
+
+            for attempt in range(1, LOGIN_TRIES + 1):
+                try:
+                    _project.append(hopsworks.login())
+                    break
+                except Exception:
+                    log.exception("Login failed, try %d of %d", attempt, LOGIN_TRIES)
+                    if attempt == LOGIN_TRIES:
+                        raise
+                    time.sleep(2 ** (attempt - 1))
+        return _project[0]
+
+
+def unavailable(what: str, cause: Exception | None = None) -> HTTPException:
+    """A 503 the page retries, then shows: `what` in words for the user, the cause in the log only."""
+    if cause is not None:
+        log.warning("%s (%s)", what, cause, exc_info=cause)
+    return HTTPException(503, what, headers={"Retry-After": "3"})
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    """Log in while the page loads, so its first data request does not wait for it."""
+
+    def warm() -> None:
+        # Logged by project(); the first route that needs it tries again.
+        with suppress(Exception):
+            project()
+
+    threading.Thread(target=warm, daemon=True).start()
+    yield
+
+
+app = FastAPI(title="Customer lookup", docs_url=None, redoc_url=None, lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 _cache: dict[tuple, tuple[float, list]] = {}
 _cache_lock = threading.Lock()
@@ -82,17 +133,14 @@ _cache_lock = threading.Lock()
 
 @lru_cache(maxsize=1)
 def _connection():
-    # Deferred so the app starts and answers /health before the SDK connects.
-    import hopsworks
-
-    project = hopsworks.login()
+    current = project()
     # Off only where the client turns it off: run outside the cluster (a laptop, a build
     # sandbox), Trino answers on an IP its certificate does not name. The app's pod
     # leaves the variable unset and verifies.
     verify = os.environ.get("HOPSWORKS_HOSTNAME_VERIFICATION", "true").lower() != "false"
-    return project.get_trino_api().connect(
+    return current.get_trino_api().connect(
         catalog=PREDICTIONS["catalog"],
-        schema=f"{getattr(project, 'backing_name', project.name).lower()}_featurestore",
+        schema=f"{getattr(current, 'backing_name', current.name).lower()}_featurestore",
         verify=verify,
     )
 
@@ -109,9 +157,13 @@ def _query(sql: str, params: tuple) -> list[tuple]:
         hit = _cache.get(key)
         if hit and hit[0] > now:
             return hit[1]
-    cursor = _connection().cursor()
-    cursor.execute(sql.format(table=_table()), params)
-    rows = cursor.fetchall()
+    try:
+        cursor = _connection().cursor()
+        cursor.execute(sql.format(table=_table()), params)
+        rows = cursor.fetchall()
+    except Exception as exc:  # noqa: BLE001
+        _connection.cache_clear()  # a broken Trino session is opened again; the login stays
+        raise unavailable("The predictions are not ready yet.", exc) from exc
     with _cache_lock:
         _cache[key] = (now + CACHE_SECONDS, rows)
         for stale in [k for k, (until, _) in _cache.items() if until <= now]:
@@ -165,5 +217,9 @@ def customer(customer_id: int) -> dict:
 
 if __name__ == "__main__":
     import uvicorn
+
+    logging.basicConfig(
+        level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
+    )
 
     uvicorn.run(app, host="0.0.0.0", port=int(os.environ.get("APP_PORT", "8080")))
