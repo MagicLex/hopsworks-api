@@ -118,7 +118,7 @@ There is no ML system: no `system.yaml`, no build lease, no `set.py`. Load
    data, never a guess:
    - the judge's model: with `llm: gateway`, the `llm_judge` check calls the gateway as the agent
      does: `provider="anthropic"`, `model` the gateway name init printed,
-     `base_url="$HOPSWORKS_LLM_ANTHROPIC_BASE_URL"`, `api_key_env="SERVING_API_KEY"` (**hops-agent-evals**,
+     `base_url` the `Anthropic base URL` of `hops llm gateway status`, `api_key_env="SERVING_API_KEY"` (**hops-agent-evals**,
      The judge's key). With `llm: key`, a check that names a provider reads `<PROVIDER>_API_KEY`
      from the account's environment, so create it from `key_secret` once
      (`hopsworks.get_env_vars_api().create_env_var("<PROVIDER>_API_KEY", secret_name="<key_secret>",
