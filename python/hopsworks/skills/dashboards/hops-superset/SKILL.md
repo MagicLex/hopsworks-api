@@ -133,19 +133,20 @@ Feature groups are **not** exposed as Superset-native tables. They are queried
 through the Trino database connection with this naming pattern:
 
 ```
-<catalog>.<backing name>_featurestore.<feature_group>_<version>   # catalog = delta | hudi | iceberg
+<catalog>."<backing name>_featurestore".<feature_group>_<version>   # catalog = delta | hudi | iceberg
 ```
 
 Example (project `af`, feature group `customers` v1):
 
 ```sql
-SELECT * FROM delta.af_featurestore.customers_1
+SELECT * FROM delta."af_featurestore".customers_1
 ```
 
 Rules:
 - Catalog is the FG's table format: `delta` (the default), `hudi`, or `iceberg` (`hops fg info` shows it).
 - Schema is the project's feature store, `<backing name>_featurestore` (lowercase; the backing name
-  can differ from the display name, `project.get_feature_store().name` reads it).
+  can differ from the display name, `project.get_feature_store().name` reads it). The backing name
+  can start with a digit (`17eb6uxl2o9f_featurestore`), so always write the schema in double quotes.
 - Table name is `<fg_name>_<version>` — the version suffix is required.
 - The Trino DB connection in Superset defaults its catalog to `hive`, so you
   **must** fully qualify with the catalog or the query resolves to the wrong one.
@@ -179,7 +180,7 @@ fg_name, fg_version = "customers", 1
 
 trino_db_id = find_trino_db_id(api)                # or a cached int
 schema = f"{project_name}_featurestore"
-sql = f"SELECT * FROM delta.{schema}.{fg_name}_{fg_version}"
+sql = f'SELECT * FROM delta."{schema}".{fg_name}_{fg_version}'
 
 created = api.create_dataset(
     database_id=trino_db_id,
