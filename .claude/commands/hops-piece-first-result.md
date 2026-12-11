@@ -7,13 +7,15 @@ model: haiku
 You are running `/hops-piece-first-result` with arguments: `$ARGUMENTS`, reached from `/hops` Pieces step 0. The rules, the pieces and the words of `/hops` hold here.
 
 When the request names something to look at
-or use (an app, a UI, a screen, a dashboard, "from my webcam"):
+or use (an app, a UI, a screen, a map, "from my webcam"):
 - Read its depth, from intent in any language. A result: something working to look at, fast
   ("show me", "a demo", "try", "a UI that does X", no data of the user's named, no train, serve or
   schedule word). A system: the model and everything behind it in Hopsworks ("train", "my data",
   a table or source of the project named, "register", "deploy", "serve", "an endpoint",
   "pipeline", "daily", Hopsworks words). Words of both kinds, such as "build a model that
-  recognises X" with "a UI" and no data named, are not evident: ask (below). Read `Depth:` in `/workspace/plan.md` (or the
+  recognises X" with "a UI" and no data named, are not evident: ask (below). A request with no
+  system word is a result, whatever else it says ("a dynamic map of flights over the city" from
+  open data): say so in one line, no question. Read `Depth:` in `/workspace/plan.md` (or the
   system's `system.yaml`) first: once recorded it holds until the user changes direction in
   their own words.
 - Off the shelf first, on both paths: a pretrained model that answers the request's question
@@ -33,7 +35,9 @@ or use (an app, a UI, a screen, a dashboard, "from my webcam"):
   delegates the Draft to the builder also calls `set_plan` with the build's steps (the Draft,
   then each piece the depth needs, each with what it leaves): `plan.md` alone shows the user no
   steps.
-- Result: stop there, with the usual next-step offer; nothing else is made in Hopsworks.
+- Result: stop there, with the next-step offer in its result order (`/hops` Rules); nothing else
+  is made in Hopsworks, beyond the live table a moving view reads (the table piece with
+  `live: yes`).
   System: run the pieces of `/hops` in needs order while the user uses the Draft; the app piece
   ends as an edit that switches the app onto the deployment (its `switch:`), and one line says
   so. Not evident: with the Draft up, ask once with `AskUserQuestion`: "<what answers now>.
@@ -43,6 +47,7 @@ or use (an app, a UI, a screen, a dashboard, "from my webcam"):
   the ML system route) with the answer, or when the request made it evident.
 Not for an app with natural language (a question box, a chat, an LLM over the data): the chat
 agent question of `/hops-piece-app` comes first, as `/hops` says. Not for an ML system ("ML system", an FTI pipeline, `/hops-ml`): its interview comes first, and
-`/hops-build` puts the app's Draft before its data phase. Not for a request with nothing to look at (explore, a table, a model, a job, a schedule), a
+`/hops-build` puts the app's Draft before its data phase. Not for a dashboard: `/hops-piece-dashboard`
+asks its kind first. Not for a request with nothing to look at (explore, a table, a model, a job, a schedule), a
 connect or ingest, a notebook (shown from its first cell), or an app that needs no model (it
 reads real data at once).

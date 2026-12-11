@@ -44,7 +44,8 @@ Already known:
   **Build a semantic layer using selected tables**; picked, ask with `multiSelect`: **All**
   first, then up to three. The rest (four in all) are what
   the result points to: a dashboard over it, a model, or the whole ML system. An app only when
-  the user asked for one.
+  the user asked for one. After a result, **Explore it in a notebook** comes first and
+  the pipeline last (Lex 2026-12-11).
 - When the result could carry a model (a table with an outcome column, a feature group with a key
   and an event time), that option is **Predict `<label>`: three tracked models** (the model piece
   with `candidates: 3`, minutes, every candidate a run in the registry). Once `hops model runs`
@@ -171,8 +172,7 @@ is the whole dispatch:
    exists, answer from a few `hops sql "<query>"` calls (Trino SQL, as in Explore) over `<t>_1`,
    each with a `GROUP BY` and a `LIMIT`: a short table or a few lines per breakdown. Never a
    dashboard or an app unless the user asked for one by name.
-5. **Then** make the next-step offer (Rules) with `AskUserQuestion`: a data pipeline over the
-   result, a notebook over it, and the next piece, a dashboard over it, or the whole ML system. "(Recommended)" marks only a step the request named and this
+5. **Then** make the next-step offer (Rules) with `AskUserQuestion`. "(Recommended)" marks only a step the request named and this
    turn did not make; with the request done, no option is marked, so the turn ends on what was
    asked (an Auto mode answer takes a marked option at once).
    A deployment or a schedule the request did not name is offered unmarked; an app is not offered.

@@ -12,7 +12,8 @@ You are running `/hops-piece-dashboard` with arguments: `$ARGUMENTS`, reached fr
 builder runs its program where it runs.
 
 1. After a metrics piece of this turn, go to create: the dashboard is a Superset dashboard on its metrics. Otherwise a request for a new dashboard ("a dashboard of my orders") first asks the kind, in one
-   `AskUserQuestion` question, unless the request names Superset or an app: **An app
+   `AskUserQuestion` question, unless the request names Superset or an app, or every group it
+   reads is external (no SQL table, so Superset cannot chart it: an app, said in one line): **An app
    (Recommended)**, a page of charts served by Hopsworks, lighter and quicker to build and change;
    **A Superset dashboard**, charts in Superset over the offline store, heavier; **Explain the
    difference**, which answers in a few lines (an app: any layout, reads feature groups or a

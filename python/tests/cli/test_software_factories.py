@@ -3350,3 +3350,34 @@ def test_a_plain_stage_paints_no_fill_behind_its_sheet():
     plain = _css_rule(css, ".stage")
     assert "background" not in plain and "padding" not in plain
     assert "background-image" in _css_rule(css, ".stage.photo")
+
+
+def test_a_result_offers_the_notebook_first_and_the_pipeline_last():
+    # Lex 2026-12-11 (F5 of the live route level 2 sim): after a result nothing more is made in
+    # Hopsworks until the user picks it, so the first option is never the scheduled pipeline.
+    rules = " ".join((TEMPLATES / "hops.md").read_text(encoding="utf-8").split())
+    assert "After a result, **Explore it in a notebook** comes first and the pipeline last" in rules
+    first = " ".join((TEMPLATES / "hops-piece-first-result.md").read_text(encoding="utf-8").split())
+    assert "with the next-step offer in its result order (`/hops` Rules)" in first
+
+
+def test_first_result_reads_no_system_word_as_a_result_and_leaves_dashboards_to_their_piece():
+    # "a dynamic map of flights" went unasked (F4), and "a dashboard over my data tables" read
+    # plan.md before the dashboard kind question (words suite 12A).
+    text = " ".join((TEMPLATES / "hops-piece-first-result.md").read_text(encoding="utf-8").split())
+    assert "A request with no system word is a result, whatever else it says" in text
+    assert "Not for a dashboard: `/hops-piece-dashboard` asks its kind first." in text
+    assert "a screen, a dashboard" not in text
+
+
+def test_the_app_builder_shows_a_chart_loaded_through_load():
+    text = (TEMPLATES / "hops-app-builder.md").read_text(encoding="utf-8")
+    assert "box.replaceChildren(canvas);" in text
+    assert "hopsChart.draw(canvas," in text
+
+
+def test_a_dashboard_over_external_groups_is_an_app_with_no_kind_question():
+    # Words suite 23C: "a dashboard of my website traffic" over an external group asked app or
+    # Superset, and Superset cannot chart a group with no SQL table.
+    text = " ".join((TEMPLATES / "hops-piece-dashboard.md").read_text(encoding="utf-8").split())
+    assert "or every group it reads is external (no SQL table, so Superset cannot chart it: an app, said in one line)" in text

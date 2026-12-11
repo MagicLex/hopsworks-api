@@ -94,7 +94,18 @@ icon command: the whole `index.html` in one write, then every route in one write
 code under the skeleton's code in `app.js` in one write; never build a file up in small edits.
 `load(target, render)`
 replaces the target's children with skeleton lines until `render` fills them: call it on the
-element `render` writes into, never on one whose markup is fixed in `index.html`.
+element `render` writes into, never on one whose markup is fixed in `index.html`. A chart loads
+on its `.chart`, and `render` puts the canvas back before it draws:
+
+```js
+const box = document.querySelector("#trend-fig .chart"), canvas = box.querySelector("canvas");
+load(box, async () => {
+  const rows = await getJSON("api/trend");
+  box.replaceChildren(canvas);
+  hopsChart.draw(canvas, { type: "line", data: { labels: rows.map((r) => r.day),
+    datasets: [{ data: rows.map((r) => r.risk) }] } });
+});
+```
 
 **Already made?** The project inventory the prompt opens with (`[Hopsable: project ...]`) answers it only when its line for that kind names every item (no `+N more`, not `not listed`, not a count alone; an empty project lists every kind) and nothing in the prompt says an earlier step of this turn made or touched the piece (`touched: yes`, or a Hopsable line `[Hopsable: sub-agents ran earlier in this turn ...]` naming it): then, when that line lacks `<name>`, it is not made; go straight to the first write. Otherwise, for a create, run `hops app list` first: when it lists `<name>` as `RUNNING`, the piece exists; return that in one line and stop. Your exit check at the end is `hops app info <name>` showing `State` `RUNNING`.
 

@@ -277,7 +277,10 @@ the research in [references/chart-research.md](references/chart-research.md).
   colour. Text never wears a series colour: a swatch beside it carries identity.
 - **Three categories or more.** Never one colour each, and never a stack of them per row or
   day: the chart shows the category the finding names in focus and the rest in context, or one
-  small chart per category on the same scale.
+  small chart per category on the same scale. When the user asks for a stack or a colour per
+  category, up to four take `chart series 1`, `chart series 2`, `chart focus` and `chart context`,
+  largest first, with a legend and direct labels; past four, the three largest keep theirs and
+  the rest are one `Other` in `chart context`.
 - **Colour checks.** Every chart colour reaches 3:1 on its background, and each pair that can
   meet in one chart differs by OKLab ΔE 8 or more in normal, protan and deutan vision. The
   chart tokens below pass both; a new colour is checked the same way before use.
