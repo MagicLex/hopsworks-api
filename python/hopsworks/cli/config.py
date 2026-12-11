@@ -496,6 +496,35 @@ def save(cfg: HopsConfig, profile: str = "default") -> None:
         _write_toml(existing)
 
 
+def forget_project(host: str | None, project: str, profile: str = "default") -> None:
+    """Drop the saved project selection when it is ``project`` on ``host``, after the user left it.
+
+    Only the saved file is read and written: a project picked by a flag or the environment for one command
+    leaves the saved selection, host and key as they are.
+
+    Args:
+        host: Host the project was left on.
+        project: Name of the project left.
+        profile: TOML table to update.
+    """
+    from hopsworks.cli.auth import _endpoint  # noqa: PLC0415
+
+    with _locked():
+        existing = _read_toml(CONFIG_PATH)
+        saved = existing.get(profile)
+        if not isinstance(saved, dict) or saved.get("project") != project:
+            return
+        if (
+            not host
+            or not saved.get("host")
+            or _endpoint(saved["host"]) != _endpoint(host)
+        ):
+            return
+        for key in ("project", "project_id", "feature_store_id"):
+            saved.pop(key, None)
+        _write_toml(existing)
+
+
 def clear(profile: str = "default") -> None:
     """Delete ``[profile]`` from the config file; drop the file if it becomes empty.
 

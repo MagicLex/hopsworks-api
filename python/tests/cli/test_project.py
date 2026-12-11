@@ -131,6 +131,8 @@ def fake_cluster(tmp_home, monkeypatch):
         config.HopsConfig(host="https://cluster.example:8443", api_key="fixture")
     )
     monkeypatch.setenv("HOPSWORKS_TRUST_STORE_PATH", "/fixture/ca.pem")
+    # A 503 is retried for ten minutes by default.
+    monkeypatch.setenv("HOPSWORKS_REQUEST_RETRY", "off")
     # Connection.close() clears process-wide SDK state.
     # Give this connection its own state so closing it cannot disconnect another test's engine.
     monkeypatch.setattr(client, "_client", None)
@@ -328,10 +330,13 @@ QUOTA = {
 
 
 def _run_info(send_request):
-    from hopsworks_common.core import rest
+    from hopsworks_common.core import project_api, rest
 
     with (
         mock.patch.object(auth, "login", return_value=mock.MagicMock(name="Project")),
+        mock.patch.object(
+            project_api.ProjectApi, "_get_project_teams", return_value=[]
+        ),
         mock.patch.object(rest, "_send_request", side_effect=send_request),
         mock.patch.object(rest, "_project_path", side_effect=lambda *p: list(p)),
     ):
