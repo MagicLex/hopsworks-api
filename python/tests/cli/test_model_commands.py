@@ -137,7 +137,11 @@ def test_a_missing_or_unreadable_model_is_not_found(registry, verb, found, messa
     assert message in result.output
 
 
-def test_info_shows_the_latest_version(fraud):
+def test_info_shows_the_latest_version(fraud, mock_project, monkeypatch):
+    monkeypatch.setattr(
+        type(fraud), "version_path", property(lambda self: "Models/fraud/2")
+    )
+    mock_project.get_dataset_api.return_value.list.return_value = []
     result = CliRunner().invoke(cli, ["model", "info", "fraud"])
     assert result.exit_code == 0, result.output
     assert "SKLEARN" in result.output

@@ -185,7 +185,7 @@ def test_info_shows_the_feature_view_and_manual_schema(serving):
         (None, None, "-"),
         ("s1", None, "-"),
         ("s1", DeploymentSchema(serving_keys=["id"], inferred=True), "inferred"),
-        ("s1", RuntimeError("no file"), "unreadable"),
+        ("s1", RuntimeError("no file"), "could not be read: no file"),
     ],
     ids=["no-schema", "schema-gone", "inferred", "unreadable"],
 )
