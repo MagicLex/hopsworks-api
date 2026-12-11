@@ -3012,6 +3012,17 @@ def _preview_table(
             raise exc from None
 
 
+def _read_target(table: str | None, ds: Any, name: str) -> str:
+    """What a preview read, for its hops line: the table, path or query, else the source's name."""
+    return (
+        table
+        or getattr(ds, "table", None)
+        or getattr(ds, "path", None)
+        or getattr(ds, "query", None)
+        or name
+    )
+
+
 @datasource_group.command("preview")
 @click.argument("name")
 @click.argument("table_arg", metavar="[TABLE]", required=False)
@@ -3088,6 +3099,8 @@ def connector_preview(
         raise click.ClickException(
             f"Could not preview data source '{name}': {exc}"
         ) from exc
+    from hopsworks_common import events, util
+
     features = (data.features if data else None) or []
     # Each row holds its cells as {"value0": column, "value1": value}; a null cell has no value1.
     rows = [row.get("values") or [] for row in _preview_value_rows(data)][:limit]
@@ -3095,8 +3108,6 @@ def connector_preview(
         " and ".join(repr(n) for n in names) for names in _same_json_keys(rows)
     )
     if output.JSON_MODE:
-        from hopsworks_common import util
-
         if clashes:
             raise click.ClickException(
                 f"Columns {clashes} have the same name in JSON rows; "
@@ -3114,16 +3125,28 @@ def connector_preview(
                 ],
             }
         )
-        return
-    if clashes:
+    elif clashes:
         output.warn(
             f"Columns {clashes} have one feature name; a row that holds only some of them shows none."
         )
-    output.print_table(
-        [f.name for f in features],
+    columns = [f.name for f in features]
+    printed = [
+        [fg_cmd._truncate_cell(v) for v in line] for line in _text_rows(features, rows)
+    ]
+    if not output.JSON_MODE:
+        output.print_table(columns, printed)
+    # The host shows what the agent read without reading the source again (a null stays null).
+    names = [util._autofix_feature_name(f.name) for f in features]
+    events.source_preview(
+        name,
+        _read_target(table, source, name),
+        columns,
         [
-            [fg_cmd._truncate_cell(v) for v in line]
-            for line in _text_rows(features, rows)
+            [
+                None if value is None else cell
+                for value, cell in zip(_row_values(row, names), line, strict=True)
+            ]
+            for row, line in zip(rows, printed, strict=True)
         ],
     )
 
