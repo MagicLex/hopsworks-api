@@ -205,7 +205,7 @@ def app_logs(ctx: click.Context, name: str, stream: str) -> None:
     type=click.Choice(
         ["STREAMLIT", "FLASK", "GRADIO", "NODEJS", "CUSTOM"], case_sensitive=False
     ),
-    default="STREAMLIT",
+    default="CUSTOM",
     show_default=True,
     help="App type to create.",
 )
