@@ -38,12 +38,13 @@ hops deployment delete <name> --yes --force                    # delete prompts;
 
 A sane number back from `predict` (not an HTTP 500) confirms the udf runs on the
 scalar serving path. `create` requires the model name as the positional and the
-deployment name via `--name`; recreate over a stale deployment with
-`hops deployment delete <name> --yes --force` first (there is no TTY in a job/terminal).
+deployment name via `--name`. Change one with `update` (below), never delete and
+create: that loses its id, URL and versions.
 
-## Change a deployment's environment variables
+## Change a deployment
 
-`hops deployment env|set-env|versions|rollback <name>` and `predict ... --via-api --timing --json`: read [references/set-env.md](references/set-env.md) first.
+`hops deployment update <name>`: script, model version, environment, resources, instances.
+Variables: `hops deployment env|set-env|versions|rollback <name>` and `predict ... --via-api --timing --json`: read [references/set-env.md](references/set-env.md) first.
 
 ## Ask the user (only when state is ambiguous)
 
