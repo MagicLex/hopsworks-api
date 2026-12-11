@@ -11,7 +11,7 @@ request is its training set. Players and the model share one leaderboard.
 
 A custom Hopsworks app: one process serving the game, its JSON API under /api, and /health
 for the readiness probe, bound to 0.0.0.0:$APP_PORT. The page calls the API with relative
-URLs, so the Hopsworks proxy mount (/hopsworks-api/pythonapp/<project>/<app>/) works
+URLs, so the Hopsworks proxy mount (/hopsworks-api/pythonapp/<backing name>/<app>/) works
 without the app knowing it.
 
 Settings (env): DEPLOYMENT (the Kumo Tabular deployment, default runexample), BOARD_FILE

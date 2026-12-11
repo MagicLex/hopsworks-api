@@ -23,7 +23,7 @@ The page tells the agent which customer a question is narrowed to as AG-UI conte
 what it found. A custom Hopsworks app, created with `agent=` so Hopsworks tells it
 where the agent is; bound to 0.0.0.0:$APP_PORT, with /health for the readiness
 probe. The page calls everything with relative URLs, so the Hopsworks proxy mount
-(/hopsworks-api/pythonapp/<project>/<app>/) works without the app knowing it.
+(/hopsworks-api/pythonapp/<backing name>/<app>/) works without the app knowing it.
 """
 
 from __future__ import annotations
@@ -52,7 +52,7 @@ MAX_FOUND = 200  # events listed for a question across customers
 FOUND_FIELDS = ("user_id", "event_time", "event_type", "product_name", "amount")
 PASSAGE_FIELDS = ("doc_name", "url", "page", "offset", "text")
 # The project's files, as this app sees them: a chunk's `path` is
-# /Projects/<project>/<folder>/<document>, which is <folder>/<document> here.
+# /Projects/<backing name>/<folder>/<document>, which is <folder>/<document> here.
 PROJECT_FILES = Path(os.environ.get("HOPSFS_MOUNT", "/hopsfs"))
 # Not passed on in either direction: they describe one connection, not the message.
 HOP_HEADERS = {
@@ -174,7 +174,7 @@ def document(doc: str) -> FileResponse:
     rows = fg.select(["doc_name", "path"]).filter(fg.doc_name == doc).read(dataframe_type="pandas")
     if not len(rows):
         raise HTTPException(status_code=404, detail="no such document")
-    # /Projects/<project>/<folder>/<document>, without its first two parts.
+    # /Projects/<backing name>/<folder>/<document>, without its first two parts.
     inside = Path(*Path(str(rows["path"].iloc[0])).parts[3:])
     file = (PROJECT_FILES / inside).resolve()
     if not file.is_relative_to(PROJECT_FILES.resolve()) or not file.is_file():

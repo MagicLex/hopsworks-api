@@ -68,7 +68,7 @@ so they are in the first HTML; only the data loads after.
   An app of that name that runs another file or environment is refused and never replaced: stop and
   report that the name is taken.
   next step. `hops app info <name>` must show `Routing: root`: in the compatibility prefix mode the proxy forwards
-  `/hopsworks-api/pythonapp/<project>/<name>/...` unchanged, so an app written for `/` answers 404
+  `/hopsworks-api/pythonapp/<backing name>/<name>/...` unchanged, so an app written for `/` answers 404
   to every browser request while `/health` and a call to the pod itself still pass. In a Hopsworks
   terminal, smoke-test the pod at its own address, since a terminal refuses `kubectl port-forward`:
   `B=http://$(kubectl get "$(kubectl get pods -o name | grep <name> | head -1)" -o jsonpath='{.status.podIP}'):<port>`,
