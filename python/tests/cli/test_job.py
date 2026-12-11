@@ -1202,6 +1202,17 @@ def test_history_lists_runs_by_submission_time(mock_project):
     assert rows == ["6666", "7792", "7487"]
 
 
+def test_history_orders_a_naive_and_an_aware_submission_time_together():
+    from datetime import datetime, timezone
+
+    naive = SimpleNamespace(id=1, submission_time=datetime(2026, 12, 3, 10, 0))
+    aware = SimpleNamespace(
+        id=2, submission_time=datetime(2026, 12, 3, 11, 0, tzinfo=timezone.utc)
+    )
+    assert job_cmd._newest_first([naive, aware]) == [aware, naive]
+    assert job_cmd._newest_first([aware, naive]) == [aware, naive]
+
+
 def test_logs_stderr_prints_the_stderr_log_alone(monkeypatch, tmp_path):
     def download_logs(path=None):
         (tmp_path / "stdout.log").write_text("rows: 12\n")
@@ -1229,3 +1240,47 @@ def test_logs_stderr_prints_the_stderr_log_alone(monkeypatch, tmp_path):
     )
     assert both.exit_code == 0, both.output
     assert "rows: 12" in both.output and "KeyError: 'MRR'" in both.output
+
+
+def test_logs_of_an_execution_with_no_log_files_yet_say_so_and_fail(
+    monkeypatch, tmp_path
+):
+    # A running Python job has no log files yet: the CLI said "downloaded to the working
+    # directory" and exited 0 (live route level 2 sim, F8; minihops 2026-12-11).
+    execution = SimpleNamespace(
+        id=14363, state="RUNNING", download_logs=lambda path=None: (None, None)
+    )
+    job = SimpleNamespace(get_executions=lambda: [execution])
+    monkeypatch.setattr(
+        session,
+        "get_project",
+        lambda ctx: SimpleNamespace(
+            get_job_api=lambda: SimpleNamespace(get_job=lambda name: job)
+        ),
+    )
+    monkeypatch.chdir(tmp_path)
+    done = CliRunner().invoke(cli, ["job", "logs", "probe"])
+    assert done.exit_code == 1, done.output
+    assert "No logs yet for execution #14363 of 'probe' (RUNNING): it has not ended yet." in done.output
+    assert "downloaded" not in done.output and "(empty)" not in done.output
+
+
+def test_logs_of_an_ended_execution_with_no_log_files_say_it_wrote_none(
+    monkeypatch, tmp_path
+):
+    execution = SimpleNamespace(
+        id=9, state="FAILED", download_logs=lambda path=None: (None, None)
+    )
+    job = SimpleNamespace(get_executions=lambda: [execution])
+    monkeypatch.setattr(
+        session,
+        "get_project",
+        lambda ctx: SimpleNamespace(
+            get_job_api=lambda: SimpleNamespace(get_job=lambda name: job)
+        ),
+    )
+    monkeypatch.chdir(tmp_path)
+    done = CliRunner().invoke(cli, ["job", "logs", "probe"])
+    assert done.exit_code == 1, done.output
+    assert "Execution #9 of 'probe' (FAILED) wrote no logs." in done.output
+    assert "not ended" not in done.output

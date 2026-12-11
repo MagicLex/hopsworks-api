@@ -655,6 +655,16 @@ def test_logs_to_stdout_of_a_running_execution_read_its_pod(running):
     running.download_logs.assert_not_called()
 
 
+def test_logs_to_stderr_of_a_running_execution_say_stderr_comes_after_the_run(running):
+    running.get_pod_logs.return_value = _pod_log("AVAILABLE", log="step 1\n")
+    result = _invoke("logs", "ingest", "--stderr")
+    assert result.exit_code == 0, result.output
+    note = "The pod log of a running job holds stdout only: stderr comes after the run ends."
+    assert result.stdout == note + "\n"
+    both = _invoke("logs", "ingest", "--stdout", "--stderr")
+    assert both.stdout == f"step 1\n\n{note}\n"
+
+
 def test_logs_to_stdout_of_an_execution_without_a_pod_yet_are_empty(running):
     running.get_pod_logs.return_value = _pod_log("WAITING_FOR_POD")
     result = _invoke("logs", "ingest", "--stdout", "--json")

@@ -170,7 +170,9 @@ def job_info(ctx: click.Context, name: str) -> None:
         info = _job_to_dict(job)
         info["schedule"] = _schedule_to_dict(schedule) if schedule else None
         info["last_run"] = (
-            _execution_to_dict(last) if last and not isinstance(last, Exception) else None
+            _execution_to_dict(last)
+            if last and not isinstance(last, Exception)
+            else None
         )
         output.print_json(info)
         return
@@ -1399,11 +1401,16 @@ def job_logs(
             raise
         except Exception as exc:  # noqa: BLE001
             raise click.ClickException(f"Could not read logs: {exc}") from exc
+        no_stderr = (
+            "(empty)"
+            if _has_ended(target)
+            else "The pod log of a running job holds stdout only: stderr comes after the run ends."
+        )
         if not to_stdout:
             if output.JSON_MODE:
                 output.print_json({"stderr": err})
             else:
-                click.echo(err or "(empty)")
+                click.echo(err or no_stderr)
             return
         if output.JSON_MODE:
             output.print_json({"stdout": out, "stderr": err})
@@ -1411,13 +1418,15 @@ def job_logs(
         output.info("=== stdout ===")
         click.echo(out or "(empty)")
         output.info("=== stderr ===")
-        click.echo(err or "(empty)")
+        click.echo(err or no_stderr)
         return
 
     try:
         stdout_path, stderr_path = target.download_logs(path=_log_dir(log_dir))
     except Exception as exc:  # noqa: BLE001
         raise click.ClickException(f"Could not download logs: {exc}") from exc
+    if stdout_path is None and stderr_path is None:
+        raise click.ClickException(_no_logs_yet(name, target))
 
     if output.JSON_MODE:
         output.print_json({"stdout": stdout_path, "stderr": stderr_path})
@@ -1428,6 +1437,20 @@ def job_logs(
         output.info(
             "(downloaded to the working directory; use --stdout to print instead)"
         )
+
+
+def _no_logs_yet(name: str, execution: Any) -> str:
+    """Why an execution has no log files: it has not ended, or it ended without writing any."""
+    from hopsworks_common.constants import JOBS  # noqa: PLC0415 - SDK loaded on use
+
+    state = getattr(execution, "state", None) or "unknown state"
+    ident = getattr(execution, "id", "?")
+    if state in JOBS.FINAL_STATES:
+        return f"Execution #{ident} of '{name}' ({state}) wrote no logs. See `hops job history {name}`."
+    return (
+        f"No logs yet for execution #{ident} of '{name}' ({state}): it has not ended yet. "
+        f"Check `hops job history {name}`, then read them."
+    )
 
 
 @job_group.command("history")
@@ -1989,6 +2012,13 @@ def _executions(job: Any) -> list[Any]:
     return _newest_first(execs)
 
 
+def _comparable(time: Any) -> Any:
+    """A datetime with a zone, a naive one taken as UTC, so naive and aware times order together."""
+    if isinstance(time, datetime) and time.tzinfo is None:
+        return time.replace(tzinfo=timezone.utc)
+    return time
+
+
 def _newest_first(execs: list[Any]) -> list[Any]:
     """Executions by submission time, latest first; by id where they carry no comparable time.
 
@@ -2000,7 +2030,7 @@ def _newest_first(execs: list[Any]) -> list[Any]:
     if len(kinds) == 1 and kinds <= {datetime, str, int, float}:
         return sorted(
             execs,
-            key=lambda e: (e.submission_time, getattr(e, "id", 0)),
+            key=lambda e: (_comparable(e.submission_time), getattr(e, "id", 0)),
             reverse=True,
         )
     return sorted(execs, key=lambda e: getattr(e, "id", 0), reverse=True)
