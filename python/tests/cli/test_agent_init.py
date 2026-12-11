@@ -324,3 +324,44 @@ def test_the_agent_playbooks_take_the_gateway_before_a_provider_key():
     for name in ("hops-semantic-layer.md", "hops.md"):
         text = (templates / name).read_text()
         assert "LLM gateway" in text and "its API key saved as a secret" not in text
+
+
+def test_natural_language_in_an_app_is_offered_as_a_chat_agent():
+    # Prod system bd3d1670, 2026-12-02: "a web app that i can use natural language to query the
+    # dataset" became an app with its own LLM translator, copied from a reference app.
+    templates = Path(__file__).parents[2] / "hopsworks" / "cli" / "templates"
+    hops = " ".join((templates / "hops.md").read_text().split())
+    assert (
+        '"a chat over my data", a chat UI or a question box over the data is the agent '
+        "piece, never an app that calls a model itself" in hops
+    )
+    assert "the agent piece is traced and evaluated. In an app, `/hops-piece-app` asks." in hops
+    piece = " ".join((templates / "hops-piece-app.md").read_text().split())
+    offer = piece[piece.index("An app with natural language") :]
+    assert offer.index("asks first") < offer.index("`AskUserQuestion`")
+    assert "no option marked (Recommended)" in offer
+    assert (
+        '"Questions in plain language need a model. Build them as a chat agent on '
+        "this project's LLM gateway?\"" in offer
+    )
+    assert "**Build a chat agent**" in offer and "**App without a model**" in offer
+    assert (
+        "Never an app that calls a model, the LLM gateway or a provider API itself"
+        in offer
+    )
+    assert "agent: <the agent deployment the app sends questions to, or none>" in piece
+    builder = " ".join((templates / "hops-app-builder.md").read_text().split())
+    assert (
+        "An app never calls a model, the LLM gateway or a provider API itself"
+        in builder
+    )
+    assert '.get_agent_serving().get_agent("<a>")' in builder
+    skill = (
+        Path(__file__).parents[2]
+        / "hopsworks"
+        / "skills"
+        / "dashboards"
+        / "hops-app"
+        / "SKILL.md"
+    ).read_text()
+    assert "## Natural language in an app" in skill and "agent.chat(question" in skill
