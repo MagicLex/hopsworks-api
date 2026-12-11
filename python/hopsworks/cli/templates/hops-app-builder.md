@@ -77,14 +77,18 @@ and `postJSON(path, body)` from `./hops.js`.
 look.md describes `app.css` and `chart-theme.js`. The copy's files are not read before the first
 write.
 
-Write in an order where every saved state runs, since the Preview reloads after each file: first
-the route in `server.js` (check it with `curl -s localhost:<port>/api/<route>` once the server
-runs), then `static/index.html` with the new elements, then `static/app.js` with the code that
-fills them: code already loaded ignores markup it does not know, while code that looks up an
-element not written yet throws. A page never asks for a route that does not answer yet. Write the
-whole app in one shot after the theme and icon command: every route in one write, then the whole
-`index.html` (its head, title and description included), then the page's code under the skeleton's
-code in `app.js` in one write; never build a file up in small edits.
+Write in an order where every saved state runs, since the Preview reloads after each file and the
+user watches it: first the whole `static/index.html` (its head, title and description, the band
+with the app's title, the hero and every section with their headings and fixed text), then the
+route in `server.js` (check it with `curl -s localhost:<port>/api/<route>` once the server runs),
+then `static/app.js` with the code that fills the page: markup alone asks for no route, code
+already loaded ignores markup it does not know, while code that looks up an element not written
+yet throws. A page never asks for a route that does not answer yet. The first write is
+`index.html`, in the step right after the reads and the setup command: it needs only the page's
+layout, so decide the routes and the code after it is saved. Library installs, vendored files,
+server code and test inputs all come after it. Write the whole app in one shot after the theme and
+icon command: the whole `index.html` in one write, then every route in one write, then the page's
+code under the skeleton's code in `app.js` in one write; never build a file up in small edits.
 `load(target, render)`
 replaces the target's children with skeleton lines until `render` fills them: call it on the
 element `render` writes into, never on one whose markup is fixed in `index.html`.

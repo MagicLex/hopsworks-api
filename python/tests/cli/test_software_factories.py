@@ -3097,11 +3097,15 @@ def test_a_new_app_is_written_route_first_with_no_template_and_its_own_icon_colo
     assert not (APP.parent / "templates.md").exists()
     assert "templates.md" not in playbook and "view.js" not in playbook
     order = playbook[playbook.index("Write in an order where every saved state runs") :]
+    # Prod turn 820 (2026-12-10): with the route first, the builder made its server code, a 24 MB
+    # vendor copy and a test PDF before index.html, and the Preview showed the blank frame for 342 s.
     assert (
-        order.index("`server.js`")
-        < order.index("`static/index.html`")
+        order.index("`static/index.html`")
+        < order.index("`server.js`")
         < order.index("`static/app.js`")
     )
+    assert "The first write is `index.html`" in order
+    assert "Library installs, vendored files, server code and test inputs all come after it." in order
     assert "A page never asks for a route that does not answer yet." in order
     assert "Write the whole app in one shot" in order
     assert "Look checks that the app does not break, not how it looks" in playbook
@@ -3216,3 +3220,13 @@ def test_the_builder_reads_before_its_first_write_in_one_step_under_the_clip():
     assert "in one command (`cat >> static/app.js <<'JS'`)" in flat
     assert "the line `const routes = {};` is replaced by the filled object" in flat
     assert (APP.parent / "trino_js" / "server.js").read_text().count("\nconst routes = {};\n") == 1
+
+
+def test_the_first_result_delegation_shows_the_build_steps():
+    # The main agent wrote a stepless plan.md and delegated the Draft (prod turn 820, 2026-12-10):
+    # the steps panel showed nothing for the whole build.
+    root = Path(__file__).resolve().parents[2]
+    playbook = " ".join((root / "hopsworks/cli/templates/hops-piece-first-result.md").read_text().split())
+    command = " ".join((root.parent / ".claude/commands/hops-piece-first-result.md").read_text().split())
+    assert playbook == command
+    assert "The message that delegates the Draft to the builder also calls `set_plan` with the build's steps" in playbook

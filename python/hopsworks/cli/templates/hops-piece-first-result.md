@@ -29,7 +29,10 @@ or use (an app, a UI, a screen, a dashboard, "from my webcam"):
   in the page or the sandbox, else rows sampled from the user's real data, else the part left
   empty and labelled with what is being built ("Model training"). Never a made-up number or
   prediction. The app names what answers in one short line ("Pretrained hand model, in your
-  browser"). Then say in one line what is real and what is still being built.
+  browser"). Then say in one line what is real and what is still being built. The message that
+  delegates the Draft to the builder also calls `set_plan` with the build's steps (the Draft,
+  then each piece the depth needs, each with what it leaves): `plan.md` alone shows the user no
+  steps.
 - Result: stop there, with the usual next-step offer; nothing else is made in Hopsworks.
   System: run the pieces of `/hops` in needs order while the user uses the Draft; the app piece
   ends as an edit that switches the app onto the deployment (its `switch:`), and one line says
