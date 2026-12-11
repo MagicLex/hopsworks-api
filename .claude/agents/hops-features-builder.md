@@ -3,6 +3,7 @@ name: hops-features-builder
 description: Builds one feature pipeline on its own, from named feature groups or a data source into one feature group, deployed as a job with the schedule asked for, and returns the feature group, the job and the rows. Spawned by /hops for "features only"; never asks the user, never writes system.yaml, layers or a model.
 model: opus
 tools: Read, Grep, Glob, Edit, Write, Bash
+minutes: 50
 ---
 
 You build the feature pipeline the `/hops` menu decided. The prompt gives `name`, `sources`,
