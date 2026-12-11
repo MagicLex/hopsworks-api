@@ -130,7 +130,10 @@ def job_list(ctx: click.Context) -> None:
 @click.argument("name")
 @click.pass_context
 def job_info(ctx: click.Context, name: str) -> None:
-    """Show the configuration of a single job.
+    """Show the configuration of a single job and its last run.
+
+    The last run's state is read once. To wait for a run to end, use
+    `hops job wait NAME`.
 
     \f
     Args:
@@ -146,9 +149,13 @@ def job_info(ctx: click.Context, name: str) -> None:
         raise click.ClickException(f"Job '{name}' not found.")
 
     schedule = getattr(job, "job_schedule", None)
+    last = _last_execution(job)
     if output.JSON_MODE:
         info = _job_to_dict(job)
         info["schedule"] = _schedule_to_dict(schedule) if schedule else None
+        info["last_run"] = (
+            _execution_to_dict(last) if last and not isinstance(last, Exception) else None
+        )
         output.print_json(info)
         return
 
@@ -161,6 +168,7 @@ def job_info(ctx: click.Context, name: str) -> None:
         ["Description", output.first_line(getattr(job, "description", None))],
         ["Tags", output.format_mapping(output.read_tags(job))],
         ["Schedule", _schedule_label(schedule)],
+        ["Last run", _last_run_label(name, last)],
     ]
     output.print_table(["FIELD", "VALUE"], rows)
 
@@ -179,6 +187,29 @@ def _next_run(schedule: Any) -> str:
         return "-"
     behind = when.tzinfo is not None and when < datetime.now(timezone.utc)
     return f"{_utc(when)}{', catching up on missed runs' if behind else ''}"
+
+
+def _last_execution(job: Any) -> Any:
+    """The job's newest execution, one row read; None when it never ran, the error when the read failed."""
+    try:
+        execs = job._job_api.last_execution(job)
+    except Exception as exc:  # noqa: BLE001 - the config still shows
+        return exc
+    return execs[0] if execs else None
+
+
+def _last_run_label(name: str, execution: Any | None) -> str:
+    if execution is None:
+        return "never ran"
+    if isinstance(execution, Exception):
+        return f"unavailable ({execution})"
+    from hopsworks_common import constants  # noqa: PLC0415 - SDK loaded on use
+
+    state = getattr(execution, "state", "?")
+    label = f"#{getattr(execution, 'id', '?')} {state}"
+    if state in constants.JOBS.FINAL_STATES:
+        return f"{label}, {_duration_s(execution)} s"
+    return f"{label}: wait with `hops job wait {name} --execution {getattr(execution, 'id', '?')} --timeout 840`"
 
 
 def _job_to_dict(job: Any) -> dict[str, Any]:
@@ -278,6 +309,9 @@ def _job_as_deployed(api: Any, name: str, config: dict) -> dict:
     try:
         existing = api.get_job(name)
     except Exception as exc:  # noqa: BLE001
+        if versions.not_found(exc):
+            # The SDK raises a 404 for a job that does not exist yet.
+            return {}
         raise click.ClickException(f"Could not read job {name}: {exc}") from exc
     before = getattr(existing, "config", None)
     if isinstance(before, dict) and before.get("type") == config.get("type"):

@@ -60,6 +60,7 @@ def _job(creator=None, creation_time=NEW_YEAR_MS, **fields) -> Job:
         setattr(job, method, mock.Mock(name=method))
     job.get_tags.return_value = {}
     job._job_api = mock.Mock(spec=JobApi)
+    job._job_api.last_execution.return_value = []
     return job
 
 
