@@ -60,6 +60,8 @@ def test_a_command_run_without_the_root_ignores_the_verify_flag(tmp_home):
 
 
 def test_main_runs_the_cli_as_hops(monkeypatch, capsys):
+    # main() sets this off a terminal; a value set here is restored, so it cannot reach the tests that run after.
+    monkeypatch.setenv("TQDM_DISABLE", "0")
     monkeypatch.setattr(sys, "argv", ["hops", "--version"])
     with pytest.raises(SystemExit) as exited:
         main.main()
