@@ -12,6 +12,7 @@ methods where available.
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import re
@@ -2935,7 +2936,15 @@ def connector_tables(ctx: click.Context, name: str, database: str | None) -> Non
     output.print_table(["TABLE", "DATABASE", "SCHEMA"], rows)
 
 
-def _resolve_table(ds, table: str, database: str | None):
+def _listed_tables(ds, database: str | None) -> list:
+    """The source's table listing, or none for a source that cannot list (REST, CRM)."""
+    try:
+        return ds.get_tables(database=database) or []
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _resolve_table(ds, table: str, database: str | None, listed: list | None = None):
     """Return the data source of ``table`` as the source lists it.
 
     The listing carries the schema a bare table name lacks, so a read by name
@@ -2944,10 +2953,8 @@ def _resolve_table(ds, table: str, database: str | None):
     source that cannot list tables (REST, CRM) or does not list this name is
     read with the name as given.
     """
-    try:
-        listed = ds.get_tables(database=database)
-    except Exception:  # noqa: BLE001
-        listed = []
+    if listed is None:
+        listed = _listed_tables(ds, database)
     schema, _, bare = table.rpartition(".")
     found = [
         entry
@@ -2991,15 +2998,22 @@ _READ_AS_GIVEN = ("REST", "CRM")
 
 
 def _preview_table(
-    ds: Any, name: str, table: str, database: str | None, schema: str | None
+    ds: Any,
+    name: str,
+    table: str,
+    database: str | None,
+    schema: str | None,
+    listed: list | None = None,
 ) -> Any:
     """The data source of the table a preview reads.
 
-    A REST or CRM source reads a table it does not list by the name given.
+    A REST or CRM source reads a table it does not list by the name given; `listed` is its listing, read once for several tables.
     Any other source resolves it through `_table`, which refuses a table it does not list; there `schema.table` without --schema names the schema too.
     """
     if getattr(ds.storage_connector, "type", None) in _READ_AS_GIVEN:
-        return _resolve_table(ds, f"{schema}.{table}" if schema else table, database)
+        return _resolve_table(
+            ds, f"{schema}.{table}" if schema else table, database, listed
+        )
     try:
         return _table(ds, name, table, database, schema)
     except click.ClickException as exc:
@@ -3028,11 +3042,15 @@ def _read_target(table: str | None, ds: Any, name: str) -> str:
 @click.argument("table_arg", metavar="[TABLE]", required=False)
 @click.option(
     "--table",
+    "tables",
+    multiple=True,
     help=(
         "Table, sheet or collection to preview, as schema.table when the name "
         "is in several schemas, or the path of a file in an object store; the "
         "TABLE argument is the same. Required for every connector type unless the "
-        "data source already names one; list them with `hops datasource tables`."
+        "data source already names one; list them with `hops datasource tables`. "
+        "Repeat it to preview several tables in one call: a CRM (but Google "
+        "Analytics), Google Sheets or REST source fetches them with one job."
     ),
 )
 @click.option(
@@ -3057,33 +3075,47 @@ def connector_preview(
     ctx: click.Context,
     name: str,
     table_arg: str | None,
-    table: str | None,
+    tables: tuple[str, ...],
     database: str | None,
     schema: str | None,
     limit: int,
 ) -> None:
-    """Preview a few rows of a table, or of the data source's saved table when none is named.
+    """Preview a few rows of a data source's tables, or of its saved table when none is named.
 
     \f
     Args:
         ctx: Click context.
         name: Data source name.
-        table_arg: The table, given as the TABLE argument.
-        table: Table to preview, as `hops datasource tables` lists it, or the path of a file in an object store.
-        database: Database that contains the table.
-        schema: Schema that contains the table.
-        limit: Rows to print; the backend sends its own sample (about 50 rows).
+        table_arg: A table, given as the TABLE argument.
+        tables: Tables to preview, as `hops datasource tables` lists them, or paths of files in an object store.
+        database: Database that contains the tables.
+        schema: Schema that contains the tables.
+        limit: Rows to print per table; the backend sends its own sample (about 50 rows).
     """
-    if table_arg is not None and table is not None and table_arg != table:
+    if table_arg is not None and tables and tables != (table_arg,):
         raise click.UsageError(
-            f"Two tables given, '{table_arg}' and --table '{table}': pass one."
+            f"Two tables given, '{table_arg}' and --table '{', '.join(tables)}': pass one, "
+            "or each with --table."
         )
-    table = table if table is not None else table_arg
-    if table is None and schema:
+    tables = tables or ((table_arg,) if table_arg is not None else ())
+    if not tables and schema:
         raise click.UsageError("--schema requires a table name.")
     source = _data_source(ctx, name)
-    if table is not None:
-        source = _preview_table(source, name, table, database, schema)
+    if tables:
+        listed = (
+            _listed_tables(source, database)
+            if getattr(source.storage_connector, "type", None) in _READ_AS_GIVEN
+            else None
+        )
+        reads = [
+            (
+                table,
+                _preview_table(
+                    copy.copy(source), name, table, database, schema, listed
+                ),
+            )
+            for table in tables
+        ]
     else:
         if database is not None:
             source.database = database
@@ -3093,12 +3125,61 @@ def connector_preview(
                 f"(and --database where the type needs it). "
                 f"List them with `hops datasource tables {name}`."
             )
+        reads = [(None, source)]
     try:
-        data = source.get_data()
+        datas = _read_previews(source, [read for _, read in reads])
     except Exception as exc:  # noqa: BLE001
         raise click.ClickException(
             f"Could not preview data source '{name}': {exc}"
         ) from exc
+    shown = [
+        _show_preview(name, table, read, data, limit, len(reads) > 1)
+        for (table, read), data in zip(reads, datas, strict=True)
+    ]
+    if output.JSON_MODE:
+        output.print_json(
+            shown[0]
+            if len(reads) == 1
+            else {
+                _read_target(table, read, name): one
+                for (table, read), one in zip(reads, shown, strict=True)
+            }
+        )
+
+
+def _batch_fetches(ds: Any) -> bool:
+    """Whether the source reads several tables with one schema-fetch job.
+
+    The backend's batch endpoint takes CRM, Google Sheets and REST sources, but
+    refuses Google Analytics with more than one resource.
+    """
+    from hsfs.storage_connector import CRMSource, StorageConnector
+
+    connector = getattr(ds, "storage_connector", None)
+    kind = getattr(connector, "type", None)
+    if kind in (StorageConnector.GOOGLE_SHEETS, StorageConnector.REST):
+        return True
+    crm = getattr(connector, "crm_type", None)
+    return kind == StorageConnector.CRM and getattr(crm, "value", crm) != (
+        CRMSource.GOOGLE_ANALYTICS.value
+    )
+
+
+def _read_previews(ds: Any, reads: list[Any]) -> list[Any]:
+    """The data of each read, in order: one batch call where the source takes it."""
+    if len(reads) > 1 and _batch_fetches(ds):
+        by_name = ds.storage_connector.get_data_batch(reads)
+        return [by_name[read.table] for read in reads]
+    return [read.get_data() for read in reads]
+
+
+def _show_preview(
+    name: str, table: str | None, ds: Any, data: Any, limit: int, titled: bool
+) -> dict:
+    """Print one read's rows, relay them to the host, and return its JSON.
+
+    In JSON mode, rows whose columns share one JSON key are refused, since the JSON would keep only one of them.
+    """
     from hopsworks_common import events, util
 
     features = (data.features if data else None) or []
@@ -3107,25 +3188,13 @@ def connector_preview(
     clashes = "; ".join(
         " and ".join(repr(n) for n in names) for names in _same_json_keys(rows)
     )
-    if output.JSON_MODE:
-        if clashes:
-            raise click.ClickException(
-                f"Columns {clashes} have the same name in JSON rows; "
-                "preview without --json to see each."
-            )
-        output.print_json(
-            {
-                "features": [{"name": f.name, "type": f.type} for f in features],
-                "preview": [
-                    {
-                        util._autofix_feature_name(cell["value0"]): cell.get("value1")
-                        for cell in row
-                    }
-                    for row in rows
-                ],
-            }
+    target = _read_target(table, ds, name)
+    if output.JSON_MODE and clashes:
+        raise click.ClickException(
+            f"Columns {clashes} have the same name in JSON rows; "
+            "preview without --json to see each."
         )
-    elif clashes:
+    if not output.JSON_MODE and clashes:
         output.warn(
             f"Columns {clashes} have one feature name; a row that holds only some of them shows none."
         )
@@ -3134,12 +3203,14 @@ def connector_preview(
         [fg_cmd._truncate_cell(v) for v in line] for line in _text_rows(features, rows)
     ]
     if not output.JSON_MODE:
+        if titled:
+            click.echo(f"\n{target}")
         output.print_table(columns, printed)
     # The host shows what the agent read without reading the source again (a null stays null).
     names = [util._autofix_feature_name(f.name) for f in features]
     events.source_preview(
         name,
-        _read_target(table, source, name),
+        target,
         columns,
         [
             [
@@ -3149,6 +3220,16 @@ def connector_preview(
             for row, line in zip(rows, printed, strict=True)
         ],
     )
+    return {
+        "features": [{"name": f.name, "type": f.type} for f in features],
+        "preview": [
+            {
+                util._autofix_feature_name(cell["value0"]): cell.get("value1")
+                for cell in row
+            }
+            for row in rows
+        ],
+    }
 
 
 def _same_json_keys(rows: list[list[dict]]) -> list[list[str]]:
