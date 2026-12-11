@@ -456,3 +456,13 @@ def test_stacked_segments_carry_no_value_label():
         ],
     }
     assert _labels(spec) == []
+
+
+def test_a_requested_stack_takes_the_four_checked_tokens_and_folds_the_rest():
+    # r73 sim: a user asked for a stack of five categories and the skill named no colours for it.
+    text = " ".join(DESIGN.read_text(encoding="utf-8").split())
+    assert (
+        "up to four take `chart series 1`, `chart series 2`, `chart focus` and `chart context`"
+        in text
+    )
+    assert "the rest are one `Other` in `chart context`" in text
