@@ -14,6 +14,7 @@
 #   limitations under the License.
 #
 
+import json
 import warnings
 
 import pytest
@@ -166,6 +167,42 @@ class TestFeatureStore:
         assert fg_res.online_enabled is True
         assert fg_res.feature_store == fs
         assert fg_res._feature_store == fs
+
+    @pytest.mark.parametrize(
+        ("kwargs", "expected"),
+        [
+            ({}, None),
+            ({"ttl": 3600}, True),
+            ({"ttl_enabled": True, "ttl": 60}, True),
+            ({"ttl_enabled": False}, False),
+            ({"ttl": 3600, "ttl_enabled": False}, False),
+        ],
+    )
+    def test_create_feature_group_ttl_enabled_payload(
+        self, backend_fixtures, mocker, kwargs, expected
+    ):
+        # Neither ttl nor ttl_enabled leaves ttlEnabled null, so the cluster default
+        # (online_fg_default_ttl_seconds) decides; either one keeps the caller's choice.
+        mocker.patch("hopsworks_common.client._get_instance")
+        mocker.patch("hsfs.engine._get_type", return_value="python")
+        mocker.patch(
+            "hsfs.feature_group.FeatureGroup._has_deltalake", return_value=True
+        )
+        json_res = backend_fixtures["feature_store"]["get"]["response"]
+        fs = feature_store_mod.FeatureStore.from_response_json(json_res)
+
+        fg_res = fs.create_feature_group(
+            "test_feature_group_name",
+            version=1,
+            primary_key=["bob"],
+            event_time="when",
+            online_enabled=True,
+            **kwargs,
+        )
+
+        payload = json.loads(fg_res.json())
+        assert "ttlEnabled" in payload
+        assert payload["ttlEnabled"] is expected
 
     def test_create_feature_group_passes_partitioned_by_and_zorder_by(
         self, backend_fixtures, mocker
