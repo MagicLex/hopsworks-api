@@ -1202,7 +1202,7 @@ def job_backfill(
     "--execution",
     "execution_id",
     type=int,
-    help="Specific execution ID; defaults to the most recent.",
+    help="Specific execution ID; defaults to the last one submitted.",
 )
 @click.option(
     "--timeout",
@@ -1280,7 +1280,7 @@ def _no_run_in_progress(name: str, job: Any, executions: list[Any]) -> str:
 @click.argument("name")
 @click.pass_context
 def job_stop(ctx: click.Context, name: str) -> None:
-    """Stop the latest execution of a job.
+    """Stop the last submitted execution of a job.
 
     \f
     Args:
@@ -1313,7 +1313,7 @@ def _log_dir(path: str | None) -> str | None:
     "--execution",
     "execution_id",
     type=int,
-    help="Specific execution ID, also given as the second argument; defaults to the most recent.",
+    help="Specific execution ID, also given as the second argument; defaults to the last one submitted.",
 )
 @click.option(
     "--stdout",
@@ -1419,9 +1419,10 @@ def job_logs(
 @click.argument("name")
 @click.pass_context
 def job_history(ctx: click.Context, name: str) -> None:
-    """List past executions of a job, newest first.
+    """List past executions of a job, last submitted first.
 
-    List past executions of a job (newest first), with how long each ran.
+    List past executions of a job by submission time, last submitted first, with how
+    long each ran. Execution ids are not in time order.
 
     \f
     Args:

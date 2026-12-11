@@ -738,3 +738,24 @@ def test_the_deploy_hint_of_a_search_agent_passes_the_embedding_settings(monkeyp
     assert "env_vars" not in agent._deploy_hint(
         "a", Path("a.py"), "claude-sonnet-5-5", {"name": "notes_body_emb"}
     )
+
+
+def test_a_deletion_takes_the_last_submitted_run_not_the_highest_id(monkeypatch):
+    # RonDB can give a later execution a lower id; _get_all is newest submitted first.
+    from hopsworks.cli.commands import embed
+    from hopsworks_common.core import execution_api
+
+    succeeded = SimpleNamespace(id=6666, args=embed.IN_JOB, final_status="SUCCEEDED")
+    failed = SimpleNamespace(id=7792, args=embed.IN_JOB, final_status="FAILED")
+    starts = []
+
+    class Executions:
+        def _get_all(self, job):
+            return [succeeded, failed]
+
+        def _start(self, job, args, deletion):
+            starts.append(args)
+
+    monkeypatch.setattr(execution_api, "ExecutionApi", Executions)
+    assert embed._run_deletion(SimpleNamespace(name="g_embed"), "g", 60) == 6666
+    assert starts == []
