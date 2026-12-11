@@ -520,7 +520,9 @@ def test_a_platform_class_429_keeps_the_capacity_wording():
         assert "Retry in 5 s with `hops score deals`." in message
 
 
-@pytest.mark.parametrize("code", [150138, 130106, 100087, 240080, 510032])
+@pytest.mark.parametrize(
+    "code", [150138, 130106, 130125, 100087, 100092, 240080, 240118, 510032]
+)
 def test_a_quota_busy_429_shows_the_server_message(code):
     body = {"errorCode": code, "errorMsg": "The project needs 4.1 CPU, 4.05 free."}
     message = str(_refusal(429, body, {"Retry-After": "30"}))
