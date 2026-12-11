@@ -52,8 +52,8 @@ train or system to keep, is not this interview: reply with one line that `hops s
 **1. What do you want to build?** Use the arguments when they say what to predict. Otherwise ask
 with exactly two options:
 
-- **Start a new ML system (Recommended)**: "Type what it should predict in the box below, for
-  example which customers will churn next month." A typed answer is the problem. When this option
+- **Start a new ML system (Recommended)**: "Type what it should predict, for example which
+  customers churn next month." A typed answer is the problem. When this option
   is picked without text, reply with one line asking for the sentence and take the next message as
   the problem; this is the only question asked in prose.
 - **Build an example ML system**: then ask which, with the three options of *Example systems*
