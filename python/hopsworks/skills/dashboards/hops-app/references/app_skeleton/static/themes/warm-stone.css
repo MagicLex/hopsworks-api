@@ -1,0 +1,68 @@
+/* Theme A. Warm stone Warm neutrals, a deep green accent: a plain business dashboard.
+   The app's tokens (hops-design references/themes.md), loaded after app.css: light here, dark
+   under the system's choice and the band's mode button. Fonts are vendored (fonts/, SIL OFL 1.1). */
+@font-face { font-family: "Inter Variable"; src: url("fonts/inter-latin-wght-normal.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: "IBM Plex Mono"; src: url("fonts/ibm-plex-mono-latin-400-normal.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "IBM Plex Mono"; src: url("fonts/ibm-plex-mono-latin-600-normal.woff2") format("woff2"); font-weight: 600; font-display: swap; }
+:root {
+  --font: "Inter Variable", Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-head: "Inter Variable", Inter, system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, monospace;
+  --bg: #fcfbf9;
+  --tint: #f4f2ee;
+  --line: #e6e2da;
+  --text: #26231f;
+  --muted: #6b665e;
+  --accent: #12805c;
+  --on-accent: #ffffff;
+  --accent-soft: #e0ece6;
+  --danger: #e00007;
+  --paper: #fefdfd;
+  --paper-text: #26231f;
+  --paper-muted: #6b665e;
+  --paper-line: #e6e2da;
+  --chart-focus: #12805c;
+  --chart-context: #8d8b88;
+  --chart-series-1: #186781;
+  --chart-series-2: #8449bb;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #14130f;
+    --tint: #1d1b17;
+    --line: #302d28;
+    --text: #ece9e3;
+    --muted: #a49e94;
+    --accent: #2bbf8f;
+    --on-accent: #0e1a15;
+    --accent-soft: #17281e;
+    --danger: #ff6052;
+    --paper: #262420;
+    --paper-text: #ece9e3;
+    --paper-muted: #a49e94;
+    --paper-line: #302d28;
+    --chart-focus: #2bbf8f;
+    --chart-context: #716f6a;
+    --chart-series-1: #41b7dc;
+    --chart-series-2: #9b51e0;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #14130f;
+  --tint: #1d1b17;
+  --line: #302d28;
+  --text: #ece9e3;
+  --muted: #a49e94;
+  --accent: #2bbf8f;
+  --on-accent: #0e1a15;
+  --accent-soft: #17281e;
+  --danger: #ff6052;
+  --paper: #262420;
+  --paper-text: #ece9e3;
+  --paper-muted: #a49e94;
+  --paper-line: #302d28;
+  --chart-focus: #2bbf8f;
+  --chart-context: #716f6a;
+  --chart-series-1: #41b7dc;
+  --chart-series-2: #9b51e0;
+}

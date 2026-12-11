@@ -17,6 +17,10 @@
   --radius: 10px;
   /* hops-design mono: code, ids, paths, SQL. */
   --mono: "IBM Plex Mono", ui-monospace, monospace;
+  /* Body and heading faces; a theme (static/themes/) sets its own. */
+  --font: Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-head: var(--font);
+  --on-accent: #ffffff;
   /* The one spacing scale. */
   --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px;
   /* An output shown as an object (.sheet, .thumb): white in light, one step above the stage in dark. */
@@ -48,11 +52,12 @@
 html { scrollbar-gutter: stable; }
 body {
   margin: 0;
-  font: 15px/1.5 Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font: 15px/1.5 var(--font);
   background: var(--bg);
   color: var(--text);
 }
-h1, h2, h3 { line-height: 1.25; margin: 0; }
+h1, h2, h3 { line-height: 1.25; margin: 0; font-family: var(--font-head); }
+.display .figure, .verdict .figure, .stat .value { font-family: var(--font-head); }
 h1 { font-size: 1.15rem; font-weight: 600; }
 h2 { font-size: 1rem; font-weight: 600; margin-bottom: var(--s3); }
 
@@ -138,7 +143,7 @@ select {
   background-repeat: no-repeat; background-position: right var(--s3) center; background-size: 12px;
 }
 button {
-  border: none; background: var(--accent); color: #fff; font-weight: 600; cursor: pointer;
+  border: none; background: var(--accent); color: var(--on-accent); font-weight: 600; cursor: pointer;
 }
 button:hover { filter: brightness(1.05); }
 /* Every other action: neutral and outlined, still a button at rest; the accent is the one primary. */
@@ -305,6 +310,9 @@ body[data-starting] .band::after {
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06), 0 12px 32px rgba(0, 0, 0, 0.1);
 }
 .sheet > .end { margin-top: auto; }
+/* A chart or a form shown as the object on the stage: the paper look at its own size. */
+.sheet.wide { max-width: none; min-height: 0; }
+@media (max-width: 40rem) { .stage { padding: var(--s3); } .sheet.wide { padding: var(--s4); } }
 /* A value marked on the sheet: a tint of its series colour, the full text kept. */
 .mark-1, .mark-2, .mark-3 { border-radius: 4px; padding: 1px 5px; font-weight: 600; }
 .mark-1 { background: rgba(27, 125, 94, 0.3); }
@@ -341,3 +349,77 @@ tr.clickable[aria-selected="true"], tr.clickable.selected { background: var(--ac
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
 }
+
+/* ---- Tools: a toolbar, sortable dense tables, a list beside an inspector, the mark ----------
+   hops-design references/complex-ui.md. Controls in a toolbar are 32px tall, like a dense row. */
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); margin-bottom: var(--s3); }
+.toolbar .count { margin-right: auto; color: var(--muted); font-size: 0.85rem; font-variant-numeric: tabular-nums; }
+.toolbar input, .toolbar select, .toolbar button { padding: 5px var(--s3); font-size: 0.875rem; }
+.toolbar input[type="search"] { flex: 0 1 16rem; min-width: 0; }
+table.dense { font-size: 0.875rem; }
+table.dense td, table.dense th { padding: 6px var(--s2); }
+/* A sortable header is a button in the th; the arrow shows on the sorted column, on hover elsewhere. */
+th .sort {
+  background: none; color: inherit; font: inherit; padding: 0; border-radius: 0;
+  display: inline-flex; gap: var(--s1); align-items: center;
+}
+th .sort::after { content: "↓"; opacity: 0; }
+th .sort:hover::after { opacity: 0.5; }
+th[aria-sort="ascending"] .sort::after { content: "↑"; opacity: 1; }
+th[aria-sort="descending"] .sort::after { opacity: 1; }
+th.num .sort { flex-direction: row-reverse; }
+/* The chosen row: a tint and a full outline, never an edge accent. */
+tr[aria-selected="true"] { background: var(--accent-soft); outline: 1px solid var(--accent); outline-offset: -1px; }
+/* Records left, the selected record's inspector right; stacked below 60rem. */
+.workbench { display: grid; gap: var(--s5); align-items: start; grid-template-columns: minmax(0, 1fr) minmax(16rem, 22rem); }
+.inspector { position: sticky; top: var(--s4); min-width: 0; border-left: 1px solid var(--line); padding-left: var(--s5); }
+@media (max-width: 60rem) {
+  .workbench { grid-template-columns: minmax(0, 1fr); }
+  .inspector { position: static; border-left: none; border-top: 1px solid var(--line); padding: var(--s5) 0 0; }
+}
+.inspector h2 { margin-bottom: var(--s1); overflow-wrap: anywhere; }
+.inspector .sections details { border-top: 1px solid var(--line); padding: var(--s3) 0; }
+.inspector .sections details:first-of-type { margin-top: var(--s4); }
+.inspector .sections summary { cursor: pointer; font-weight: 600; font-size: 0.875rem; }
+.inspector .sections summary + * { margin-top: var(--s3); }
+/* Properties: a label column sized to its longest label, values beside it. */
+.props { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--s1) var(--s4); margin: 0; font-size: 0.875rem; }
+.props dt { color: var(--muted); }
+.props dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.props dd.num { font-variant-numeric: tabular-nums; }
+.props dd.id { font-family: var(--mono); font-size: 0.8rem; }
+kbd {
+  font-family: var(--mono); font-size: 0.75rem; color: var(--muted);
+  border: 1px solid var(--line); border-radius: 4px; padding: 0 var(--s1);
+}
+/* A result on the stage: the score at display size, its band, the reasons under it. */
+.verdict .label { color: var(--muted); font-size: 0.85rem; }
+.verdict .figure { font-size: 3rem; font-weight: 700; line-height: 1.05; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+.verdict .class { font-weight: 600; margin-top: var(--s1); }
+.reasons { list-style: none; padding: 0; margin: var(--s4) 0 var(--s4); display: grid; gap: var(--s2); }
+.reasons li { display: grid; grid-template-columns: minmax(0, 1fr) 40% 3.5rem; gap: var(--s2); align-items: center; font-size: 0.875rem; }
+.reasons .track { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.reasons .fill { height: 100%; border-radius: 3px; background: var(--chart-focus); }
+.reasons .fill.down { background: var(--chart-context); }
+.reasons .num { text-align: right; font-variant-numeric: tabular-nums; }
+/* A source line under a chart, a result or a page: muted, small. */
+.source { color: var(--muted); font-size: 0.8rem; }
+/* The key figures under the hero's headline. */
+.hero .stats { margin-top: var(--s5); grid-template-columns: repeat(auto-fit, minmax(min(7rem, 100%), 1fr)); }
+/* A form of fields: the fields, then its button under them. */
+form:has(> .fields) { flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: var(--s4); }
+form:has(> .fields) > button { align-self: flex-start; }
+/* The fields of a prediction form: a label above each, two columns when there is room. */
+.fields { display: grid; gap: var(--s3) var(--s4); grid-template-columns: repeat(auto-fill, minmax(min(12rem, 100%), 1fr)); }
+.fields label { display: grid; gap: var(--s1); align-content: start; }
+.fields input, .fields select { min-width: 0; width: 100%; color: var(--text); }
+/* The page's foot: the "Made in Hopsable" mark, as text. A page published through Hopsable gets
+   the host's own mark, a link, and app.js then removes this one. */
+.foot { padding: var(--s4) var(--s5); }
+.made {
+  display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px;
+  border: 1px solid var(--line); border-radius: var(--radius);
+  color: var(--muted); font-size: 0.8rem;
+}
+.made::before { content: ""; width: 8px; height: 8px; border-radius: 2px; background: var(--accent); }
