@@ -240,6 +240,38 @@ def test_deployment_create_does_not_upload_a_script_under_the_mounted_project(
     assert model.deploy.call_args.kwargs["script_file"] == script
 
 
+def test_deployment_create_uploads_a_script_that_leaves_the_mounted_project(
+    mock_project, tmp_path
+):
+    mr = mock.MagicMock()
+    model = mock.MagicMock()
+    model.version = 1
+    model.deploy.return_value.name = "fraud"
+    mr.get_models.return_value = [model]
+    mock_project.get_model_registry.return_value = mr
+    mock_project.backing_name = "demo"
+    dataset = mock_project.get_dataset_api.return_value
+    dataset.upload.return_value = "Resources/deployments/fraud/predictor.py"
+    with (
+        mock.patch("pathlib.Path.is_file", return_value=True),
+        mock.patch("hsml.utils.predict_init.check_predict_init"),
+    ):
+        result = CliRunner().invoke(
+            cli,
+            [
+                "deployment",
+                "create",
+                "fraud",
+                "--name",
+                "fraud",
+                "--script",
+                "/Projects/demo/../other/predictor.py",
+            ],
+        )
+    assert result.exit_code == 0, result.output
+    dataset.upload.assert_called_once()
+
+
 @pytest.mark.parametrize(
     ("args", "suggested"),
     [
