@@ -102,3 +102,15 @@ def test_skeleton_uses_the_design_values():
     css = CSS.read_text()
     for var, name in [("focus", "chart focus"), ("context", "chart context"), ("series-1", "chart series 1"), ("series-2", "chart series 2")]:
         assert f"--chart-{var}: {table[name]};" in css
+
+
+def test_semantic_blueprint_uses_the_design_values():
+    """The ecommerce_semantic blueprint draws its own charts; its colours are the design table's, and no palette is left."""
+    table = {name: light for name, (light, _) in _design_table().items()}
+    app = (SKILLS.parent / "data" / "hops-analytics" / "references" / "ecommerce_semantic" / "app" / "static" / "app.js").read_text()
+    expected = (
+        f'const CHART = {{ focus: "{table["chart focus"]}", context: "{table["chart context"]}", '
+        f'series: ["{table["chart series 1"]}", "{table["chart series 2"]}"] }};'
+    )
+    assert expected in app
+    assert "PALETTE" not in app

@@ -1,7 +1,10 @@
 // Ask the shop: the chat, its charts and tables, the query editor and the catalog. No framework, no CDN.
 
 const GRAINS = ["day", "week", "month", "quarter", "year"];
-const PALETTE = ["#1eb182", "#3b82f6", "#e0a100", "#d6455d", "#8b5cf6", "#14b8a6", "#f97316", "#64748b"];
+// hops-design "Chart colours": the series an answer leads with in the focus colour, the rest in grey; two metrics of
+// equal standing in the two series colours. Each is 3:1 or more on white and apart under colour blindness.
+const CHART = { focus: "#1b7d5e", context: "#8a8a8a", series: ["#186781", "#8449bb"] };
+const LABEL_GAP = 18;
 const MAX_SERIES = 8;
 const MAX_BARS = 25;
 const MAX_ROWS = 500;
@@ -106,9 +109,14 @@ function ticks(lo, hi, n = 5) {
   return out;
 }
 
-function legend(names) {
+function colours(n, equal) {
+  if (equal && n === 2) return CHART.series;
+  return Array.from({ length: n }, (_, k) => (k === 0 ? CHART.focus : CHART.context));
+}
+
+function legend(names, palette) {
   return h("div", { class: "legend" },
-    names.map((name, i) => h("span", {}, h("i", { style: `background:${PALETTE[i % PALETTE.length]}` }), name)));
+    names.map((name, i) => h("span", {}, h("i", { style: `background:${palette[i]}` }), name)));
 }
 
 function lineChart(answer, timeCol, categoryCols) {
@@ -135,9 +143,11 @@ function lineChart(answer, timeCol, categoryCols) {
       .filter((m) => units[m] === unit)
       .map((m) => ({ name: label(m), values: new Map(rows.map((r) => [r[at(timeCol)], r[at(m)]])) }));
   }
+  // Categories are ranked, so the first leads and the rest are context; metrics side by side are of equal standing.
+  const palette = colours(series.length, !categoryCols.length);
   const values = series.flatMap((x) => [...x.values.values()]).filter((v) => typeof v === "number");
   const yTicks = ticks(Math.min(0, ...values), Math.max(0, ...values));
-  const [W, H, left, right, top, bottom] = [760, 280, 64, 16, 12, 36];
+  const [W, H, left, right, top, bottom] = [760, 280, 64, 16, 24, 36];
   const x = (i) => left + (xs.length === 1 ? (W - left - right) / 2 : (i / (xs.length - 1)) * (W - left - right));
   const lo = yTicks[0];
   const hi = yTicks[yTicks.length - 1];
@@ -147,9 +157,10 @@ function lineChart(answer, timeCol, categoryCols) {
     s("g", { class: "grid" }, yTicks.map((t) => s("line", { x1: left, x2: W - right, y1: y(t), y2: y(t) }))),
     yTicks.map((t) => s("text", { x: left - 8, y: y(t) + 4, "text-anchor": "end" }, fmt(t, unit, true))),
     xs.map((v, i) => (i % every === 0 || i === xs.length - 1)
-      ? s("text", { x: x(i), y: H - 12, "text-anchor": "middle" }, timeText(v, grain)) : null),
+      // The first and last ticks align to the plot's edges, so no label is cut.
+      ? s("text", { x: x(i), y: H - 12, "text-anchor": xs.length > 1 && i === 0 ? "start" : xs.length > 1 && i === xs.length - 1 ? "end" : "middle" }, timeText(v, grain)) : null),
     series.map((line, k) => {
-      const color = PALETTE[k % PALETTE.length];
+      const color = palette[k];
       const points = xs.map((v, i) => [i, line.values.get(v)]).filter(([, v]) => typeof v === "number");
       const d = points.map(([i, v], j) => `${j ? "L" : "M"}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join("");
       return s("g", {},
@@ -157,7 +168,16 @@ function lineChart(answer, timeCol, categoryCols) {
         xs.length <= 60 ? points.map(([i, v]) => s("circle", { cx: x(i), cy: y(v), r: 3, fill: color },
           s("title", {}, `${line.name}, ${timeText(xs[i], grain)}: ${fmt(v, unit)}`))) : null);
     }));
-  return [series.length > 1 ? legend(series.map((x) => x.name)) : null, svgEl];
+  // Each line's name and last value at its end, 18 px apart; the lower-ranked label drops when two would meet.
+  const placed = [];
+  for (const line of series) {
+    const last = xs.map((v, i) => [i, line.values.get(v)]).filter(([, v]) => typeof v === "number").pop();
+    if (!last || placed.some((py) => Math.abs(py - y(last[1])) < LABEL_GAP)) continue;
+    placed.push(y(last[1]));
+    const text = series.length > 1 ? `${line.name} ${fmt(last[1], unit, true)}` : fmt(last[1], unit, true);
+    svgEl.append(s("text", { class: "end", x: x(last[0]), y: y(last[1]) - 8, "text-anchor": "end" }, text));
+  }
+  return [series.length > 1 ? legend(series.map((x) => x.name), palette) : null, h("div", { class: "chart-wrap" }, svgEl)];
 }
 
 function barChart(answer, categoryCols) {
@@ -170,18 +190,20 @@ function barChart(answer, categoryCols) {
     value: r[at(metric)] ?? 0,
   }));
   const max = Math.max(0, ...bars.map((b) => b.value));
+  // The largest bar is the one the answer leads with: the focus colour; the others are context.
+  const lead = Math.max(...bars.map((b) => b.value));
   const min = Math.min(0, ...bars.map((b) => b.value));
   const [W, rowH, labelW, valueW] = [760, 26, 200, 96];
   const scale = (v) => ((v - min) / ((max - min) || 1)) * (W - labelW - valueW);
   const H = bars.length * rowH + 8;
-  return [s("svg", { class: "chart", viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `${label(metric)} by ${categoryCols.map(label).join(", ")}` },
+  return [h("div", { class: "chart-wrap" }, s("svg", { class: "chart", viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `${label(metric)} by ${categoryCols.map(label).join(", ")}` },
     bars.map((b, i) => s("g", {},
       s("text", { x: labelW - 8, y: i * rowH + 17, "text-anchor": "end" }, b.name.length > 30 ? b.name.slice(0, 29) + "…" : b.name),
       s("rect", {
         x: labelW + scale(Math.min(0, b.value)), y: i * rowH + 5, height: rowH - 10, rx: 4,
-        width: Math.max(1, Math.abs(scale(b.value) - scale(0))), fill: PALETTE[0],
+        width: Math.max(1, Math.abs(scale(b.value) - scale(0))), fill: b.value === lead ? CHART.focus : CHART.context,
       }, s("title", {}, `${b.name}: ${fmt(b.value, unit)}`)),
-      s("text", { x: labelW + scale(Math.max(0, b.value)) + 6, y: i * rowH + 17 }, fmt(b.value, unit, true)))))];
+      s("text", { x: labelW + scale(Math.max(0, b.value)) + 6, y: i * rowH + 17 }, fmt(b.value, unit, true))))))];
 }
 
 function chart(answer) {
