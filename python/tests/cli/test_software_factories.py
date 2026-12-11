@@ -2226,8 +2226,10 @@ def test_the_template_metrics_handle_ties_and_probabilities():
 
 def test_an_app_is_smoke_tested_at_its_pod_not_through_a_port_forward():
     """A Hopsworks terminal refuses `kubectl port-forward`, so no guide may tell a build to use one."""
-    skill = (SKILLS / "dashboards" / "hops-app" / "SKILL.md").read_text(
-        encoding="utf-8"
+    folder = SKILLS / "dashboards" / "hops-app"
+    skill = "\n".join(
+        (folder / name).read_text(encoding="utf-8")
+        for name in ("SKILL.md", "references/hops-app-built.md")
     )
     builder = (TEMPLATES / "hops-app-builder.md").read_text(encoding="utf-8")
     for text in (skill, builder):
