@@ -36,8 +36,8 @@ Already known, no need to look again:
   source cannot be mounted: say so and ingest, no question.
 - Once mounted or ingested, show each one's rows (`hops fg preview <fg> --limit 20`; after an
   ingest, rows copied against the source's count), then always ask, before any analysis:
-  **Analyze the tables**, "(Recommended)" (what each holds, how they join, what they could
-  carry: metrics, a model, a dashboard; then the next-step offer), or **Not now** (end naming
+  **Analyze the tables**, "(Recommended)" (what each holds and how they join; then the
+  next-step offer), or **Not now** (end naming
   them).
 - A next-step offer (Explore, Pieces step 5) always has these two options: **Build a data
   pipeline over it** (a feature pipeline, bronze, silver and gold layers, a scheduled job) and
