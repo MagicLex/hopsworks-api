@@ -584,8 +584,9 @@ class Connection:
         self._feature_store_api = None
         self._model_registry_api = None
         self._model_serving_api = None
-        self._serving_defaults_loaded = False
-        self._serving_defaults_loading = False
+        with _SERVING_DEFAULTS_LOCK:
+            self._serving_defaults_loaded = False
+            self._serving_defaults_loading = False
         self._connected = False
         _logger.info("Connection closed.")
 
