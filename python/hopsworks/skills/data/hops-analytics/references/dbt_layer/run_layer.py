@@ -331,7 +331,7 @@ class Layer:
 
         project = hopsworks.login()
         self.fs = project.get_feature_store()
-        self.schema = f"{project.name.lower()}_featurestore"
+        self.schema = f"{getattr(project, 'backing_name', project.name).lower()}_featurestore"
         trino = project.get_trino_api()
         self.conn = trino.connect(catalog="delta", schema=self.schema)
         self.cur = self.conn.cursor()

@@ -427,7 +427,7 @@ def build(api, project, semantic_project, title: str) -> tuple[int, list[str]]:
     if on_table is not None:
         datasets = {chart["name"]: on_table for chart in CHARTS}
     else:
-        schema = f"{project.name.lower()}_featurestore"
+        schema = f"{getattr(project, 'backing_name', project.name).lower()}_featurestore"
         database_id = find_trino_db_id(api)
         datasets = {
             chart["name"]: ensure_metric_dataset(
@@ -481,7 +481,7 @@ def delete(api, project, title: str) -> dict[str, list]:
         api.delete_chart(chart_id)
         removed["charts"].append(chart_id)
     # The semantic connection's dataset of the metrics table is the member's, shared by their dashboards: it stays.
-    schema = f"{project.name.lower()}_featurestore"
+    schema = f"{getattr(project, 'backing_name', project.name).lower()}_featurestore"
     ours = {metric_dataset_name(title, chart) for chart in CHARTS}
     in_use = {c.get("datasource_id") for c in list_all(api, "chart")}
     for ds in list_all(api, "dataset"):
