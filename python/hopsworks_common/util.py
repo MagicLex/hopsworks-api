@@ -32,7 +32,7 @@ import time
 import warnings
 from datetime import date, datetime, timezone
 from typing import TYPE_CHECKING, Any, Literal
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urljoin, urlparse, urlsplit, urlunsplit
 
 import humps
 from hopsworks_apigen import also_available_as
@@ -401,7 +401,16 @@ def _get_app_proxy_url(app_url: str) -> str:
         return app_url
     if not app_url.startswith("hopsworks-api/"):
         app_url = "hopsworks-api/" + app_url
-    return _get_hostname_replaced_url("/" + app_url)
+    return _without_default_port(_get_hostname_replaced_url("/" + app_url))
+
+
+def _without_default_port(url: str) -> str:
+    """The URL without its scheme's default port, as a browser writes it."""
+    parts = urlsplit(url)
+    if parts.port is not None and parts.port == {"https": 443, "http": 80}.get(parts.scheme):
+        host = parts.hostname or ""
+        parts = parts._replace(netloc=f"[{host}]" if ":" in host else host)
+    return urlunsplit(parts)
 
 
 @also_available_as("hopsworks.util._verify_attribute_key_names")
