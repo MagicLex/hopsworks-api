@@ -67,6 +67,9 @@ def _fake_app(**overrides):
     a.idle_cooldown_seconds = overrides.get("idle_cooldown_seconds")
     a.cold_start_timeout_seconds = overrides.get("cold_start_timeout_seconds")
     a.app_url = overrides.get("app_url")
+    a.app_files_sha256 = overrides.get("app_files_sha256")
+    a.draft_at = overrides.get("draft_at")
+    a.update_available = overrides.get("update_available", False)
     return a
 
 
@@ -2401,3 +2404,187 @@ def test_chat_template_refuses_a_folder_with_files(tmp_path):
     assert result.exit_code == 2
     assert "is not an empty folder" in result.output
     assert (tmp_path / "x" / "keep.txt").read_text() == "mine"
+
+
+# --- draft -------------------------------------------------------------------
+
+_DRAFT_AT = 1764756000000  # 2025-12-03T10:00:00Z
+
+
+def _draft_refused():
+    """The 403 Hopsworks answers a draft from a member who neither created the app nor is a Data owner."""
+    import requests
+    from hopsworks_common.client.exceptions import RestAPIError
+
+    response = requests.Response()
+    response.status_code = 403
+    response.reason = "Forbidden"
+    response._content = json.dumps(
+        {
+            "errorCode": 130079,
+            "errorMsg": "Only the job creator or a Data owner can update this job.",
+            "usrMsg": "Only the creator of job shop or a Data owner can update it.",
+        }
+    ).encode()
+    return RestAPIError(
+        "https://h/hopsworks-api/api/project/119/apps/shop/draft", response
+    )
+
+
+def _draft(mock_project, existing, *args, json_mode=False):
+    mock_project.get_app_api.return_value.get_app.return_value = existing
+    argv = [*(["--json"] if json_mode else []), "app", "draft", "shop", *args]
+    return CliRunner().invoke(cli, argv)
+
+
+def test_draft_sends_the_hash_a_deploy_of_the_folder_records(mock_project, tmp_path):
+    root = _app_dir(tmp_path, requirements="polars==1.0\n")
+    Environments(mock_project, "shop-app-env")
+    result, apps, _ = _deploy(
+        mock_project,
+        root,
+        existing=_app(3, env="shop-app-env"),
+        polls=[_app(4, env="shop-app-env")],
+        installed="shop-app-env\npolars==1.0\n",
+    )
+    assert result.exit_code == 0, result.output
+    deployed = apps._set_app_files.call_args.args[2]
+
+    (root / "app.py").write_text("app, edited")
+    existing = _app(4, env="shop-app-env")
+    existing.set_draft.return_value = _fake_app(
+        name="shop",
+        app_files_sha256=deployed,
+        draft_at=_DRAFT_AT,
+        update_available=True,
+    )
+    result = _draft(mock_project, existing, str(root))
+    assert result.exit_code == 0, result.output
+    assert result.output == "Draft of shop recorded: changes not published\n"
+    sent = existing.set_draft.call_args.args[0]
+    assert sent != deployed
+
+    (root / "app.py").write_text("app")
+    existing.set_draft.reset_mock()
+    existing.set_draft.return_value = _fake_app(
+        name="shop", app_files_sha256=deployed, draft_at=_DRAFT_AT
+    )
+    result = _draft(mock_project, existing, str(root))
+    assert result.exit_code == 0, result.output
+    existing.set_draft.assert_called_once_with(deployed)
+    assert result.output == "shop is up to date\n"
+
+
+def test_draft_hashes_the_folder_as_its_files_without_an_own_environment(
+    mock_project, tmp_path
+):
+    import hashlib
+
+    root = _app_dir(tmp_path)
+    tree = hashlib.sha256()
+    for relative, body in [("app.py", b"app"), ("static/index.html", b"<p>hi</p>")]:
+        tree.update(f"{relative}\0{hashlib.sha256(body).hexdigest()}\n".encode())
+    existing = _app(3)
+    existing.set_draft.return_value = _fake_app(
+        name="shop", app_files_sha256=tree.hexdigest()
+    )
+    result = _draft(mock_project, existing, str(root))
+    assert result.exit_code == 0, result.output
+    existing.set_draft.assert_called_once_with(tree.hexdigest())
+    assert result.output == "shop is up to date\n"
+
+
+def test_draft_with_env_leaves_out_the_environment_record(mock_project, tmp_path):
+    root = _app_dir(tmp_path, requirements="polars==1.0\n")
+    existing = _app(3, env="team-env")
+    existing.set_draft.return_value = _fake_app(name="shop")
+    _draft(mock_project, existing, str(root))
+    own = existing.set_draft.call_args.args[0]
+    result = _draft(mock_project, existing, str(root), "--env", "team-env")
+    assert result.exit_code == 0, result.output
+    with_env = existing.set_draft.call_args.args[0]
+    assert with_env != own
+    assert with_env == app_commands._tree_sha256(
+        {
+            "app.py": b"app",
+            "app-requirements.txt": b"polars==1.0\n",
+            "static/index.html": b"<p>hi</p>",
+        }
+    )
+
+
+def test_draft_clear_sends_none(mock_project):
+    existing = _app(3)
+    existing.set_draft.return_value = _fake_app(name="shop", app_files_sha256="a" * 64)
+    result = _draft(mock_project, existing, "--clear")
+    assert result.exit_code == 0, result.output
+    existing.set_draft.assert_called_once_with(None)
+    assert result.output == "Draft of shop cleared\n"
+
+
+def test_draft_needs_a_folder_or_clear_alone(mock_project, tmp_path):
+    existing = _app(3)
+    for args in [(), (str(_app_dir(tmp_path)), "--clear")]:
+        result = _draft(mock_project, existing, *args)
+        assert result.exit_code == 2
+        assert "Pass LOCAL_DIR, or --clear alone." in result.output
+    existing.set_draft.assert_not_called()
+
+
+def test_draft_refused_says_who_may_record_it(mock_project, tmp_path):
+    existing = _app(3)
+    existing.set_draft.side_effect = _draft_refused()
+    result = _draft(mock_project, existing, str(_app_dir(tmp_path)))
+    assert result.exit_code == 1
+    assert (
+        "Only the creator of app 'shop' or a Data owner can record its draft."
+        in result.output
+    )
+
+
+def test_draft_json_carries_the_hashes_and_the_mark(mock_project, tmp_path):
+    existing = _app(3)
+    existing.set_draft.return_value = _fake_app(
+        name="shop",
+        app_files_sha256="a" * 64,
+        draft_at=_DRAFT_AT,
+        update_available=True,
+    )
+    result = _draft(mock_project, existing, str(_app_dir(tmp_path)), json_mode=True)
+    assert result.exit_code == 0, result.output
+    body = json.loads(result.output)
+    assert body == {
+        "name": "shop",
+        "files_sha256": existing.set_draft.call_args.args[0],
+        "app_files_sha256": "a" * 64,
+        "update_available": True,
+        "draft_at": "2025-12-03T10:00:00Z",
+    }
+
+
+def test_app_info_shows_changes_not_published(mock_project):
+    apps = mock_project.get_app_api.return_value
+    apps.get_app.return_value = _fake_app(update_available=True, draft_at=_DRAFT_AT)
+    result = CliRunner().invoke(cli, ["app", "info", "my_app"])
+    assert result.exit_code == 0, result.output
+    assert "Changes not published since 2025-12-03T10:00:00Z" in result.output
+
+    result = CliRunner().invoke(cli, ["--json", "app", "info", "my_app"])
+    assert result.exit_code == 0, result.output
+    body = json.loads(result.output)
+    assert body["update_available"] is True
+    assert body["draft_at"] == "2025-12-03T10:00:00Z"
+    assert body["draft"] == "Changes not published since 2025-12-03T10:00:00Z"
+
+
+def test_app_info_shows_no_mark_without_unpublished_changes(mock_project):
+    apps = mock_project.get_app_api.return_value
+    apps.get_app.return_value = _fake_app(app_files_sha256="a" * 64)
+    result = CliRunner().invoke(cli, ["app", "info", "my_app"])
+    assert result.exit_code == 0, result.output
+    assert "Changes not published" not in result.output
+    result = CliRunner().invoke(cli, ["--json", "app", "info", "my_app"])
+    body = json.loads(result.output)
+    assert body["update_available"] is False
+    assert body["draft"] is None
+    assert body["app_files_sha256"] == "a" * 64
