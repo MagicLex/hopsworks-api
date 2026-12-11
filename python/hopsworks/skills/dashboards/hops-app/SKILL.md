@@ -155,17 +155,20 @@ The template is a `server.mjs` on the image's `@hopsworks/agent-chat` package, a
 
 ## Fix loop
 
-When the app fails to start, stops serving, or a smoke test fails, fix it
-without asking, at most five attempts:
+When the app fails to start, stops serving, or a smoke test fails:
 
 1. `hops app logs <name>`: read the error and name the cause in one line.
-2. Change the source. A missing library is an environment fix (a pin in
-   `app-requirements.txt` installed into the clone), never a workaround in the
-   code. Out of memory: raise `--memory` once and say so.
-3. `hops app deploy <name> <dir>` (push, for a git-backed app), and rerun the
-   smoke tests.
-
-After the fifth attempt, stop with the last lines of the logs and what was tried.
+2. A cause that one change fixes and the next deploy checks (a typo, an import,
+   a route, one missing pin in `app-requirements.txt`; out of memory: raise
+   `--memory` once and say so): fix it without asking, then
+   `hops app deploy <name> <dir>` (push, for a git-backed app) and rerun the
+   smoke tests. One fix per cause, at most three fixes in a run. Never a workaround in the code.
+3. A cause that needs more (another environment, an install into an environment
+   beyond the app's `app-requirements.txt`, a library stack such as torch, a
+   probe job, a second deploy path), a deploy that fails again for the same cause,
+   or a fourth cause: stop the
+   app (`hops app stop <name>`) and stop there, with the cause, the last lines of
+   the logs, the next step and what it costs (minutes, new assets).
 
 **Edit** changes the source as asked, updates the docstring, runs
 `hops app deploy` and reruns the smoke tests. **Delete** confirms the exact name, runs

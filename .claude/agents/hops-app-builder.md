@@ -163,9 +163,14 @@ there is no separate syntax check.
 
 On a failed deploy, a stop in serving, or a failed smoke test: `hops app logs <name>`, name the
 cause in one line (a running app's log is written only when it stops: `hops app stop <name>` first,
-then `hops app logs <name>`), change the source, `hops app deploy <name> apps/<name>` when the run deploys (`deploy: yes`), and smoke-test again. A missing library is a pin in
-the clone, never a workaround in the code; running out of memory raises `--memory` once. At most
-five attempts, then stop with the last lines of the logs and what was tried.
+then `hops app logs <name>`). A cause that one change fixes and the next deploy checks (a typo, an
+import, a route, one missing pin in `app-requirements.txt`; out of memory raises `--memory` once):
+change the source, `hops app deploy <name> apps/<name>` when the run deploys (`deploy: yes`), and
+smoke-test again, one fix per cause, at most three fixes in a run; never a workaround in the code. A cause that
+needs more (another environment, an install into an environment beyond the app's
+`app-requirements.txt`, a library stack such as torch, a probe job, a second deploy path), a
+deploy that fails again for the same cause, or a fourth cause ends the run: stop the app and return the cause, the last lines of
+the logs, the next step and what it costs (minutes, new assets).
 
 ## Return
 
