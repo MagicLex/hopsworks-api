@@ -353,6 +353,10 @@ class EmbeddingIndex:
         num_replicas:
             How many copies of each shard OpenSearch keeps on other nodes.
             Only for an index of the feature group's own, so `index_name` is required.
+        fenced:
+            Whether the feature group is written only by its writer job, under a writer fence.
+            Hopsworks names the index of a fenced feature group, so it takes no `index_name`.
+            Its deletes leave tombstones, which reads leave out.
 
     Example:
         ```python
@@ -379,10 +383,12 @@ class EmbeddingIndex:
         col_prefix: str | None = None,
         num_shards: int | None = None,
         num_replicas: int | None = None,
+        fenced: bool | None = None,
     ):
         self._index_name = index_name
         self._num_shards = num_shards
         self._num_replicas = num_replicas
+        self._fenced = fenced
         if features is None:
             self._features = {}
         else:
@@ -546,6 +552,7 @@ class EmbeddingIndex:
             col_prefix=json_decamelized.get("col_prefix"),
             num_shards=json_decamelized.get("num_shards"),
             num_replicas=json_decamelized.get("num_replicas"),
+            fenced=json_decamelized.get("fenced"),
         )
 
     @public
@@ -587,6 +594,12 @@ class EmbeddingIndex:
         """How many copies of each shard OpenSearch keeps; `None` is the OpenSearch cluster's default."""
         return self._num_replicas
 
+    @public
+    @property
+    def fenced(self) -> bool:
+        """Whether the feature group is written under a writer fence; its deletes leave tombstones."""
+        return bool(self._fenced)
+
     def json(self):
         """Serialize the EmbeddingIndex object to a JSON string."""
         return json.dumps(self, cls=util.Encoder)
@@ -606,6 +619,8 @@ class EmbeddingIndex:
             d["numShards"] = self._num_shards
         if self._num_replicas is not None:
             d["numReplicas"] = self._num_replicas
+        if self._fenced is not None:
+            d["fenced"] = self._fenced
         return d
 
     def _requested_options(self) -> list[str]:

@@ -206,6 +206,13 @@ def set_json_mode(enabled: bool) -> None:
     JSON_MODE = enabled
 
 
+def sdk_quiet() -> contextlib.AbstractContextManager[None]:
+    """Discard the SDK's own prints while ``--json`` keeps stdout for the payload."""
+    from hopsworks.cli import auth  # noqa: PLC0415 - auth imports the SDK client
+
+    return auth.quiet() if JSON_MODE else contextlib.nullcontext()
+
+
 @contextlib.contextmanager
 def sdk_prints_to_stderr() -> Iterator[None]:
     """Send ``print`` output to stderr whenever JSON mode is on.
