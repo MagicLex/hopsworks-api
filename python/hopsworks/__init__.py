@@ -293,10 +293,14 @@ def login(
 
     # If inside hopsworks, just return the current project for now
     if "REST_ENDPOINT" in os.environ:
-        _hw_connection = _hw_connection(
-            hostname_verification=hostname_verification, engine=engine
-        )
-        _connected_project = _hw_connection._get_project()
+        try:
+            _hw_connection = _hw_connection(
+                hostname_verification=hostname_verification, engine=engine
+            )
+            _connected_project = _hw_connection._get_project()
+        except BaseException:
+            logout()
+            raise
         _initialize_module_apis()
         print("\nLogged in to project, explore it here " + _connected_project.get_url())
         return _connected_project
@@ -398,6 +402,9 @@ def login(
         except SSLError as ssl_e:
             logout()
             _handle_ssl_errors(ssl_e)
+        except BaseException:
+            logout()
+            raise
 
     if api_key is None and is_saas:
         print("Copy your API Key (first register/login at https://run.hopsworks.ai)")
@@ -428,12 +435,13 @@ def login(
         )
         if _connected_project:
             _set_active_project(_connected_project)
-    except RestAPIError as hw_e:
-        logout()
-        raise hw_e
     except SSLError as ssl_e:
         logout()
         _handle_ssl_errors(ssl_e)
+    except BaseException:
+        # A login that fails part way, a timeout or an unreachable backend included, leaves no client behind.
+        logout()
+        raise
 
     if _connected_project is None:
         print(

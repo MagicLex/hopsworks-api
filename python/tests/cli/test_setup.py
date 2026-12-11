@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import re
 import sys
+import time
 from unittest import mock
 
 import pytest
@@ -524,7 +525,10 @@ def test_setup_success_prints_a_single_line(tmp_home, isolated_cwd):
         assert CliRunner().invoke(cli, ["setup"]).exit_code == 0
         # Everything the scaffold writes is now present, including the skills
         # whose absence the `hops skills install` hint reports.
+        start = time.monotonic()
         CliRunner().invoke(cli, ["init"])
+        # The saved skills' read of the unreachable host is bounded, not the 600 s retry window.
+        assert time.monotonic() - start < 30
         result = CliRunner().invoke(cli, ["setup"])
 
     lines = [line for line in result.output.splitlines() if line.strip()]
