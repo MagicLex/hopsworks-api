@@ -173,7 +173,8 @@ records, an inspector, filters across charts) also follows
 ### Numbers and stats
 - The headline figure is the hero's display figure. The other key figures are one row
   of stats separated by hairlines, not one box each (muted label, value, optional muted
-  delta or context), or the parts of the headline as one split bar with its legend.
+  delta or context), or the parts of the headline as one split bar with its legend. Three
+  parts or more follow "Three categories or more" below: the part the finding names in focus.
 - A value never overflows its cell: every column `minmax(0, 1fr)` with
   `min-width: 0`, the value sized to the cell (`font-size: clamp(...)` in container
   units), on one line, cut with an ellipsis and its full text in `title` past the
