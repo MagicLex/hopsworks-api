@@ -108,7 +108,7 @@ A table that references one of a slower cadence (an hourly fact keyed on a daily
 
 Each silver job is a Hopsworks job with a cron schedule.
 Every scheduled run gets `HOPS_START_TIME` and `HOPS_END_TIME` (ISO-8601 UTC) in its environment: one cron interval, consecutive runs tiling with no gap or overlap, and a re-run of an execution gets the same window.
-A scheduled run also gets `-start_time <fire instant>` (and may get `-end_time`) appended to its arguments: the instant the schedule fired, which ends the window rather than starting it. The program accepts both and ignores them, naming them in its parser rather than switching to `parse_known_args`, and never reads its window from them (**hops-job**, Windows and backfill).
+A scheduled run also gets `-start_time` and `-end_time` arguments, which the program accepts and ignores (`references/silver-tasks.md`, The window).
 The job processes only the bronze rows whose arrival column falls in `[HOPS_START_TIME, HOPS_END_TIME)`:
 
 - The arrival column is the bronze feature group's `event_time`, or a load timestamp the ingestion writes; the build records it per source in `system.yaml` `sources[].arrival_column`.
@@ -173,33 +173,12 @@ A conformed dimension is built once and marked `shared` in every other mart that
 Gold feature groups are tagged `{"layer": "gold"}` with their silver tables as `parents`.
 The requirement questions every mart answers, the modeling rules and the standards are in [references/gold-marts.md](references/gold-marts.md); `/hops-gold <slug> <mart>` builds a mart or applies its changed requirements (`marts[].requirements` against `marts[].applied`).
 
-## Bronze layers of generated data
-
-A bronze layer built by the Factory is generated data, for trying silver and gold layers without a source system: `system.yaml` has `layer.kind: bronze`, and its `generator` names the program copied from a directory of these references (`reference_code`), with the jobs that run it per cadence in `schedule.cadences` and the tables it writes in `tables`.
-The clickstream example, [references/clickstream_bronze/](references/clickstream_bronze/clickstream.py), writes a web shop's `clickstream_customers`, `clickstream_products`, `clickstream_orders` and `clickstream_clicks`: a backfill of the 30 days up to the last midnight (10,000 customers, 1,000 products, 20,000 orders, 1,000,000 clicks), each hour's clicks at the history's rate (about 1,400 an hour, more in the evening), and each day's new and changed customers, products and orders.
-Its data is raw on purpose: about 0.001% of clicks arrive twice (the same `click_id` under a new `ingest_id`, the bronze primary key), customers, products and orders arrive again whole when they change (`updated_at` is the event time), and an order's lines are a JSON array in `items`, which a silver layer normalizes into an order lines table.
-Every job writes the window `[HOPS_START_TIME, HOPS_END_TIME)` from a generator seeded with the window's start, so a replayed window rewrites the same rows.
-It also keeps three fact tables current, one row per key and tagged `{"layer": "gold"}`: `clickstream_fct_sessions` (a session's events of each type), `clickstream_fct_product_activity` (a product's views and cart events per hour) and `clickstream_fct_order_lines` (each order line with its order's latest status).
-Its semantic layer, [references/clickstream_bronze/dbt/](references/clickstream_bronze/dbt/models/clickstream.yml), defines 31 metrics on them: traffic (sessions, clicks, session duration), the conversion funnel (sessions reaching a product view, a cart, a checkout and a purchase, and their rates), interest in products, and sales (revenue, orders, buyers, average order value, cancellation and return rates, a trailing 7-day revenue and week-over-week growth), sliced by device, referrer, country, visitor type, category, brand, product and customer segment.
-Its dashboard program, `clickstream_dashboard.py`, builds a Superset dashboard of those metrics.
-`/hops-bronze <slug>` tests the generator, runs the backfill job, registers and reconciles the semantic project, builds the dashboard, deploys and schedules a job per cadence from the backfill's end with catch-up, and verifies a run; the generator tags each table when it creates it.
-Deleting a bronze layer deletes its jobs, the tables it wrote, which no other layer ever deletes, and the semantic project and dashboard it built.
+A bronze layer of generated data (the generator, the clickstream example, its jobs): `hops skills info hops-analytics references/bronze-generated.md`. The phases `/hops-silver` builds a silver layer in: `hops skills info hops-analytics references/silver-tasks.md`.
 
 ## Blueprints of the data pipeline factory
 
 The `analytics-pipeline` factory's blueprints build one pipeline from a directory of these references, named in `requirements.reference_code`, as its `README.md` says.
 The TPC-H blueprint, [references/tpch_duckdb/](references/tpch_duckdb/README.md), generates TPC-H at scale factor 1 in DuckDB, runs TPC-H Q8 (Brazil's share of the American market per year) as a DAG of dbt models in DuckDB in the `dbt-pipeline` environment, writes the outputs `tpch_brazil_market_share` and `tpch_america_volume_by_nation`, and the eight TPC-H tables (`tpch_<table>`) when the user wants them, to offline Delta feature groups in a 1-core job of 1536 MB with the tables or 1024 MB without (`--no-tpch-tables`), and builds their Superset dashboard with `tpch_dashboard.py`.
-
-## Building a silver layer
-
-`/hops-silver <slug>` builds what `system.yaml` asks for, phase by phase, recording each in `system.yaml`:
-
-1. **profile**: for each bronze source, its schema, row count, key candidates and duplicate rate on them, null rates, distinct values of low-cardinality strings, and its arrival column (`hops fg info`, `hops fg preview`, `hops trino query`).
-2. **design**: the silver tables in third normal form (one per entity or event, named after it in lowercase, `customers`, `order_lines`), each with its sources, business key, foreign keys, `event_time`, columns and the tasks applied to it; the engine; the cron.
-3. **code**: the dbt project and runner, or the PySpark program, in the layer's directory, with unit tests of the transformations (DuckDB over sample rows for dbt SQL, pandas or local Spark for PySpark) and dbt data tests for `validate`.
-4. **backfill**: deploy the job, run it once over the whole bronze history, and check the silver tables: row counts against bronze, no duplicate keys, no nulls in required columns, rejects counted.
-5. **schedule**: schedule the job; tag every silver feature group `analytics_table` `{"layer": "silver", "lifecycle": <system.yaml lifecycle>}`.
-6. **verify**: run the job for one window (`hops job run <job> --start-time ... --end-time ... --wait`) and check that only that window's rows were processed.
 
 ## Rules
 
