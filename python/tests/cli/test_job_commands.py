@@ -655,11 +655,38 @@ def test_logs_to_stdout_of_a_running_execution_read_its_pod(running):
     running.download_logs.assert_not_called()
 
 
-def test_logs_to_stdout_of_an_execution_without_a_pod_yet_are_empty(running):
+def test_logs_to_stderr_of_a_running_execution_say_stderr_comes_after_the_run(running):
+    running.get_pod_logs.return_value = _pod_log("AVAILABLE", log="step 1\n")
+    result = _invoke("logs", "ingest", "--stderr")
+    assert result.exit_code == 0, result.output
+    note = "The pod log of a running job holds stdout only: stderr comes after the run ends."
+    assert result.stdout == note + "\n"
+    both = _invoke("logs", "ingest", "--stdout", "--stderr")
+    assert both.stdout == f"step 1\n\n{note}\n"
+
+
+def test_logs_to_stdout_of_an_execution_without_a_pod_yet_say_no_logs_yet(running):
     running.get_pod_logs.return_value = _pod_log("WAITING_FOR_POD")
     result = _invoke("logs", "ingest", "--stdout", "--json")
-    assert result.exit_code == 0, result.output
-    assert json.loads(result.stdout) == {"stdout": "", "stderr": ""}
+    assert result.exit_code == 1
+    assert (
+        "No logs yet for execution #9 of 'ingest' (RUNNING): it has not ended yet."
+        in result.output
+    )
+
+
+@pytest.mark.parametrize("flag", ["--stdout", "--stderr"])
+def test_logs_to_print_of_an_ended_execution_without_log_files_are_an_error(
+    executions, flag
+):
+    _, latest = executions
+    latest.download_logs.return_value = (None, None)
+    result = _invoke("logs", "ingest", flag)
+    assert result.exit_code == 1
+    assert (
+        f"Execution #8 of 'ingest' ({latest.state}) wrote no logs. "
+        "See `hops job history ingest`."
+    ) in result.output
 
 
 def test_logs_to_stdout_report_a_refused_pod_read(running):

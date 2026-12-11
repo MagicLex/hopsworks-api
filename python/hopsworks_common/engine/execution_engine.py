@@ -80,15 +80,15 @@ class ExecutionEngine:
         job_logs_dir = f"logs-job-{execution.job_name}-exec-{str(execution.id)}{attempt_suffix}_{str(uuid.uuid4())[:16]}"
         download_log_dir = os.path.join(path, job_logs_dir)
 
-        if not os.path.exists(download_log_dir):
-            os.mkdir(download_log_dir)
-
+        # The directory is made only for a log that exists: a running execution has none yet.
         out_path = None
         if stdout_path is not None and self._dataset_api.exists(stdout_path):
+            os.makedirs(download_log_dir, exist_ok=True)
             out_path = self._download_log(stdout_path, download_log_dir)
 
         err_path = None
         if stderr_path is not None and self._dataset_api.exists(stderr_path):
+            os.makedirs(download_log_dir, exist_ok=True)
             err_path = self._download_log(stderr_path, download_log_dir)
 
         earlier_attempt = attempt is not None and attempt <= execution.rerun_count
