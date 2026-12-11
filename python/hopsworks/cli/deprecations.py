@@ -60,6 +60,7 @@ RENAMED_COMMANDS: dict[tuple[str, ...], tuple[str, ...]] = {
     ("trino", "sql"): ("trino", "query"),
     ("session", "new"): ("session", "start"),
     ("semantic", "show"): ("semantic", "info"),
+    ("ontology", "draft", "show"): ("ontology", "draft", "info"),
     ("semantic", "tag", "get"): ("semantic", "tag", "info"),
 }
 

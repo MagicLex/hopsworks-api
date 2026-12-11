@@ -1048,6 +1048,7 @@ def test_the_inventory_takes_an_ontology_systems_shared_deployments():
         "feature group sales_ontology_*_entity_vectors (every other version sales-ontology made)",
         "feature group sales_ontology_*_entity_alias v1 (if sales-ontology made it)",
         "feature group sales_ontology_*_entity_alias (every other version sales-ontology made)",
+        "environments sales-ontology-app-env-* (each user's copy)",
         "directory Resources/sales-ontology",
         "directory Resources/ontology/sales-ontology",
     ]

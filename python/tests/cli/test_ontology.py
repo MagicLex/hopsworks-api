@@ -27,6 +27,14 @@ REF = (
     / "hopsworks/skills/data/hops-ontology/references/auto_ontology"
 )
 
+
+def _build_text() -> str:
+    """The build's instructions: README.md, then each phase file it lists, in order."""
+    readme = (REF / "README.md").read_text()
+    phases = re.findall(r"^- \[[^\]]+\]\(([a-z-]+\.md)\)$", readme, re.M)
+    return "\n".join([readme, *((REF / name).read_text() for name in phases)])
+
+
 EVENTS = [
     {"type": "step", "label": "Intent", "thought": "a count of orders"},
     {"type": "sql", "sql": "SELECT COUNT(*) FROM sales_orders"},
@@ -880,8 +888,8 @@ CHECKPOINT = {
     "head_generation": 12,
     "published_at": "2026-11-30T09:45:00",
     "graph_model": 2,
-    "owner_path": "/hopsfs/Users/meb10000/sales-ontology/relate/graph/checkpoint-6f2c",
-    "project_copy": "/hopsfs/Resources/ontology/sales-ontology/graph",
+    "owner_path": "/Projects/p000/Users/meb10000/sales-ontology/relate/graph/checkpoint-6f2c",
+    "project_copy": "/Projects/p000/Resources/ontology/sales-ontology/graph",
 }
 
 
@@ -899,7 +907,10 @@ def test_checkpoint_prints_the_accepted_checkpoint_and_where_to_read_it(
     assert asked == ["sales-ontology"]
     assert "6f2c" in done.output
     assert CHECKPOINT["owner_path"] in done.output
-    assert "/hopsfs/Resources/ontology/sales-ontology/graph/checkpoint-*" in done.output
+    assert (
+        "/Projects/p000/Resources/ontology/sales-ontology/graph/checkpoint-*"
+        in done.output
+    )
     assert "installing" not in done.output
 
 
@@ -933,7 +944,7 @@ def test_checkpoint_for_an_observer_names_the_newest_project_copy(
         "published_at": None,
         "graph_model": None,
         "owner_path": None,
-        "copy_path": "/hopsfs/Resources/ontology/sales-ontology/graph/checkpoint-000000000012-6f2c",
+        "copy_path": "/Projects/p000/Resources/ontology/sales-ontology/graph/checkpoint-000000000012-6f2c",
     }
     monkeypatch.setattr(ontology_api, "_checkpoint", lambda app: copy)
 
@@ -1198,7 +1209,7 @@ def test_draft_show_says_who_promotes_a_pinned_projects_build(
     )
 
     done = CliRunner().invoke(
-        cli, ["ontology", "draft", "show", "sales-ontology", "d1"]
+        cli, ["ontology", "draft", "info", "sales-ontology", "d1"]
     )
 
     assert done.exit_code == 0, done.output
@@ -1219,7 +1230,7 @@ def test_draft_show_says_why_the_app_refused(mock_project, monkeypatch):
     monkeypatch.setattr(ontology_api, "_draft", refused)
 
     done = CliRunner().invoke(
-        cli, ["ontology", "draft", "show", "sales-ontology", "d1"]
+        cli, ["ontology", "draft", "info", "sales-ontology", "d1"]
     )
 
     assert done.exit_code != 0
@@ -1232,7 +1243,7 @@ def test_status_of_a_missing_app(mock_project):
     done = CliRunner().invoke(cli, ["ontology", "status", "nope"])
 
     assert done.exit_code != 0
-    assert "no app nope" in done.output
+    assert "App 'nope' not found." in done.output
 
 
 # region Reference code
@@ -1668,6 +1679,7 @@ def test_the_cpu_deployment_block_stops_before_changing_a_deployment_of_another_
     monkeypatch.setattr(sys, "path", list(sys.path))
     project = mock.Mock()
     project.name = "p"
+    project.backing_name = "p000"
     project.get_model_registry.return_value = _registry(
         (3, f"{E5_BASE[0]} at revision {E5_BASE[1]}")
     )
@@ -1677,10 +1689,7 @@ def test_the_cpu_deployment_block_stops_before_changing_a_deployment_of_another_
     deployment.env_vars = {}
     deployment.predict.return_value = {"predictions": [[0.0] * 768]}
     monkeypatch.setattr(hopsworks, "login", lambda *a, **k: project)
-    code = _readme_python("### The CPU embedding deployment").replace(
-        '"/opt/hopsworks-api/python/hopsworks/skills/data/hops-ontology/references/auto_ontology"',
-        repr(str(REF)),
-    )
+    code = _readme_python("### The CPU embedding deployment")
 
     if conflict:
         with pytest.raises(
@@ -1760,18 +1769,37 @@ def test_app_commit_prints_the_installed_apps_version_and_commit(monkeypatch, ca
             }
         ),
     )
+    monkeypatch.delenv("HOPS_ONTOLOGY_EMBEDDING", raising=False)
     monkeypatch.setattr(module.metadata, "distribution", lambda name: installed)
-    assert module.installed() == {"version": "1.3.0", "commit": "f" * 40}
+    assert module.installed() == {
+        "version": "1.3.0",
+        "commit": "f" * 40,
+        "embedding": None,
+    }
 
+    # Hopsable's image installs the pinned commit from an archive and marks it.
+    archive = SimpleNamespace(
+        version="1.3.0",
+        read_text=lambda name: json.dumps({"url": "file:///src", "dir_info": {}}),
+    )
+    monkeypatch.setenv("HOPS_ONTOLOGY_EMBEDDING", "hopsable")
+    monkeypatch.setattr(module.metadata, "distribution", lambda name: archive)
+    assert module.installed() == {
+        "version": "1.3.0",
+        "commit": None,
+        "embedding": "hopsable",
+    }
+
+    monkeypatch.delenv("HOPS_ONTOLOGY_EMBEDDING")
     wheel = SimpleNamespace(version="1.4.0", read_text=lambda name: None)
     monkeypatch.setattr(module.metadata, "distribution", lambda name: wheel)
-    assert module.installed() == {"version": "1.4.0", "commit": None}
+    assert module.installed() == {"version": "1.4.0", "commit": None, "embedding": None}
 
     def missing(name):
         raise module.metadata.PackageNotFoundError(name)
 
     monkeypatch.setattr(module.metadata, "distribution", missing)
-    assert module.installed() == {"version": None, "commit": None}
+    assert module.installed() == {"version": None, "commit": None, "embedding": None}
 
 
 def test_app_commit_prints_the_images_relate_version(monkeypatch, capsys):
@@ -1788,10 +1816,12 @@ def test_app_commit_prints_the_images_relate_version(monkeypatch, capsys):
         "run",
         lambda *a, **k: SimpleNamespace(stdout="Relate v1.5.0\nLicense: Apache-2.0\n"),
     )
+    monkeypatch.delenv("HOPS_ONTOLOGY_EMBEDDING", raising=False)
     runpy.run_path(str(REF / "app_commit.py"), run_name="__main__")
     assert json.loads(capsys.readouterr().out) == {
         "version": None,
         "commit": None,
+        "embedding": None,
         "relate": "1.5.0",
     }
 
@@ -1801,6 +1831,150 @@ def test_app_commit_prints_the_images_relate_version(monkeypatch, capsys):
     monkeypatch.setattr(subprocess, "run", no_relate)
     runpy.run_path(str(REF / "app_commit.py"), run_name="__main__")
     assert json.loads(capsys.readouterr().out)["relate"] is None
+
+
+def test_the_pin_is_the_commit_hopsables_image_ships():
+    # The minihops python-feature-pipeline image 9121f73d installs this commit of the fork (HABLE-369).
+    assert re.findall(
+        r"^auto-ontology-server @ git\+https://github.com/([\w-]+/[\w-]+)@([0-9a-f]{40})$",
+        (REF / "requirements.txt").read_text(),
+        re.M,
+    ) == [("MagicLex/ontology-app", "a6effac0470e244b373d11fdb96fda90e4eec36b")]
+
+
+def _first_block() -> str:
+    readme = (REF / "README.md").read_text()
+    rest = readme[readme.index("## Before the first phase") :]
+    start = rest.index("```bash\n") + len("```bash\n")
+    return rest[start : rest.index("```\n", start)].replace("<slug>", "sales")
+
+
+def _run_first_block(cwd, projects, tmp_path):
+    """The README's first block in bash, with `python` the interpreter running the tests and the mount at `projects`."""
+    import os
+    import subprocess
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    (bin_dir / "python").unlink(missing_ok=True)
+    (bin_dir / "python").symlink_to(sys.executable)
+    script = (
+        "set -euo pipefail\n"
+        + _first_block().replace("'/Projects'", repr(str(projects)))
+        + 'printf "REF=%s\\nSYSTEM_DIR=%s\\nAO_COMMIT=%s\\n" "$REF" "$SYSTEM_DIR" "$AO_COMMIT"\n'
+    )
+    env = {
+        **os.environ,
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+        "PYTHONPATH": os.pathsep.join(sys.path),
+        "HOPSWORKS_PROJECT_BACKING_NAME": "p000",
+    }
+    env.pop("HOPSFS_USER_HOME_DIR", None)
+    return subprocess.run(
+        ["bash", "-c", script], cwd=cwd, env=env, capture_output=True, text=True
+    )
+
+
+def test_the_first_block_resolves_its_paths_from_the_installed_package(tmp_path):
+    projects = tmp_path / "Projects"
+    system = projects / "p000" / "Users" / "me" / "systems" / "sales"
+    system.mkdir(parents=True)
+
+    done = _run_first_block(system, projects, tmp_path)
+
+    assert done.returncode == 0, done.stderr
+    found = dict(line.split("=", 1) for line in done.stdout.splitlines() if "=" in line)
+    ref = Path(found["REF"])
+    assert ref.resolve() == REF.resolve()
+    assert found["SYSTEM_DIR"] == "Users/me/systems/sales"
+    assert found["AO_COMMIT"] == "a6effac0470e244b373d11fdb96fda90e4eec36b"
+    # Every file a build step copies, reads or uploads from $REF or REF is there.
+    named = set()
+    for path in REF.glob("*.md"):
+        text = path.read_text()
+        named |= set(re.findall(r"\$REF/([\w./-]+)", text))
+        named |= set(re.findall(r'f"\{REF\}/([\w./-]+)"', text))
+        named |= {f"vllm/{c}" for c in re.findall(r'"(\w+\.yaml)", \d', text)}
+    named = {name for name in named if not name.endswith("/")}
+    assert {"app_commit.py", "requirements.txt", "embedding_dimension.py"} <= named
+    assert all((ref / name).is_file() for name in named), named
+
+
+def test_the_first_block_refuses_a_directory_outside_the_projects_files(tmp_path):
+    projects = tmp_path / "Projects"
+    (projects / "p000").mkdir(parents=True)
+    workspace = tmp_path / "workspace" / "sales"
+    workspace.mkdir(parents=True)
+
+    done = _run_first_block(workspace, projects, tmp_path)
+
+    assert done.returncode != 0
+    assert (
+        "is not in the subpath of" in done.stderr
+        or "does not start with" in done.stderr
+    )
+
+
+def test_the_documents_estimate_counts_hopsable_at_the_jobs_rate():
+    # documents.py's estimate gives a mode EMBED_RATES does not name, hopsable among them, the deployment rate.
+    code = _readme_python("5. **The documents.**")
+    rates = eval(re.search(r"^RATES = (\{.*\})$", code, re.M).group(1))
+    assert rates["hopsable"] == rates["deployment"] == 1.5
+
+
+def test_no_ontology_code_or_skill_file_names_the_hopsfs_mount():
+    # A Hopsable sandbox mounts the project's files at /Projects/<backing name>; it has no /hopsfs.
+    python = Path(ontology_api.__file__).resolve().parents[2]
+    files = [
+        *REF.parents[1].rglob("*"),
+        python / "hopsworks_common/core/ontology_api.py",
+        python / "hopsworks/cli/commands/ontology.py",
+        python / "hopsworks/mcp/tools/ontology.py",
+        python / "hopsworks/mcp/models/ontology.py",
+    ]
+    mount = re.compile(r"(?<![\w/-])/hopsfs(?![\w-])")
+    found = [
+        str(path)
+        for path in files
+        if path.is_file()
+        and path.suffix in {".md", ".txt", ".yaml", ".template", ".py"}
+        and mount.search(path.read_text())
+    ]
+    assert found == []
+
+
+@pytest.mark.parametrize(
+    ("path", "mounted"),
+    [
+        (
+            "/hopsfs/Users/meb10000/systems/sales/relate/graph/checkpoint-6f2c",
+            "/Projects/p000/Users/meb10000/systems/sales/relate/graph/checkpoint-6f2c",
+        ),
+        (
+            "Resources/ontology/sales/graph",
+            "/Projects/p000/Resources/ontology/sales/graph",
+        ),
+    ],
+)
+def test_graph_paths_are_on_the_sandboxs_mount(monkeypatch, path, mounted):
+    fake = SimpleNamespace(_project_backing_name="p000", _project_name="p")
+    monkeypatch.setattr(ontology_api.client, "_get_instance", lambda: fake)
+    assert ontology_api._mounted(path) == mounted
+
+
+def test_no_ontology_doc_names_a_path_or_variable_the_sandbox_lacks():
+    # The image keeps no source tree at /opt/hopsworks-api (sandbox/Dockerfile mounts it only to build), and
+    # Hopsable sets no HOPSFS_USER_HOME_DIR.
+    skill = REF.parents[1]
+    found = {
+        str(path.relative_to(skill)): word
+        for path in skill.rglob("*")
+        if path.is_file()
+        and path.suffix in {".md", ".txt", ".yaml", ".template", ".py"}
+        for word in ("/opt/hopsworks-api", "HOPSFS_USER_HOME_DIR")
+        if word in path.read_text()
+    }
+    assert found == {}
 
 
 def test_the_templates_fast_llm_block_has_the_llm_blocks_shape():
@@ -1995,7 +2169,7 @@ def test_the_templates_adopted_semantic_project_has_the_shape_the_app_reads():
 
 
 def test_the_readme_builds_the_documents_after_ingest_and_before_compile():
-    readme = (REF / "README.md").read_text()
+    readme = _build_text()
     phases = re.findall(r"^## (\w+)$", readme, re.M)
 
     assert phases[: phases.index("verify") + 1] == [
@@ -2014,14 +2188,14 @@ def test_the_readme_builds_the_documents_after_ingest_and_before_compile():
 
 def _readme_python(after: str) -> str:
     """The first Python block of the README after the text `after`, out of its list item's indent."""
-    readme = (REF / "README.md").read_text()
+    readme = _build_text()
     rest = readme[readme.index(after) :]
     start = rest.index("```python\n") + len("```python\n")
     return textwrap.dedent(rest[start : rest.index("```\n", start)].rstrip(" "))
 
 
 def test_the_env_phase_runs_in_python_agent_pipeline_and_clones_it():
-    readme = (REF / "README.md").read_text()
+    readme = _build_text()
     section = readme[readme.index("## env\n") : readme.index("## models\n")]
     blocks = re.findall(r"```python\n(.*?)```", section, re.S)
 
@@ -2034,7 +2208,7 @@ def test_the_env_phase_runs_in_python_agent_pipeline_and_clones_it():
 
 def test_the_env_phase_decides_from_app_commit_not_the_library_list():
     # The environment's library list can lag a pushed image, so it decides nothing.
-    readme = (REF / "README.md").read_text()
+    readme = _build_text()
     section = readme[readme.index("## env\n") : readme.index("## models\n")]
     step = section[
         section.index("1. **What the image ships.**") : section.index("2. **")
@@ -2159,7 +2333,7 @@ def test_the_app_phase_creates_the_app_and_starts_it_after_its_translation(
 ):
     import hopsworks
 
-    readme = (REF / "README.md").read_text()
+    readme = _build_text()
     section = readme[readme.index("## app\n") : readme.index("## sources\n")]
     steps = [
         section.index("1. **Create it.**"),
@@ -2196,6 +2370,7 @@ def translate_block(monkeypatch, tmp_path, capsys):
     (tmp_path / "err").write_text("Traceback ...\nValueError: a placeholder was lost\n")
     project = mock.Mock()
     project.name = "demo"
+    project.backing_name = "demo"
     api = project.get_job_api.return_value
     made = {}
     api.get_job.side_effect = made.get
@@ -2268,7 +2443,7 @@ def test_the_ui_language_block_prints_the_log_of_a_failed_run(translate_block):
 
 
 def test_changing_the_language_later_copies_the_launcher_a_system_built_before_lacks():
-    readme = (REF / "README.md").read_text()
+    readme = _build_text()
     later = readme[readme.index("**Changing the language later.**") :]
     later = later[: later.index("\n## ")]
     copy = "mkdir -p jobs && cp $REF/jobs/translate.py jobs/"
@@ -2321,7 +2496,10 @@ def test_the_documents_estimate_counts_what_the_job_reads(
     monkeypatch.setattr(hopsworks, "login", lambda *a, **k: project)
     code = (
         _readme_python("5. **The documents.**")
-        .replace('Path("/hopsfs")', f"Path({str(tmp_path)!r})")
+        .replace(
+            'Path("/Projects", os.environ["HOPSWORKS_PROJECT_BACKING_NAME"])',
+            f"Path({str(tmp_path)!r})",
+        )
         .replace('"<requirements.embedding_mode>"', '"cpu"')
         .replace(
             '{"path": "<path>", "recursive": True, "include": [], "exclude": []},',
@@ -2340,7 +2518,7 @@ def test_the_documents_estimate_counts_what_the_job_reads(
     assert printed == [
         "Resources/missing MISSING",
         "files: {'.xlsx': 2, '.md': 1, '.docx': 1, '.pdf': 1, '.pptx': 1} passages: 15",
-        "embedding mode cpu: 1.5 passages a second, about 1 minutes",
+        "embedding mode cpu: 0.75 passages a second, about 1 minutes",
     ]
 
     # Not recursive: the files directly in the directory, none of drafts/.
@@ -2447,16 +2625,13 @@ def test_the_documents_phase_stops_on_a_run_that_wrote_no_report(documents_run):
 
 def _cpu_models_block():
     """The models phase's block for `embedding_mode: cpu`, the first Python block of its README section, filled in as the build fills it."""
-    readme = (REF / "README.md").read_text()
+    readme = _build_text()
     section = readme[readme.index("#### In the app and the jobs") :]
     code = section[section.index("```python\n") + len("```python\n") :]
     code = code[: code.index("```\n")]
     return code.replace(
         '"<slug>", "<SYSTEM_DIR>", "<ENV>"',
         '"sales", "Users/me/sales", "python-agent-pipeline"',
-    ).replace(
-        '"/opt/hopsworks-api/python/hopsworks/skills/data/hops-ontology/references/auto_ontology"',
-        repr(str(REF)),
     )
 
 
@@ -2476,6 +2651,7 @@ def cpu_models_phase(model_source, monkeypatch, tmp_path):
     monkeypatch.chdir(system_dir)
     project = mock.Mock()
     project.name = "p"
+    project.backing_name = "p000"
     project.get_job_api.return_value.get_job.return_value = None
     project.get_job_api.return_value.get_configuration.return_value = {
         "resourceConfig": {}
@@ -2519,7 +2695,7 @@ def test_the_cpu_models_phase_loads_the_registry_model_in_a_job_and_deploys_noth
     reach.assert_not_called()
     name, config = project.get_job_api.return_value.create_job.call_args.args
     assert name == "sales-embedding-dimension"
-    assert config["appPath"] == "/Projects/p/Users/me/sales/embedding_dimension.py"
+    assert config["appPath"] == "/Projects/p000/Users/me/sales/embedding_dimension.py"
     assert config["environmentName"] == "python-agent-pipeline"
     assert job.run.call_args.kwargs["args"] == "multilingual_e5_base 3"
     job.delete.assert_called_once()

@@ -182,7 +182,7 @@ def test_get_project_does_not_retry_another_refusal():
     for refusal in refusals:
         with (
             mock.patch.object(session.auth, "login", side_effect=refusal) as login,
-            pytest.raises(click.ClickException, match="Login failed"),
+            pytest.raises(click.ClickException, match="Could not log in"),
         ):
             session.get_project(ctx)
         assert login.call_count == 1

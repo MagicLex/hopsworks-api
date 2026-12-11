@@ -15,12 +15,14 @@
 #
 """Print, as one JSON line, the ontology app and the relate the environment running it ships.
 
-`{"version": ..., "commit": ..., "relate": ...}`: the installed `auto-ontology-server`'s version and the git commit pip recorded for it in `direct_url.json`, `null` for a package installed from a wheel; `"version": null, "commit": null` when it is not installed.
+`{"version": ..., "commit": ..., "embedding": ..., "relate": ...}`: the installed `auto-ontology-server`'s version and the git commit pip recorded for it in `direct_url.json`, `null` for a package installed from a wheel or an archive; `"version": null, "commit": null` when it is not installed.
+`embedding` is the image's `HOPS_ONTOLOGY_EMBEDDING`, `hopsable` in Hopsable's image, which installs the pinned commit from an archive and so records no commit; `null` when unset.
 `relate` is the version `relate --version` reports, `null` without a `relate` on the PATH.
 The ontology factory's env phase runs it as a Python job in `python-agent-pipeline`, since the environment's library list can lag an image pushed after it.
 """
 
 import json
+import os
 import re
 import subprocess
 from importlib import metadata
@@ -30,12 +32,17 @@ def installed() -> dict:
     try:
         found = metadata.distribution("auto-ontology-server")
     except metadata.PackageNotFoundError:
-        return {"version": None, "commit": None}
+        return {"version": None, "commit": None, "embedding": _embedding()}
     origin = json.loads(found.read_text("direct_url.json") or "{}")
     return {
         "version": found.version,
         "commit": (origin.get("vcs_info") or {}).get("commit_id"),
+        "embedding": _embedding(),
     }
+
+
+def _embedding():
+    return os.environ.get("HOPS_ONTOLOGY_EMBEDDING") or None
 
 
 def relate_cli() -> str | None:
