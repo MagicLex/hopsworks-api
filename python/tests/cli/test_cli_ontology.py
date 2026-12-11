@@ -67,6 +67,7 @@ def test_no_group_is_named_by_a_verb():
         "env",
         "export",
         "dashboard",
+        "draft",
     }
     groups = [
         " ".join(path)

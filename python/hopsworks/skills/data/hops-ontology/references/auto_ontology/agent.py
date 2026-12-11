@@ -20,10 +20,11 @@ The agent is an `AgentApp` of the Hopsworks agent SDK: it asks the system's app 
 """
 
 from auto_ontology.agent.app import build_app
+from hopsworks_common.constants import MODEL_REGISTRY
 
 
 # The system's directory, as the deployment mounts the project.
-SYSTEM = "/hopsfs/<SYSTEM_DIR>"
+SYSTEM = f"{MODEL_REGISTRY.HOPSFS_MOUNT_PREFIX}<SYSTEM_DIR>"
 
 agent_app = build_app(SYSTEM)
 

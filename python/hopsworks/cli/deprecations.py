@@ -44,6 +44,7 @@ RENAMED_COMMANDS: dict[tuple[str, ...], tuple[str, ...]] = {
     # Not a former name: without it, the old `schedule` default turns `list` into a job name.
     ("job", "schedule", "list"): ("job", "schedule", "info"),
     ("job", "describe"): ("job", "update"),
+    ("job", "executions"): ("job", "history"),
     ("alert", "get"): ("alert", "info"),
     ("alert", "receiver", "get"): ("alert", "receiver", "info"),
     ("alert", "fg"): ("fg", "alert"),
@@ -60,6 +61,7 @@ RENAMED_COMMANDS: dict[tuple[str, ...], tuple[str, ...]] = {
     ("trino", "sql"): ("trino", "query"),
     ("session", "new"): ("session", "start"),
     ("semantic", "show"): ("semantic", "info"),
+    ("ontology", "draft", "show"): ("ontology", "draft", "info"),
     ("semantic", "tag", "get"): ("semantic", "tag", "info"),
 }
 

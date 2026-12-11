@@ -397,7 +397,10 @@ class TestDataSourceApiInferMetadata:
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
             dsd.DataSourceData.from_response_json(
-                {"features": [{"name": n, "type": "string"} for n in names], "preview": []}
+                {
+                    "features": [{"name": n, "type": "string"} for n in names],
+                    "preview": [],
+                }
             )
 
         assert [str(w.message) for w in caught] == [

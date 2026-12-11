@@ -1,17 +1,58 @@
 # The ontology graph
 
 A system's ontology is a relate graph store: a lineage of checkpoints, each a closed relate store with an empty write-ahead log, and a history in the app's tables that accepts one of them at a time as the next generation.
-The app publishes each edit, and every job each of its steps, as a new `checkpoint-<id>` directory in `/hopsfs/<SYSTEM_DIR>/relate/graph/`.
+The app publishes each edit, and every job each of its steps, as a new `checkpoint-<id>` directory in `relate/graph/` of the system's directory.
 A checkpoint never reuses an earlier name and is never written again: a HopsFS mount keeps the file sizes of a path it has read, so a store rewritten under the same path would read back corrupt in a long-lived pod.
 That directory also holds uploads that were never accepted and the generations kept after the head, so its newest entry is not the graph: `hops ontology checkpoint <slug>` names the accepted checkpoint.
 It keeps the labels and relationship types of NVIDIA Auto-Ontology, whose store these tables were ported from, without its SQL statements, SQL attributes and predictive analyses, and adds `Metric` and `READS`, which mirror the system's semantic project.
+
+## Query the ontology graph
+
+The ontology is a [relate](https://github.com/relatedb/relate) graph store, queried with Cypher from any job, app, agent or terminal without the app.
+The app publishes each edit and every job each of its steps as a new checkpoint, and a history in the app's tables accepts one generation at a time.
+`relate/graph/` also holds uploads that were never accepted and older generations, so never take the newest directory there: `hops ontology checkpoint <slug>` names the accepted checkpoint.
+
+- **The owner** reads the accepted checkpoint itself, in the system's directory, the `owner reads` path; it holds everything, sample values and rules included.
+- **Every other member**, Observers included, reads the project's copy: the newest `checkpoint-<generation>-v<version>-<id>` in `Resources/ontology/<slug>/graph/` of the project, built from the accepted generation when a job ends and about 30 s after the app serves an edit, which leaves out what an Observer may not see.
+  Only complete copies carry that name, and the names sort by generation, so the last one listed is the newest; `<version>` is the version of the rules the copy was built under, and each build removes older copies, copies of other versions and those an earlier system of the slug left.
+  An Observer cannot mint the app's proxy token, so `hops ontology checkpoint <slug>` lists this directory with the Observer's own permissions and names the newest copy whose `publication.json` names it, its generation and the checkpoint it copies (`copy_path` in `--json`), without the owner's path or the head generation.
+
+In the app, **Settings > Cypher** runs one read-only statement at a time, for up to 10 seconds and 1,000 rows, on the same stores: the owner on the generation the app serves or on the project's copy, every other member on the project's copy.
+The `relate` CLI and the `relate-db` package are in `python-feature-pipeline`, `python-app-pipeline`, `python-agent-pipeline` and the terminal images; the terminals also carry relate's own skill for its CLI and Cypher dialect.
+
+```bash
+hops ontology checkpoint <slug>                                          # generation, publication time, and both paths
+G=$(hops ontology checkpoint <slug> --json | python -c "import json, sys; print(json.load(sys.stdin)['owner_path'])")
+# Every other member: G=$(ls -d /Projects/$HOPSWORKS_PROJECT_BACKING_NAME/Resources/ontology/<slug>/graph/checkpoint-* | tail -1)
+relate --read-only -d $G --json "MATCH (t:Table)-[:REPRESENTS]->(term:Term) RETURN t.name AS table, term.name AS term, term.synonyms AS synonyms"
+```
+
+```python
+import json
+import subprocess
+
+import relate
+
+graph = json.loads(subprocess.run(["hops", "ontology", "checkpoint", "<slug>", "--json"], capture_output=True, text=True, check=True).stdout)
+db = relate.connect(graph["owner_path"], read_only=True)  # loads the generation into memory once
+for row in db.execute("MATCH (m:Metric)-[:READS]->(t:Table) RETURN m.name AS metric, m.origin AS origin, t.name AS reads"):
+    print(row)
+db.close()
+```
+
+- **Always `--read-only` / `read_only=True`.** A writable open writes a log into the checkpoint, which then no longer matches its `publication.json`, and the app and the jobs refuse it; nothing written there is ever accepted.
+- **relate 1.5.0 refuses a checkpoint or a project copy that relate 1.4.0 wrote** until the app or a job has published the graph again; relate's message names a writable open as the repair, which is the open the bullet above forbids.
+  Run `hops ontology checkpoint` again once the app serves on relate 1.5.0.
+- **A read-only handle keeps the generation it loaded.** For a newer one, run `hops ontology checkpoint` again and open what it names; a checkpoint's directory is never reused, and an old one is deleted once it is past retention.
+- Each checkpoint has `publication.json` beside the store: its generation, publication time, graph model and counts.
+- The labels, properties and relationships, and more queries: the sections below.
 
 ## Which directory to read
 
 | Reader | Directory | Holds |
 | --- | --- | --- |
 | The owner | `owner reads` of `hops ontology checkpoint <slug>` | everything below, and what the project's copy leaves out |
-| Every other member, Observers included | the newest `checkpoint-<generation>-v<version>-<id>` in `/hopsfs/Resources/ontology/<slug>/graph/` (`members read`) | the labels, properties and relationship types below, and no relationship properties |
+| Every other member, Observers included | the newest `checkpoint-<generation>-v<version>-<id>` in `Resources/ontology/<slug>/graph/` of the project (`members read`) | the labels, properties and relationship types below, and no relationship properties |
 
 The project's copy is built from the accepted generation when a job ends and about 30 s after the app serves an edit, so for that long it can be the generation before.
 Its names sort by generation and only complete copies carry them, so the last one listed is the newest; `<version>` is the version of the rules the copy was built under, and each build removes older copies, copies of other versions and those an earlier system of the slug left.
