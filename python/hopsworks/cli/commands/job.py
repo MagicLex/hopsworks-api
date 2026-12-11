@@ -1176,6 +1176,12 @@ def _log_dir(path: str | None) -> str | None:
     "directories into the working directory.",
 )
 @click.option(
+    "--stderr",
+    "only_stderr",
+    is_flag=True,
+    help="Print only the stderr log to the terminal; with --stdout, both.",
+)
+@click.option(
     "--dir",
     "log_dir",
     type=click.Path(file_okay=False),
@@ -1186,7 +1192,7 @@ def _log_dir(path: str | None) -> str | None:
 @click.option(
     "--tail",
     type=int,
-    help="With --stdout, print only the last N lines of each stream.",
+    help="With --stdout or --stderr, print only the last N lines of each stream.",
 )
 @click.pass_context
 def job_logs(
@@ -1194,6 +1200,7 @@ def job_logs(
     name: str,
     execution_id: int | None,
     to_stdout: bool,
+    only_stderr: bool,
     log_dir: str | None,
     tail: int | None,
 ) -> None:
@@ -1201,8 +1208,8 @@ def job_logs(
 
     By default this downloads `stdout.log` / `stderr.log` into a
     `logs-job-<name>-exec-<id>_*` directory in the working directory, or in
-    `--dir`, and prints the paths. Pass `--stdout` to print the content to the terminal
-    instead, leaving no files behind.
+    `--dir`, and prints the paths. Pass `--stdout` to print both logs to the terminal
+    instead, leaving no files behind, or `--stderr` to print the stderr log alone.
 
     \f
     Args:
@@ -1210,8 +1217,9 @@ def job_logs(
         name: Job name.
         execution_id: Specific execution; latest if omitted.
         to_stdout: Print content to the terminal instead of downloading files.
+        only_stderr: Print only the stderr log, unless `to_stdout` is also set.
         log_dir: Directory to download into instead of the working directory.
-        tail: With `--stdout`, keep only the last N lines of each stream.
+        tail: With `--stdout` or `--stderr`, keep only the last N lines of each stream.
     """
     executions = _executions(_get_job(ctx, name))
     if not executions:
@@ -1223,7 +1231,7 @@ def job_logs(
             raise click.ClickException(f"Execution #{execution_id} not found.")
         target = matches[0]
 
-    if to_stdout:
+    if to_stdout or only_stderr:
         tmp = tempfile.mkdtemp(prefix="hops-joblogs-")
         try:
             stdout_path, stderr_path = target.download_logs(path=tmp)
@@ -1232,6 +1240,12 @@ def job_logs(
             raise click.ClickException(f"Could not read logs: {exc}") from exc
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
+        if not to_stdout:
+            if output.JSON_MODE:
+                output.print_json({"stderr": err})
+            else:
+                click.echo(err or "(empty)")
+            return
         if output.JSON_MODE:
             output.print_json({"stdout": out, "stderr": err})
             return
