@@ -82,6 +82,7 @@ def test_headless_login_uses_root_options_and_stdin(tmp_home, monkeypatch):
         api_key_value="fixture-key",
         project="reports",
         hostname_verification=True,
+        project_id=None,
     )
     assert "fixture-key" not in result.output
 
@@ -158,6 +159,7 @@ def make_connection(monkeypatch):
 def _project(name):
     project = mock.Mock()
     project.name = name
+    project.id = 22
     project.get_url.return_value = f"https://fixture.invalid/p/{name}"
     return project
 

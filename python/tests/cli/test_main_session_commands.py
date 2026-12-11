@@ -85,6 +85,7 @@ def test_version_falls_back_when_the_version_module_is_missing(monkeypatch):
 def test_login_options_on_the_subcommand_are_validated_and_saved(tmp_home, monkeypatch):
     project = mock.Mock()
     project.name = "reports"
+    project.id = 22
     verify = mock.Mock(return_value=project)
     monkeypatch.setattr(auth, "verify", verify)
     result = CliRunner().invoke(
@@ -98,6 +99,7 @@ def test_login_options_on_the_subcommand_are_validated_and_saved(tmp_home, monke
         api_key_value="k",
         project="reports",
         hostname_verification=True,
+        project_id=None,
     )
     assert "Connected to h.example:8080 as reports" in result.output
     saved = config.load()
@@ -144,6 +146,7 @@ def test_login_to_another_host_never_sends_the_saved_key(tmp_home, monkeypatch, 
     )
     project = mock.Mock()
     project.name = "reports"
+    project.id = 22
     verify = mock.Mock(return_value=project)
     monkeypatch.setattr(auth, "verify", verify)
 
@@ -155,13 +158,14 @@ def test_login_to_another_host_never_sends_the_saved_key(tmp_home, monkeypatch, 
         api_key_value="b-key",
         project=None,
         hostname_verification=False,
+        project_id=None,
     )
     saved = config.load()
     assert (saved.host, saved.api_key, saved.project, saved.project_id) == (
         "https://b.example",
         "b-key",
         "reports",
-        None,
+        22,
     )
 
 
@@ -181,6 +185,7 @@ def test_login_to_the_saved_host_uses_the_saved_key_whatever_the_environment_nam
     monkeypatch.setenv("HOPSWORKS_HOST", "https://b.example")
     project = mock.Mock()
     project.name = "sales"
+    project.id = 22
     verify = mock.Mock(return_value=project)
     monkeypatch.setattr(auth, "verify", verify)
 
@@ -192,6 +197,7 @@ def test_login_to_the_saved_host_uses_the_saved_key_whatever_the_environment_nam
         api_key_value="a-key",
         project=None,
         hostname_verification=False,
+        project_id=None,
     )
 
 
@@ -201,6 +207,7 @@ def test_login_through_another_port_never_sends_the_saved_key(tmp_home, monkeypa
     monkeypatch.setenv("HOPSWORKS_PORT", "444")
     project = mock.Mock()
     project.name = "sales"
+    project.id = 22
     verify = mock.Mock(return_value=project)
     monkeypatch.setattr(auth, "verify", verify)
 

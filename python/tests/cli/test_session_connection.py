@@ -59,6 +59,7 @@ def test_get_project_logs_in_once_with_the_resolved_config(logins):
             "host": "https://c.app.hopsworks.ai",
             "api_key_value": "AAA.BBB",
             "project": "demo",
+            "project_id": None,
             "internal": False,
             "hostname_verification": False,
         }

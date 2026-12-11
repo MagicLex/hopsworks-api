@@ -32,7 +32,15 @@ def project_list(ctx: click.Context) -> None:
         teams, key=lambda t: t.get("project", {}).get("name", "").lower()
     ):
         project = team.get("project", {})
-        active = "*" if project.get("name") == cfg.project else ""
+        active = (
+            "*"
+            if (
+                project.get("id") == cfg.project_id
+                if cfg.project_id
+                else project.get("name") == cfg.project
+            )
+            else ""
+        )
         rows.append(
             [
                 project.get("id", "?"),
@@ -51,18 +59,22 @@ def project_use(ctx: click.Context, name: str) -> None:
     """Switch the default project.
 
     Switch the default project to `name` and cache its identifiers.
+    A project name starts with a letter, so a numeric `name` is a project id.
+    Use it when several projects share a name.
 
     \f
     Args:
         ctx: Click context carrying the resolved `HopsConfig`.
-        name: Project name to activate.
+        name: Project name or id to activate.
     """
     cfg = _require_auth(ctx)
+    by_id = name.isdigit()
     try:
         project = auth.login(
             host=cfg.host or "",
             api_key_value=cfg.api_key,
-            project=name,
+            project=None if by_id else name,
+            project_id=int(name) if by_id else None,
             internal=cfg.internal,
             hostname_verification=cfg.hostname_verification,
         )
