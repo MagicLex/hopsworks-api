@@ -143,20 +143,23 @@ def test_only_the_project_itself_is_made_relative(path, relative):
 
 
 @pytest.mark.parametrize(
-    ("created", "shown"), [("Resources/new", "Resources/new"), (None, "Resources/x")]
+    ("exists", "shown"),
+    [(False, "Created Resources/x"), (True, "Resources/x already exists")],
 )
-def test_mkdir_reports_the_created_path(dataset_api, created, shown):
-    dataset_api.mkdir.return_value = created
+def test_mkdir_reports_the_created_path(dataset_api, exists, shown):
+    dataset_api.exists.side_effect = lambda path: exists or path == "Resources"
     result = CliRunner().invoke(cli, ["files", "mkdir", "Resources/x"])
     assert result.exit_code == 0, result.output
-    assert f"Created {shown}" in result.output
+    assert shown in result.output
+    assert dataset_api.mkdir.called is not exists
 
 
 def test_mkdir_reports_a_failure(dataset_api):
-    dataset_api.mkdir.side_effect = RuntimeError("exists")
+    dataset_api.exists.return_value = False
+    dataset_api.mkdir.side_effect = RuntimeError("quota")
     result = CliRunner().invoke(cli, ["files", "mkdir", "x"])
     assert result.exit_code == 1
-    assert "mkdir failed: exists" in result.output
+    assert "Could not create directory 'x': quota" in result.output
 
 
 @pytest.mark.parametrize(
