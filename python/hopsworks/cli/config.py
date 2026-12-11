@@ -48,6 +48,7 @@ _CLUSTER_FIELDS = (
     "project",
     "project_id",
     "feature_store_id",
+    "api_key_source",
 )
 
 
@@ -86,6 +87,7 @@ class HopsConfig:
     saved_hostname_verification: bool | None = None
     saved_host: str | None = None
     saved: dict[str, Any] = dataclasses.field(default_factory=dict)
+    api_key_source: str | None = None
 
     def use_host(self, host: str | None) -> None:
         """Point at ``host``, without the saved login's key, project and ids when the login is another cluster's.
@@ -345,7 +347,7 @@ def load(
         project_id = os.environ.get("HOPSWORKS_PROJECT_ID")
         if project_id and project_id.isdigit():
             cfg.project_id = int(project_id)
-        return _apply_overrides(
+        return apply_overrides(
             cfg, flag_host, flag_api_key, flag_project, flag_hostname_verification
         )
 
@@ -354,6 +356,8 @@ def load(
     if isinstance(file_data, dict):
         cfg.host = file_data.get("host") or None
         cfg.api_key = file_data.get("api_key") or None
+        if cfg.api_key:
+            cfg.api_key_source = f"{CONFIG_PATH} (profile {profile})"
         cfg.api_key_name = file_data.get("api_key_name") or None
         cfg.project = file_data.get("project") or None
         cfg.project_id = file_data.get("project_id")
@@ -378,29 +382,32 @@ def load(
         cfg.host = env_host
     if env_api_key:
         cfg.override("api_key", env_api_key)
+        cfg.override("api_key_source", "HOPSWORKS_API_KEY")
     if env_project:
         cfg.override("project", env_project)
     if env_project_id and env_project_id.isdigit():
         cfg.override("project_id", int(env_project_id))
 
-    cfg = _apply_overrides(
+    cfg = apply_overrides(
         cfg, flag_host, flag_api_key, flag_project, flag_hostname_verification
     )
     cfg.use_host(cfg.host)
     return cfg
 
 
-def _apply_overrides(
+def apply_overrides(
     cfg: HopsConfig,
     flag_host: str | None,
     flag_api_key: str | None,
     flag_project: str | None,
     flag_hostname_verification: bool | None = None,
 ) -> HopsConfig:
+    """Apply flag values over ``cfg``, which already holds the file and env values."""
     if flag_host:
         cfg.host = flag_host
     if flag_api_key:
         cfg.override("api_key", flag_api_key)
+        cfg.override("api_key_source", "--api-key")
     if flag_project:
         cfg.override("project", flag_project)
     # Hostname verification precedence: CLI flag > HOPSWORKS_HOSTNAME_VERIFICATION
