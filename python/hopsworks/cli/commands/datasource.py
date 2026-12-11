@@ -13,6 +13,7 @@ methods where available.
 from __future__ import annotations
 
 import copy
+import ipaddress
 import json
 import os
 import posixpath
@@ -533,17 +534,94 @@ def connector_create_s3(
     _create_connector(ctx, body)
 
 
-@connector_create.command("snowflake", help="Register a Snowflake connector.")
+_SNOWFLAKE_IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]*$")
+
+
+def _snowflake_setup_sql(
+    user: str,
+    database: str,
+    db_schema: str,
+    warehouse: str,
+    egress_ip: str,
+    public_key: str,
+) -> str:
+    """The script that makes the Snowflake user and role a generated key pair signs in as."""
+    return f"""-- Run in Snowsight as a role that can create roles, users and network policies.
+create role if not exists {user};
+grant usage on warehouse {warehouse} to role {user};
+grant usage on database {database} to role {user};
+grant usage on schema {database}.{db_schema} to role {user};
+grant select on all tables in schema {database}.{db_schema} to role {user};
+grant select on all views in schema {database}.{db_schema} to role {user};
+grant select on future tables in schema {database}.{db_schema} to role {user};
+grant select on future views in schema {database}.{db_schema} to role {user};
+create network policy if not exists {user} allowed_ip_list = ('{egress_ip}');
+create user if not exists {user} type = service rsa_public_key = '{public_key}' default_role = {user} default_warehouse = {warehouse} network_policy = {user};
+grant role {user} to user {user};
+"""
+
+
+def _generate_snowflake_key() -> tuple[str, str]:
+    """A fresh RSA 2048 pair: the PKCS8 PEM private key and the base64 body of the public key."""
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    private_pem = key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    ).decode()
+    public_pem = (
+        key.public_key()
+        .public_bytes(
+            serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+        )
+        .decode()
+    )
+    public_body = "".join(
+        line for line in public_pem.splitlines() if not line.startswith("-----")
+    )
+    return private_pem, public_body
+
+
+@connector_create.command(
+    "snowflake",
+    help="""Register a Snowflake connector.
+
+Give one way to authenticate: --password, --token (an OAuth token), --private-key
+or --private-key-file (a PKCS8 PEM key, with --passphrase when it is encrypted), or
+--generate-key. With none, the password is asked for on a terminal. --generate-key makes an RSA 2048 key pair, keeps the private key in
+the data source only (it is never written to disk or printed), and prints a Snowsight
+script that creates the Snowflake role, network policy and service user (all named
+after --user) holding the public key. Run that script as a Snowflake administrator.
+It needs --egress-ip, the address Snowflake sees the Hopsworks cluster connect from.""",
+)
 @click.argument("name")
 @click.option("--url", required=True, help="Snowflake account URL.")
 @click.option("--user", required=True, help="User name.")
-@_secret_option("snowflake", "--password", "Password (alternative to --private-key).")
+@_secret_option("snowflake", "--password", "Password.")
+@_secret_option("snowflake", "--token", "OAuth token.")
 @_secret_option(
     "snowflake",
     "--private-key",
     "PEM private key for key-pair authentication. Use --private-key - < key.p8 to keep the key out of the process list.",
 )
+@click.option(
+    "--private-key-file",
+    type=click.Path(dir_okay=False),
+    help="PEM file with a PKCS8 private key for key-pair authentication.",
+)
 @_secret_option("snowflake", "--passphrase", "Passphrase for an encrypted private key.")
+@click.option(
+    "--generate-key",
+    is_flag=True,
+    help="Generate an RSA key pair and print the Snowflake setup script for its public key.",
+)
+@click.option(
+    "--egress-ip",
+    help="IPv4 address of the cluster's egress, for the network policy of --generate-key.",
+)
 @click.option("--database", required=True, help="Database name.")
 @click.option("--schema", "db_schema", required=True, help="Schema name.")
 @click.option("--warehouse", required=True, help="Warehouse name.")
@@ -556,8 +634,12 @@ def connector_create_snowflake(
     url: str,
     user: str,
     password: str | None,
+    token: str | None,
     private_key: str | None,
+    private_key_file: str | None,
     passphrase: str | None,
+    generate_key: bool,
+    egress_ip: str | None,
     database: str,
     db_schema: str,
     warehouse: str,
@@ -573,22 +655,75 @@ def connector_create_snowflake(
         url: Snowflake account URL.
         user: User.
         password: Password for password authentication.
+        token: OAuth token.
         private_key: PEM key for key-pair authentication.
+        private_key_file: PEM file with a PKCS8 private key.
         passphrase: Optional passphrase for an encrypted key.
+        generate_key: Generate the key pair and print the Snowflake setup script.
+        egress_ip: Egress IPv4 address for the network policy of the setup script.
         database: Database.
         db_schema: Schema.
         warehouse: Warehouse.
         role: Optional role.
         description: Description.
     """
-    if password and private_key:
-        raise click.UsageError("Choose either --password or --private-key.")
-    if passphrase and not private_key:
-        raise click.UsageError("--passphrase requires --private-key.")
-    if not password and not private_key:
-        if output.no_input():
-            raise click.UsageError("Provide --password or --private-key.")
+    v = {
+        "password": password,
+        "token": token,
+        "private_key": private_key,
+        "private_key_file": private_key_file,
+        "generate_key": generate_key,
+        "passphrase": passphrase,
+        "egress_ip": egress_ip,
+    }
+    modes = (
+        "--password",
+        "--token",
+        "--private-key",
+        "--private-key-file",
+        "--generate-key",
+    )
+    given = sum(_given(v, f) for f in modes)
+    # With none given, the password is asked for on a terminal.
+    problem = (
+        _one_of(v, "snowflake", *modes)
+        if given > 1 or (given == 0 and output.no_input())
+        else None
+    )
+    if (
+        not problem
+        and _given(v, "--passphrase")
+        and not (_given(v, "--private-key") or _given(v, "--private-key-file"))
+    ):
+        problem = "--passphrase needs --private-key-file or --private-key."
+    if not problem and _given(v, "--egress-ip") and not generate_key:
+        problem = "--egress-ip needs --generate-key."
+    if not problem and generate_key and role:
+        problem = "--generate-key creates the role, named after --user, so it does not take --role."
+    if not problem and generate_key:
+        problem = _needs(v, "--generate-key", "--egress-ip")
+    if not problem and generate_key:
+        for flag, value in (
+            ("--user", user),
+            ("--database", database),
+            ("--schema", db_schema),
+            ("--warehouse", warehouse),
+        ):
+            if not _SNOWFLAKE_IDENTIFIER.fullmatch(value):
+                problem = f"{flag} must match [A-Za-z_][A-Za-z0-9_$]* to appear in the setup script."
+                break
+        else:
+            try:
+                ipaddress.IPv4Address(egress_ip)
+            except ValueError:
+                problem = "--egress-ip is not an IPv4 address."
+    if not problem and private_key_file:
+        problem = _pem_problem(private_key_file)
+    if problem:
+        raise click.UsageError(problem, ctx)
+    if given == 0:
         password = click.prompt("password", hide_input=True)
+
     body = {
         "type": "featurestoreSnowflakeConnectorDTO",
         "name": name,
@@ -600,15 +735,32 @@ def connector_create_snowflake(
         "warehouse": warehouse,
         "description": description,
     }
-    if private_key:
-        body["privateKey"] = private_key
+    if password:
+        body["password"] = password
+    if token:
+        body["token"] = token
+    if private_key or private_key_file:
+        body["privateKey"] = private_key or _file_text(private_key_file)
         if passphrase:
             body["passphrase"] = passphrase
-    else:
-        body["password"] = password
-    if role:
+    public_key = ""
+    if generate_key:
+        body["privateKey"], public_key = _generate_snowflake_key()
+        body["role"] = user
+    elif role:
         body["role"] = role
-    _create_connector(ctx, body)
+    stored = _create_connector(ctx, body)
+    if not generate_key:
+        return
+    sql = _snowflake_setup_sql(
+        user, database, db_schema, warehouse, egress_ip or "", public_key
+    )
+    if output.JSON_MODE:
+        output.print_json(
+            {"name": name, "id": (stored or {}).get("id"), "setup_sql": sql}
+        )
+    else:
+        click.echo(sql, nl=False)
 
 
 # region Connector specs
@@ -944,6 +1096,16 @@ def _check_bigquery(v: dict[str, Any]) -> str | None:
     )
 
 
+def _pem_problem(path: str) -> str | None:
+    first = next(
+        (line for line in _file_text(path).splitlines() if line.strip()),
+        "",
+    )
+    if not (first.startswith("-----BEGIN ") and first.endswith("PRIVATE KEY-----")):
+        return "--private-key-file is not a PEM private key (-----BEGIN ... PRIVATE KEY-----)."
+    return None
+
+
 def _check_sftp(v: dict[str, Any]) -> str | None:
     host = v.get("host") or ""
     # The same rule as the backend: a host is neither a URL nor user@host:port.
@@ -961,16 +1123,7 @@ def _check_sftp(v: dict[str, Any]) -> str | None:
     if _given(v, "--passphrase") and not _given(v, "--private-key-file"):
         return "--passphrase needs --private-key-file."
     if _given(v, "--private-key-file"):
-        first = next(
-            (
-                line
-                for line in _file_text(v["private_key_file"]).splitlines()
-                if line.strip()
-            ),
-            "",
-        )
-        if not (first.startswith("-----BEGIN ") and first.endswith("PRIVATE KEY-----")):
-            return "--private-key-file is not a PEM private key (-----BEGIN ... PRIVATE KEY-----)."
+        return _pem_problem(v["private_key_file"])
     return None
 
 
@@ -4372,7 +4525,7 @@ def _test_connector(ctx: click.Context, body: dict[str, Any]) -> None:
     )
 
 
-def _create_connector(ctx: click.Context, body: dict[str, Any]) -> None:
+def _create_connector(ctx: click.Context, body: dict[str, Any]) -> dict[str, Any]:
     fs = session.get_feature_store(ctx)
     _warn_closed_port(fs, body)
     from hopsworks_common import events
@@ -4404,6 +4557,7 @@ def _create_connector(ctx: click.Context, body: dict[str, Any]) -> None:
             "Upgrade Hopsworks to 5.3 or later before using --endpoint."
         )
     output.success("✓ Created connector %s", body["name"])
+    return stored or {}
 
 
 # region Google Drive and Google Analytics
