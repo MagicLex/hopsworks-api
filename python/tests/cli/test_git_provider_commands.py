@@ -129,7 +129,8 @@ def test_delete_json_reports_the_removal(registry):
     providers, _, deletes = registry
     providers.append(_provider("BitBucket", "jim", "bitbucket.org"))
     result = CliRunner().invoke(
-        cli, ["--json", "git", "provider", "delete", "--provider", "bitbucket"]
+        cli,
+        ["--json", "git", "provider", "delete", "--provider", "bitbucket", "--yes"],
     )
     assert result.exit_code == 0, result.output
     assert deletes == [("BitBucket", "bitbucket.org")]

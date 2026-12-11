@@ -812,7 +812,15 @@ def test_delete_assets_deletes_jobs_then_tables_and_keeps_the_system(
         monkeypatch,
         target,
         {},
-        ["delete-assets", "L", "--job", "g-churn-weekly", "--table", "fct_churn:1"],
+        [
+            "delete-assets",
+            "L",
+            "--yes",
+            "--job",
+            "g-churn-weekly",
+            "--table",
+            "fct_churn:1",
+        ],
     )
     assert done.exit_code == 0, done.output
     assert events == ["job g-churn-weekly", "fg fct_churn"]
@@ -834,7 +842,7 @@ def test_delete_assets_never_deletes_what_the_system_reads(
         monkeypatch,
         target,
         tags,
-        ["delete-assets", "L", "--job", "g-sales-daily", "--table", table],
+        ["delete-assets", "L", "--yes", "--job", "g-sales-daily", "--table", table],
     )
     assert done.exit_code != 0 and why in done.output
     # Refused before the job went too.
@@ -847,7 +855,7 @@ def test_an_ml_system_never_deletes_a_analytics_table(tmp_path, monkeypatch):
         monkeypatch,
         target,
         {"orders": {"analytics_table": '{"layer": "gold"}'}},
-        ["delete-assets", "L", "--table", "orders"],
+        ["delete-assets", "L", "--yes", "--table", "orders"],
     )
     assert done.exit_code != 0 and "gold" in done.output
     assert events == []
@@ -868,12 +876,15 @@ def test_an_ingestion_system_deletes_only_the_bronze_tables_it_loads(
     }
     target = _layer_dir(tmp_path, doc)
     done, events = _run(
-        monkeypatch, target, tags, ["delete-assets", "L", "--table", "orders"]
+        monkeypatch, target, tags, ["delete-assets", "L", "--yes", "--table", "orders"]
     )
     assert done.exit_code != 0 and "bronze" in done.output
     assert events == []
     done, events = _run(
-        monkeypatch, target, tags, ["delete-assets", "L", "--table", "shop_customers"]
+        monkeypatch,
+        target,
+        tags,
+        ["delete-assets", "L", "--yes", "--table", "shop_customers"],
     )
     assert done.exit_code == 0, done.output
     assert events == ["fg shop_customers"]
@@ -1110,7 +1121,10 @@ def test_gold_names_its_first_mart_after_the_layer_when_the_form_does_not(
 def test_delete_assets_refuses_a_job_that_is_not_this_systems(tmp_path, monkeypatch):
     target = _layer_dir(tmp_path, GOLD)
     done, events = _run(
-        monkeypatch, target, {}, ["delete-assets", "L", "--job", "nightly-export"]
+        monkeypatch,
+        target,
+        {},
+        ["delete-assets", "L", "--yes", "--job", "nightly-export"],
     )
     assert done.exit_code != 0 and "not in sales-gold's system.yaml" in done.output
     assert events == []
@@ -1126,7 +1140,10 @@ def test_delete_assets_refuses_what_another_system_names(tmp_path, monkeypatch):
         },
     )
     done, events = _run(
-        monkeypatch, target, {}, ["delete-assets", "L", "--job", "g-churn-weekly"]
+        monkeypatch,
+        target,
+        {},
+        ["delete-assets", "L", "--yes", "--job", "g-churn-weekly"],
     )
     assert done.exit_code != 0 and "named by the system fraud" in done.output
     assert events == []
@@ -1138,7 +1155,7 @@ def test_delete_assets_takes_a_job_carrying_the_slug(tmp_path, monkeypatch):
         monkeypatch,
         target,
         {},
-        ["delete-assets", "L", "--job", "sales-gold-backfill"],
+        ["delete-assets", "L", "--yes", "--job", "sales-gold-backfill"],
     )
     assert done.exit_code == 0, done.output
     assert events == ["job sales-gold-backfill"]
@@ -1146,7 +1163,7 @@ def test_delete_assets_takes_a_job_carrying_the_slug(tmp_path, monkeypatch):
 
 def test_delete_assets_needs_a_table_version_when_several_exist(tmp_path, monkeypatch):
     target = _layer_dir(tmp_path, GOLD)
-    argv = ["delete-assets", "L", "--table", "fct_churn"]
+    argv = ["delete-assets", "L", "--yes", "--table", "fct_churn"]
     one, events = _run(monkeypatch, target, {}, argv)
     assert one.exit_code == 0, one.output
     assert events == ["fg fct_churn"]
@@ -1172,7 +1189,14 @@ def test_partial_cleanup_respects_the_recorded_table_version(
 ):
     table = "customers_silver_sales"
     target = _layer_dir(tmp_path, doc)
-    args = ["delete-assets", "L", "--job", "customers-silver-refresh", "--table"]
+    args = [
+        "delete-assets",
+        "L",
+        "--yes",
+        "--job",
+        "customers-silver-refresh",
+        "--table",
+    ]
 
     refused, events = _run(
         monkeypatch, target, {}, [*args, f"{table}:2"], versions=(1, 2)
@@ -1192,7 +1216,7 @@ def test_partial_cleanup_accepts_a_legacy_unversioned_output(tmp_path, monkeypat
         monkeypatch,
         target,
         {},
-        ["delete-assets", "L", "--table", "orders"],
+        ["delete-assets", "L", "--yes", "--table", "orders"],
         versions=(3,),
     )
     assert done.exit_code == 0, done.output
@@ -1276,7 +1300,15 @@ def test_shared_only_gold_dimension_survives_full_and_partial_delete(
         monkeypatch,
         target,
         {},
-        ["delete-assets", "L", "--job", "sales-daily", "--table", "calendar:2"],
+        [
+            "delete-assets",
+            "L",
+            "--yes",
+            "--job",
+            "sales-daily",
+            "--table",
+            "calendar:2",
+        ],
     )
     assert partial.exit_code != 0
     assert "source" in partial.output
@@ -1456,7 +1488,13 @@ def test_semantic_outputs_protect_other_versions_and_source_layers(
             monkeypatch,
             target,
             {"customers_silver_orders": {"analytics_table": {"layer": layer}}},
-            ["delete-assets", "L", "--table", f"customers_silver_orders:{version}"],
+            [
+                "delete-assets",
+                "L",
+                "--yes",
+                "--table",
+                f"customers_silver_orders:{version}",
+            ],
         )
         assert result.exit_code != 0
         assert f"a {layer} table" in result.output
@@ -1649,7 +1687,10 @@ def test_partial_gold_cleanup_preserves_dimension_used_by_another_mart(
     }
     target = _layer_dir(tmp_path, doc)
     partial, events = _run(
-        monkeypatch, target, {}, ["delete-assets", "L", "--table", "dim_customer:2"]
+        monkeypatch,
+        target,
+        {},
+        ["delete-assets", "L", "--yes", "--table", "dim_customer:2"],
     )
     assert partial.exit_code != 0
     assert "a source" in partial.output
@@ -1709,3 +1750,32 @@ def test_a_semantic_project_the_layer_reused_is_kept(monkeypatch, capsys, record
     analytics.delete_assets(None, doc, [], [], whole_layer=True)
     project.get_semantic_layer_api.return_value._delete_by_id.assert_not_called()
     assert "kept semantic project sales_orders" in capsys.readouterr().err
+
+
+def test_delete_assets_asks_after_its_checks_and_names_what_it_deletes(
+    tmp_path, monkeypatch
+):
+    target = _layer_dir(tmp_path, GOLD)
+    argv = ["delete-assets", "L", "--job", "g-churn-weekly", "--table", "fct_churn:1"]
+    done, events = _run(monkeypatch, target, {}, argv)
+    assert done.exit_code == 1
+    assert "Deleting assets of L needs confirmation: pass --yes." in done.output
+    assert events == []
+
+    # A refusal comes before the confirmation.
+    done, events = _run(
+        monkeypatch, target, {}, ["delete-assets", "L", "--job", "nightly-export"]
+    )
+    assert "not in sales-gold's system.yaml" in done.output
+    assert "needs confirmation" not in done.output
+
+
+def test_delete_assets_with_nothing_left_does_not_ask(tmp_path, monkeypatch):
+    target = _layer_dir(tmp_path, GOLD)
+    done, events = _run(
+        monkeypatch, target, {}, ["delete-assets", "L", "--table", "fct_churn"], ()
+    )
+    assert done.exit_code == 0, done.output
+    assert "feature group fct_churn: gone" in done.output
+    assert "needs confirmation" not in done.output
+    assert events == []

@@ -191,7 +191,9 @@ def test_sdk_failures_are_clean_errors(view, args, method, message):
         (["--td-version", "3"], "v3", "delete_training_dataset"),
     ],
 )
-def test_td_delete_names_what_it_deletes_before_asking(view, args, target, deleted):
+def test_td_delete_names_what_it_deletes_before_asking(
+    view, tty, args, target, deleted
+):
     result = invoke("td", "delete", "view", "1", *args, input="y\n")
     assert result.exit_code == 0, result.output
     assert f"Delete training dataset {target} for view v1?" in result.output

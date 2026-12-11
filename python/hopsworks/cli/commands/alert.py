@@ -213,8 +213,8 @@ def alert_delete(ctx: click.Context, alert_id: int, yes: bool) -> None:
         raise click.ClickException(f"Could not get alert {alert_id}: {exc}") from exc
     if alert is None:
         raise click.ClickException(f"Alert {alert_id} not found.")
-    if not yes and not output.JSON_MODE:
-        click.confirm(f"Delete alert {alert_id}?", abort=True)
+    if not yes:
+        output.confirm(f"Delete alert {alert_id}?")
     try:
         aa.delete_alert(alert_id)
     except Exception as exc:  # noqa: BLE001

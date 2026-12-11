@@ -44,7 +44,7 @@ def _group(name: str, version: int):
 
 
 @pytest.fixture
-def cluster(tmp_path, monkeypatch, authed_config):
+def cluster(tmp_path, monkeypatch, authed_config, tty):
     """The project the interview lists, the commands it runs, and the registrations it makes.
 
     `hops` subcommands the interview runs are recorded and answered with `.returncode`; other subprocesses run.

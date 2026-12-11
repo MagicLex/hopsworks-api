@@ -1767,7 +1767,7 @@ def test_append_without_columns_is_a_usage_error(fg):
         ("--force", "those feature views are left in place but will no longer work."),
     ],
 )  # fmt: skip
-def test_delete_prompt_says_what_happens_to_feature_views(fg, flag, warning):
+def test_delete_prompt_says_what_happens_to_feature_views(fg, tty, flag, warning):
     result = invoke("fg", "delete", "txn", flag, input="y\n")
     assert result.exit_code == 0, result.output
     assert warning in " ".join(result.output.split())

@@ -264,8 +264,9 @@ def set_cmd(
     "--host",
     help="Provider host (default: the cluster's GitHub host for GitHub, else the provider's public host).",
 )
+@click.option("--yes", is_flag=True, help="Skip the confirmation prompt.")
 @click.pass_context
-def delete_cmd(ctx: click.Context, provider: str, host: str | None) -> None:
+def delete_cmd(ctx: click.Context, provider: str, host: str | None, yes: bool) -> None:
     """Remove a registered Git provider token.
 
     \f
@@ -273,12 +274,15 @@ def delete_cmd(ctx: click.Context, provider: str, host: str | None) -> None:
         ctx: Click context.
         provider: github, gitlab or bitbucket.
         host: Provider host, defaulting to the cluster's GitHub host for GitHub, else the provider's public host.
+        yes: Skip confirmation when True.
     """
     label = canonical_provider(provider)
     host = (host or cluster_host(label)).strip()
     session.get_project(ctx)
     if not find_provider(label, host):
         raise click.ClickException(f"No {label} token registered for {host}.")
+    if not yes:
+        output.confirm(f"Remove the {label} token for {host}?")
     git_provider_api.GitProviderApi()._delete_provider(label, host)
     if output.JSON_MODE:
         output.print_json({"provider": label, "host": host, "deleted": True})

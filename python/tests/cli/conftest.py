@@ -98,6 +98,12 @@ class Clock:
 
 
 @pytest.fixture
+def tty(monkeypatch):
+    """A terminal on stdin, so prompts are asked and the runner's input answers them."""
+    monkeypatch.setattr(output, "_stdin_tty", lambda: True)
+
+
+@pytest.fixture
 def clock():
     """Run every wait, the CLI's and the SDK's, on a fake clock: a 600 s timeout passes in no time."""
     fake = Clock()
@@ -155,52 +161,19 @@ def hopsfs():
         yield fake
 
 
+# The reason Kubernetes gave for a pod it could not place on the dev cluster.
+PENDING_REASON = (
+    "FailedScheduling: 0/6 nodes are available: 1 node(s) didn't match Pod's node "
+    "affinity/selector, 5 Insufficient memory. preemption: 0/6 nodes are available: "
+    "1 Preemption is not helpful for scheduling, 5 No preemption victims found for "
+    "incoming pod."
+)
+
+
 @pytest.fixture
 def unschedulable():
-    """A pod Kubernetes cannot place, as Hopsworks reports it in a KubeMonitorDTO."""
-    return {
-        "job": {
-            "lastCondition": None,
-            "events": [],
-            "pods": [
-                {
-                    "name": "etl-7-abcde",
-                    "status": "Pending",
-                    "ready": False,
-                    "lastCondition": {
-                        "type": "PodScheduled",
-                        "reason": "Unschedulable",
-                        "status": "False",
-                        "message": "0/5 nodes are available: 3 Insufficient memory.",
-                        "age": "40s",
-                    },
-                    "events": [
-                        {
-                            "type": "Warning",
-                            "reason": "FailedScheduling",
-                            "age": "2m",
-                            "from": "default-scheduler",
-                            "message": "0/5 nodes are available: 5 Insufficient cpu.",
-                        },
-                        {
-                            "type": "Warning",
-                            "reason": "FailedScheduling",
-                            "age": "35s",
-                            "from": "default-scheduler",
-                            "message": "0/5 nodes are available: 3 Insufficient memory.",
-                        },
-                        {
-                            "type": "Normal",
-                            "reason": "Scheduled",
-                            "age": "1s",
-                            "from": "default-scheduler",
-                            "message": "Successfully assigned",
-                        },
-                    ],
-                }
-            ],
-        }
-    }
+    """The KubeMonitorDTO of a job execution whose pod Kubernetes cannot place."""
+    return backend("execution_queued")["kubeMonitor"]
 
 
 @pytest.fixture

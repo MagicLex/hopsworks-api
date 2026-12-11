@@ -7,7 +7,6 @@ import os
 from unittest import mock
 
 import pytest
-from hopsworks.cli.commands import datasource as ds
 from hopsworks_common.core.dataset_api import DatasetApi
 from hsfs.storage_connector import SqlConnector
 
@@ -80,8 +79,7 @@ def test_a_data_source_without_member_credentials_is_refused(connector):
     assert "does not take member credentials" in result.output
 
 
-def test_a_missing_password_is_prompted_for_on_a_terminal(connector, monkeypatch):
-    monkeypatch.setattr(ds, "_interactive", lambda: True)
+def test_a_missing_password_is_prompted_for_on_a_terminal(connector, tty):
     result = _run("set", "oracle-sales", "--user", "SCOTT", input="tiger\n")
     assert result.exit_code == 0, result.output
     assert connector.set_credentials.call_args.kwargs["password"] == "tiger"
@@ -184,9 +182,9 @@ def test_show_json_prints_the_binding(connector):
     assert json.loads(result.stdout) == _BINDING
 
 
-@pytest.mark.parametrize("flag", ["--yes", "--json"])
-def test_delete_without_asking(connector, flag):
-    result = _run("delete", "oracle-sales", flag)
+@pytest.mark.parametrize("flags", [["--yes"], ["--json", "--yes"]])
+def test_delete_without_asking(connector, flags):
+    result = _run("delete", "oracle-sales", *flags)
     assert result.exit_code == 0, result.output
     connector.delete_credentials.assert_called_once_with()
 
