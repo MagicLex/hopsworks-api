@@ -80,8 +80,9 @@ look.md describes `app.css` and `chart-theme.js`. The copy's files are not read 
 write.
 
 Write in an order where every saved state runs, since the Preview reloads after each file and the
-user watches it: first the whole `static/index.html` (its head, title and description, the band
-with the app's title, the hero and every section with their headings and fixed text), then the
+user watches it: first the whole `static/index.html` (its head, title and description, the
+app's title, the lead view, and each other view as a tab with its panel or a page of its own,
+with their headings and fixed text), then the
 route in `server.js` (check it with `curl -s localhost:<port>/api/<route>` once the server runs),
 then `static/app.js` with the code that fills the page: markup alone asks for no route, code
 already loaded ignores markup it does not know, while code that looks up an element not written
@@ -206,11 +207,12 @@ page hold as they are. In a Python app:
 ## Look
 
 The UI is what the user sees of the whole system, so it has to look finished. Start from the
-skeleton's `static/app.css` and keep its tokens and components (the mode button, the display figure, the stage that
+skeleton's `static/app.css` and keep its tokens and components (the mode button, the display figure, the sheet that
 shows an output as an object, the stats row, charts, tables with score bars, status dots, underline tabs, the question box,
 loading and empty states); add to it rather than restyling. They are primitives, not a page frame: compose the layout
 from what this app does (hops-design "Layout: qualities, not a frame"), so a camera app, a document tool, a record viewer and a
-dashboard each get their own, with no fixed title band and no hero beside a stage by default. The first screen shows what the
+dashboard each get their own, with no fixed title band, no hero beside a stage and no tinted panel behind a card.
+An app with more than one view gives each a tab or a page of its own, the lead view first, never one long page. The first screen shows what the
 app is for at once, its lead visual fitted to its use; a space to fill takes a design element computed from the data, never
 a sentence. Every view shows a loading state, an empty state and an error in words, numbers are
 formatted (percentages, thousands separators, dates), and the layout works from a phone width up.

@@ -44,6 +44,11 @@ Every first screen meets these qualities:
 - **Always a lead visual, fitted to its use.** The output, the camera feed or the chart that
   answers the app's question, at full or partial width by what the app is for.
 - **It breathes.** Room around the lead visual; nothing packed to fit more.
+- **More than one view is split, never stacked.** An app with more to show than its lead view
+  (its history, a breakdown, the raw rows, a second task) gives each view a tab (`.tabs`) or a
+  page of its own (its own route): the first view holds the lead visual and what answers the
+  app's main question, the rest is one click away. The first screen never stacks every
+  section down one long page.
 - **It reads as crafted.** A product team's screen, not a demo (Concept).
 - **Controls sit where they act**, next to the thing they change, none for their own sake.
 - **Everything aligns (Contrast, Repetition, Alignment, Proximity).** Nothing is placed
@@ -108,7 +113,7 @@ records, an inspector, filters across charts) also follows
 | muted text | `#737373` | `#9a9fa6` | labels, metadata, units, timestamps |
 | accent | `#1eb182` | `#1eb182` | the one primary action, the selection, a positive state |
 | accent soft | `#e6f2ee` | `#12261f` | the background of a selected or positive item |
-| paper | `#ffffff` | `#1c2026` | an output shown as an object on its stage (`.sheet`, `.thumb`) |
+| paper | `#ffffff` | `#1c2026` | an output shown as an object on the page (`.sheet`, `.thumb`) |
 | paper border | `#e5e5e5` | `#2c3138` | hairlines on paper |
 | danger | `#e7000b` | `#ff6467` | errors and destructive actions only |
 | warn | `#e0a100` | `#e0a100` | the middle band of a score bar; never text |
@@ -120,11 +125,14 @@ records, an inspector, filters across charts) also follows
   mode button that overrides it, wherever the app's own layout puts it; the pick is stored and applied before the first paint.
   Every colour, space, radius and font is a token variable, never a literal, so one rule
   serves both modes and every theme. An output shown as an
-  object (a document page) is paper: white in light, one step above the stage in dark,
+  object (a document page) is paper: white in light, one step above the page in dark,
   never a light box on a dark page.
-- The stage is a plain tint with no texture. A texture behind other content (a grid, crosses, rules) is drawn in the
-  border token on its own ground, never a literal colour: a faint texture one step off
-  the ground in both modes (about 1.25:1), never a line that reads as content.
+- No panel on a fill of its own colour: the output object (`.sheet`, a chart, a card) sits on
+  the page's own ground, never inside a tinted panel (a box in a box). A photo ground
+  (`.stage.photo`) is the one exception. A texture behind other content (a grid, crosses,
+  rules) is drawn in the border token on its own ground, never a literal colour: a faint
+  texture one step off the ground in both modes (about 1.25:1), never a line that reads as
+  content.
 - Accent sparingly: one filled accent button per view, its primary action; every other
   button in that view is secondary, an upload, export or second step included. Also the
   current selection and a positive status. Everything else is neutral grey.
@@ -142,7 +150,7 @@ records, an inspector, filters across charts) also follows
 
 ### Surfaces and nesting
 - No shadow unless it means "floats above the page": a popover, a menu, a sticky
-  toolbar over scrolling content, and the one output object on its stage. Cards, panels
+  toolbar over scrolling content, and the one output object (`.sheet`). Cards, panels
   and buttons are flat.
 - A white page. Sections are grouped by spacing and at most a hairline between
   them, never a bordered card per section; a filter bar sits above what it
@@ -256,7 +264,10 @@ the research in [references/chart-research.md](references/chart-research.md).
 - **Zero.** Bars start at zero. A line may start elsewhere when its subtitle says so.
 - **Direct labels.** Every bar carries its value at its end; every line carries its name and
   last value at its right end. Labels stay at least 18px apart; when they would collide,
-  the less important one drops.
+  the less important one drops. Bars closer than 18px (a long list or a time series in
+  horizontal bars) and stacked segments carry no value labels (`hopsLabels: false`): the
+  `Numbers` table holds the values. Change over time is a line or vertical bars, never
+  horizontal bars.
 - **Legend.** Only with two colour classes or more, and in addition to direct labels:
   identity is never carried by colour alone.
 - **Colour by meaning.** Grey (`chart context`) for every context mark, a reference bar or
