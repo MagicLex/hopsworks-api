@@ -377,9 +377,9 @@ def test_deploying_a_job_again_keeps_what_the_caller_does_not_name(job_api):
 
 def test_deploying_over_a_job_of_another_type_starts_from_that_types_defaults(job_api):
     _python_defaults(job_api)
-    job_api.get_job.return_value = _deployed(
-        type="sparkJobConfiguration", description="the Spark one"
-    )
+    spark = _deployed(type="sparkJobConfiguration", description="the Spark one")
+    spark._job_type = "SPARK"
+    job_api.get_job.return_value = spark
     job_api.create_job.return_value = _job()
 
     result = _invoke("deploy", "ingest", "Resources/ingest.py")

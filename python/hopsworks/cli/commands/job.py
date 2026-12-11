@@ -284,12 +284,15 @@ def _job_config(
     environment: str | None,
     main_class: str | None,
     app_args: str | None,
+    base: dict | None = None,
 ) -> dict:
-    """The type's default configuration, with the job's application, environment, entry class and arguments."""
-    try:
-        config = api.get_configuration(job_type.upper())
-    except Exception as exc:  # noqa: BLE001
-        raise click.ClickException(f"Could not load default config: {exc}") from exc
+    """``base``, else the type's default configuration, with the job's application, environment, entry class and arguments."""
+    config = base
+    if config is None:
+        try:
+            config = api.get_configuration(job_type.upper())
+        except Exception as exc:  # noqa: BLE001
+            raise click.ClickException(f"Could not load default config: {exc}") from exc
     config["appPath"] = app_path
     if environment:
         config["environmentName"] = environment
@@ -404,6 +407,17 @@ def _resource_options(command: Any) -> Any:
 )
 @click.option("--description", help="Free-form description of the job.")
 @_resource_options
+@click.option(
+    "--resources",
+    default=None,
+    help=(
+        "Resources the job runs with, as JSON with the configuration fields to set, e.g. "
+        '\'{"resourceConfig": {"cores": 2, "memory": 8192}}\' or '
+        "'{\"spark.executor.memory\": 8192}'. Other fields keep the job's stored value, or the type's default for a new job. "
+        "Not combined with --cores, --memory or --gpus. "
+        "A start beyond the project's quota is refused."
+    ),
+)
 @click.pass_context
 def job_create(
     ctx: click.Context,
@@ -417,6 +431,7 @@ def job_create(
     cores: float | None,
     memory: int | None,
     gpus: int | None,
+    resources: str | None,
 ) -> None:
     """Create a job from a program on HopsFS.
 
@@ -436,7 +451,10 @@ def job_create(
         cores: CPU cores of a Python or Docker job.
         memory: Memory in MB of a Python or Docker job.
         gpus: GPUs of a Python or Docker job.
+        resources: JSON with the configuration fields to set on the job.
     """
+    job_resources = _parse_resources(resources)
+    _refuse_both_resource_forms(resources, cores, memory, gpus)
     project = session.get_project(ctx)
     api = project.get_job_api()
     config = _job_config(api, job_type, app_path, environment, main_class, app_args)
@@ -446,6 +464,7 @@ def job_create(
         config["description"] = description or before["description"]
     if before.get("llm"):
         config["llm"] = before["llm"]
+    _merge_resources(config, job_resources)
     try:
         with output.sdk_quiet():
             job = api.create_job(name=name, config=config)
@@ -519,6 +538,17 @@ def job_create(
     is_flag=True,
     help="Refuse when a job of that name exists, so a new job never replaces another one.",
 )
+@click.option(
+    "--resources",
+    default=None,
+    help=(
+        "Resources the job runs with, as JSON with the configuration fields to set, e.g. "
+        '\'{"resourceConfig": {"cores": 2, "memory": 8192}}\'. Other fields keep the '
+        "job's stored value, or the type's default for a new job. "
+        "Not combined with --cores, --memory or --gpus. "
+        "A start beyond the project's quota is refused."
+    ),
+)
 @click.pass_context
 def job_deploy(
     ctx: click.Context,
@@ -540,12 +570,13 @@ def job_deploy(
     gpus: int | None,
     start_timeout: int,
     new: bool,
+    resources: str | None,
 ) -> None:
     """Upload, configure, schedule and run a job in one step.
 
-    One-shot for what ``create``, ``schedule`` and ``run`` do separately, plus the local file upload.
-    ``SCRIPT`` is either a local file, which is uploaded to HopsFS, or an existing HopsFS path.
-    Deploying a job again, such as with a fixed script, keeps its resources, description and LLM gateway model unless they are given.
+    One-shot for what `create`, `schedule` and `run` do separately, plus the local file upload.
+    `SCRIPT` is either a local file, which is uploaded to HopsFS, or an existing HopsFS path.
+    A redeploy of a job of the same type keeps its stored configuration, including its resources, description and LLM gateway model, and changes only what is given.
 
     \f
     Args:
@@ -568,7 +599,10 @@ def job_deploy(
         gpus: GPUs of a Python or Docker job.
         start_timeout: With `wait`, seconds to wait for the execution to reach RUNNING.
         new: Refuse when a job of that name exists.
+        resources: JSON with the configuration fields to set on the job.
     """
+    job_resources = _parse_resources(resources)
+    _refuse_both_resource_forms(resources, cores, memory, gpus)
     project = session.get_project(ctx)
     api = project.get_job_api()
     if new:
@@ -586,16 +620,20 @@ def job_deploy(
                 "another name, or drop --new to update a job you made."
             )
 
-    config = _job_config(api, job_type, script, environment, main_class, app_args)
-    before = _job_as_deployed(api, name, config)
+    # A redeploy of a job of the same type starts from its stored configuration.
+    stored = _stored_config(api, name, job_type.upper())
+    config = _job_config(
+        api, job_type, script, environment, main_class, app_args, stored
+    )
+    before = stored or {}
     _size(config, before, cores, memory, gpus)
     if description or before.get("description"):
         config["description"] = description or before["description"]
     # The project default is what a job follows without a pick, so only another model is sent.
-    if llm is None and before.get("llm"):
-        config["llm"] = before["llm"]
-    elif llm is not None and llm["source"] != "DEFAULT":
-        config["llm"] = llm
+    if llm is not None:
+        config.pop("llm", None)
+        if llm["source"] != "DEFAULT":
+            config["llm"] = llm
 
     if os.path.isfile(script):
         dataset = project.get_dataset_api()
@@ -611,6 +649,8 @@ def job_deploy(
         output.success(
             "✓ Uploaded %s -> %s", os.path.basename(script), config["appPath"]
         )
+
+    _merge_resources(config, job_resources)
 
     try:
         with output.sdk_quiet():
@@ -1707,6 +1747,51 @@ def _last_lines(lines: list[str], tail: int | None) -> str:
     if tail is not None and tail >= 0:
         lines = lines[-tail:] if tail else []
     return "".join(lines)
+
+
+def _parse_resources(resources: str | None) -> dict | None:
+    if not resources:
+        return None
+    try:
+        parsed = json.loads(resources)
+    except ValueError as exc:
+        raise click.UsageError(f"--resources is not valid JSON: {exc}") from exc
+    if not isinstance(parsed, dict):
+        raise click.UsageError("--resources must be a JSON object.")
+    return parsed
+
+
+def _refuse_both_resource_forms(
+    resources: str | None, cores: float | None, memory: int | None, gpus: int | None
+) -> None:
+    """`--resources` and `--cores`, `--memory` or `--gpus` set the same fields: a command takes one form."""
+    if resources and any(value is not None for value in (cores, memory, gpus)):
+        raise click.UsageError(
+            "--resources cannot be combined with --cores, --memory or --gpus: "
+            "give the resources in one form."
+        )
+
+
+def _merge_resources(config: dict, resources: dict | None) -> None:
+    """Lay ``resources`` over ``config``: a nested object changes only the keys it names."""
+    for key, value in (resources or {}).items():
+        if isinstance(value, dict) and isinstance(config.get(key), dict):
+            _merge_resources(config[key], value)
+        else:
+            config[key] = value
+
+
+def _stored_config(api: Any, name: str, job_type: str) -> dict | None:
+    """The configuration of job ``name`` when it exists with ``job_type``, else None."""
+    try:
+        job = api.get_job(name)
+    except Exception as exc:  # noqa: BLE001
+        if getattr(getattr(exc, "response", None), "status_code", None) == 404:
+            return None
+        raise click.ClickException(f"Could not read job '{name}': {exc}") from exc
+    if job is None or str(getattr(job, "job_type", "")).upper() != job_type:
+        return None
+    return dict(job.config)
 
 
 def _get_job(ctx: click.Context, name: str) -> Any:

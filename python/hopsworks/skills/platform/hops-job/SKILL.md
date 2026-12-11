@@ -31,8 +31,9 @@ builds/reuses the container behind the scenes — no Dockerfile to write. One
 customized environment can back many jobs.
 
 `hops job deploy` is the one-shot: it uploads a local script, sets the Python
-environment, schedules, and runs — everything `create` + `schedule` + `run` do
-separately, plus the environment selection `create` cannot do.
+environment and resources, schedules, and runs: everything `create` + `schedule`
++ `run` do separately. A redeploy of a job of the same type keeps its stored
+configuration and changes only what the command gives.
 
 ```bash
 # Positional args are NAME then SCRIPT (a local script is uploaded for you).
@@ -58,22 +59,24 @@ job = api.create_job(name="feature-pipeline", config=config)
 job.run(await_termination=True)
 ```
 
-A Python or Docker job gets 1 core and 2048 MB unless the deploy sizes it.
-Size a job that embeds, trains or reads a large table when you deploy it; a
-later deploy that names no size, such as one with a fixed script, keeps the
-job's cores, memory and GPUs, and its description and LLM model:
+A Python or Docker job gets 1 core and 2048 MB, and a job of another type the
+cluster's default for its type, unless the deploy sizes it. Size a job that
+embeds, trains or reads a large table when you deploy it: `--cores`, `--memory`
+and `--gpus` for a Python or Docker job, or `--resources` for any job, as JSON
+with the configuration fields to set. A command takes one of the two forms. Fields
+not given keep their value, and a later deploy, such as one with a fixed script,
+keeps the job's configuration, its description and its LLM model. A start beyond
+the project's quota is refused (412).
 
 ```bash
 hops job deploy telco-churn-features feature_pipeline.py --env python-feature-pipeline --cores 4 --memory 8192
 ```
 
-`--gpus` asks for GPUs. A Spark job is sized by its `spark.*` settings, not by
-these options. From Python:
+A Spark job is sized by its `spark.*` settings, so give those with `--resources`:
 
-```python
-job = hopsworks.login().get_job_api().get_job("telco-churn-features")
-job.config["resourceConfig"]["memory"] = 4096      # MB; "cores" beside it
-job.save()
+```bash
+hops job deploy telco-churn-features features.py \
+  --resources '{"resourceConfig": {"cores": 2, "memory": 4096}}'
 ```
 
 To give one run more (a backfill, a retry after an out-of-memory kill) without
