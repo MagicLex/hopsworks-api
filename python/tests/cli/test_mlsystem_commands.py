@@ -27,6 +27,7 @@ ORIGIN = "https://github.com/o/r"
 def project(monkeypatch):
     project = mock.Mock(name="Project")
     project.name = "churndemo"
+    project.backing_name = "churndemo"
     project.get_model_serving.return_value.get_deployment.return_value = None
     # A delete's plan lists these for the system's name patterns.
     project.get_job_api.return_value.get_jobs.return_value = []
@@ -199,7 +200,7 @@ def test_register_refuses_a_slug_it_cannot_find(project, home, monkeypatch):
     monkeypatch.chdir(home)
     done = CliRunner().invoke(cli, ["factory", "system", "register", "nowhere"])
     assert done.exit_code == 1
-    assert "no system 'nowhere'" in done.output
+    assert "No system 'nowhere'" in done.output
 
 
 # endregion
