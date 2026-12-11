@@ -12,13 +12,13 @@ The system lives in this directory; its `system.yaml` holds the requirements the
   Renew it with `hops factory system lease renew {slug}` when each phase starts and at least hourly while you wait on a job; it lapses 4 hours after the last renewal and is then taken over.
   A renewal that exits 4 means the lease was lost: stop at once and write nothing more.
   Release it with `hops factory system lease release {slug}` when you finish, stop or fail.
-- Read `system.yaml` first. Resume from it: a phase whose `status` is `met` is done; start at the first one that is not.
+- Run `hops factory system plan {slug} --sync` first and start at its `next`. A phase marked done whose assets are gone is `stale` and is rebuilt; a phase whose inputs exist starts, whoever made them. The user may bring part of the system (a model, a feature view, feature groups): record it in the block of the phase that would have made it and set that phase `skipped` with a `reason` naming what they brought. Never ask which phase to start from, and never rebuild an asset that exists.
 - **Writing `system.yaml`**: never write it in place. Write the whole new file to `.system.yaml.edit-<n>` in this directory, then run `hops factory system write-doc {slug} --expected-sha256 <sha256sum of the system.yaml you read> --from .system.yaml.edit-<n>`.
   Exit 3 means it changed since you read it (the Hopsworks UI or a change request wrote it): read it again and redo your edit. Exit 2 means the new file is not valid YAML.
 - The phases, in order: {phases}.
-  When you start a phase, write `status: running` and `started` (UTC, ISO 8601) in its block; when it is done, `status: met` and `finished`.
+  When you start a phase, write `status: running` and `started` (UTC, ISO 8601) in its block; when it is done, `status: met` and `finished`, then run `hops factory system plan {slug} --sync`.
   A phase you cannot finish gets `status: unmet` and a `reason`; stop and say why.
-- Record what you create under `outputs` in `system.yaml`, as you create it, as a list of `{{kind, name}}` entries: `kind` is `job`, `feature_group`, `feature_view`, `model`, `deployment` (an agent deployment too), `app`, `dashboard` or `environment` (one cloned for this system), with `version` for a feature group and `id` for a Superset dashboard.
+- Record what you create (jobs, feature groups, feature views, models, deployments, apps, dashboards) in the block of the phase that made it (`model: {name, version}`, `feature_view`, `job`, `deployment`), which is how the plan knows the phase is done, and under `outputs` in `system.yaml`, as you create it, as a list of `{{kind, name}}` entries: `kind` is `job`, `feature_group`, `feature_view`, `model`, `deployment` (an agent deployment too), `app`, `dashboard` or `environment` (one cloned for this system), with `version` for a feature group and `id` for a Superset dashboard.
   `hops factory system delete <system> --assets` reads this list, so an asset left out of it stays behind when the system is deleted.
   Name each after `{slug}`, or put `{slug}` in its description: the delete keeps anything else as not this system's.
   A job takes its description as it is deployed: `hops job deploy ... --description '{slug}: <what it does>'`.
