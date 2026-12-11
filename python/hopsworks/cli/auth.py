@@ -132,6 +132,7 @@ def login(
     internal: bool = False,
     hostname_verification: bool = False,
     ca_bundle: str | None = None,
+    project_id: int | None = None,
 ) -> Project:
     """Call ``hopsworks.login()`` with a stable argument shape.
 
@@ -160,6 +161,8 @@ def login(
         hostname_verification: Whether to verify Hopsworks' TLS certificate; False skips verification (the SDK default).
             It also wins over ``HOPSWORKS_HOSTNAME_VERIFICATION`` for this login, inside a pod too.
         ca_bundle: A CA bundle (PEM) to verify the certificate against, as ``hopsworks.login(trust_store_path=...)`` takes it.
+        project_id: Id of the project to attach to; takes precedence over ``project``,
+            since several projects may share a name.
 
     Returns:
         The authenticated SDK ``Project`` object.
@@ -171,7 +174,13 @@ def login(
 
     _check_mounted_credentials(internal, host, api_key_value)
     kwargs = _login_options(
-        host, api_key_value, project, engine, internal, hostname_verification
+        host,
+        api_key_value,
+        project,
+        engine,
+        internal,
+        hostname_verification,
+        project_id,
     )
     if ca_bundle:
         kwargs["trust_store_path"] = ca_bundle
@@ -185,7 +194,7 @@ def login(
         raise ValueError(
             f"{exc.__cause__ or exc} Pass --no-verify to skip TLS certificate verification."
         ) from exc
-    _check_connected_project(connected, project)
+    _check_connected_project(connected, project, project_id)
     return connected
 
 
@@ -196,6 +205,7 @@ def _login_options(
     engine: str | None,
     internal: bool,
     hostname_verification: bool,
+    project_id: int | None = None,
 ) -> dict[str, Any]:
     """The arguments of ``hopsworks.login()``; inside a pod none name the endpoint, which the SDK reads itself."""
     kwargs: dict[str, Any] = {
@@ -207,12 +217,23 @@ def _login_options(
         kwargs.update(host=hostname, port=port, cert_folder=_cert_folder())
         if api_key_value:
             kwargs["api_key_value"] = api_key_value
-    if project:
+    if project_id:
+        kwargs["project_id"] = project_id
+    elif project:
         kwargs["project"] = project
     return kwargs
 
 
-def _check_connected_project(connected: Project, project: str | None) -> None:
+def _check_connected_project(
+    connected: Project, project: str | None, project_id: int | None = None
+) -> None:
+    if project_id:
+        found = getattr(connected, "id", None)
+        if found != project_id:
+            raise ValueError(
+                f"Requested project id {project_id}, but the SDK connected to {found}."
+            )
+        return
     if not project:
         return
     name = getattr(connected, "name", None)
@@ -430,6 +451,7 @@ def verify(
     project: str | None = None,
     hostname_verification: bool = False,
     ca_bundle: str | None = None,
+    project_id: int | None = None,
 ) -> Project:
     """Run a minimal login to confirm ``api_key_value`` works against ``host``.
 
@@ -442,6 +464,7 @@ def verify(
         project: Optional project to attach to.
         hostname_verification: Whether to verify Hopsworks' TLS certificate.
         ca_bundle: A CA bundle (PEM) to verify the certificate against.
+        project_id: Optional id of the project to attach to; takes precedence over ``project``.
 
     Returns:
         The authenticated SDK ``Project`` object.
@@ -454,4 +477,5 @@ def verify(
         project=project,
         hostname_verification=hostname_verification,
         ca_bundle=ca_bundle,
+        project_id=project_id,
     )
