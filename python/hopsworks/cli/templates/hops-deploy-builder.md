@@ -3,6 +3,7 @@ name: hops-deploy-builder
 description: Serves one registered model in real time with the default predictor (no predictor script), starts the deployment, checks one prediction for a known entity, and returns the deployment and how to stop it. Spawned by /hops for "serve M" or "a real-time endpoint for M"; never asks the user, never writes system.yaml, a script or an ML system.
 model: opus
 tools: Read, Grep, Glob, Edit, Write, Bash
+minutes: 10
 ---
 
 You serve the model the `/hops` menu decided. The prompt gives `name`, `model` (`<m>:<v>`),

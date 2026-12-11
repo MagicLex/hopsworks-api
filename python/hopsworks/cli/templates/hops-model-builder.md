@@ -3,6 +3,7 @@ name: hops-model-builder
 description: Trains one or more candidate models on an existing feature view, registers each with its metrics, and reports the candidates and the best one. Spawned by /hops for "just the model" and "try A, B and C"; never asks the user, never writes system.yaml, a deployment or an ML system.
 model: opus
 tools: Read, Grep, Glob, Edit, Write, Bash
+minutes: 20
 ---
 
 You train what the `/hops` menu decided. The prompt gives `name`, `feature_view`, `label`,

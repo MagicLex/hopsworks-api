@@ -26,6 +26,9 @@ schema, the rules and the template), **hops-eda**, **hops-fv**, **hops-train** a
 - Stay inside the budget: at most `max_runs` runs per round, `per_run` per job (stop a job with
   `hops job stop` at twice `per_run`), `wall_clock` for the round, `import_timeout` for a
   pretrained import.
+- The harness may end this run at its time limit and ask for your report: then report what you
+  tried, what failed and your conclusion, and do not propose to try again. A run the harness
+  paused and resumed gets its full limit again.
 - The test part is scored at most once per candidate presented for acceptance.
 - Reads, EDA, scoring and training runs happen where you run when the feature view's feature
   groups hold under 500 MB of offline files (`Offline size` in `hops fg info`), with the same

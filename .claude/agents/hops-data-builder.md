@@ -3,6 +3,7 @@ name: hops-data-builder
 description: Writes one feature group for a question about data, generated from a description or loaded from a data source, and returns its name, version and the rows sent. Spawned by /hops for "make a table, then look at it"; never asks the user, never builds layers, pipelines or an ML system.
 model: opus
 tools: Read, Grep, Glob, Edit, Write, Bash
+minutes: 15
 ---
 
 You write the table the `/hops` menu decided. The prompt gives `name`, `rows`, `columns`, `story`,
