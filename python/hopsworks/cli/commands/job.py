@@ -994,7 +994,10 @@ def job_wait(
 ) -> None:
     """Wait for an execution to end.
 
-    A failed execution prints the last lines of its logs and exits 1.
+    A failed execution prints the last lines of its logs and exits 1. Without
+    --execution, when the latest run has already ended, that run is reported and
+    the next scheduled run is named: this command does not wait for a schedule
+    to fire. A job that never ran exits 1.
 
     \f
     Args:
@@ -1004,20 +1007,46 @@ def job_wait(
         timeout: Seconds to wait; unbounded when omitted.
         start_timeout: Seconds to wait for the execution to reach RUNNING.
     """
+    from hopsworks_common import constants  # noqa: PLC0415 - SDK loaded on use
+
     job = _get_job(ctx, name)
     executions = _executions(job)
     if not executions:
-        raise click.ClickException(f"No executions for job '{name}'.")
+        raise click.ClickException(_no_run_in_progress(name, job, executions))
     target = executions[0]
     if execution_id is not None:
         matches = [e for e in executions if getattr(e, "id", None) == execution_id]
         if not matches:
             raise click.ClickException(f"Execution #{execution_id} not found.")
         target = matches[0]
+    elif getattr(target, "state", None) in constants.JOBS.FINAL_STATES:
+        # The latest run has ended: report it as it ended, and name the next fire instead of waiting for it.
+        output.info(_no_run_in_progress(name, job, executions))
     final = _await(job, name, target, timeout, start_timeout=start_timeout)
     _report_run(name, final, True)
     if output.JSON_MODE:
         output.print_json(_execution_to_dict(final))
+
+
+def _no_run_in_progress(name: str, job: Any, executions: list[Any]) -> str:
+    """Why a wait on the job's latest run ends at once: nothing runs, so a wait would hold the caller until a scheduled fire."""
+    last = (
+        f" (last run #{getattr(executions[0], 'id', '?')} {getattr(executions[0], 'state', '?')})"
+        if executions
+        else ""
+    )
+    schedule = getattr(job, "job_schedule", None)
+    nxt = getattr(schedule, "next_execution_date_time", None) if schedule else None
+    if schedule is not None and getattr(schedule, "enabled", True) and nxt is not None:
+        when = (
+            nxt.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+            if hasattr(nxt, "astimezone")
+            else str(nxt)
+        )
+        after = f"next scheduled run at {when}; read it after that with `hops job history {name}`."
+    else:
+        after = "it has no active schedule."
+    return f"No run of {name} is in progress{last}; {after}"
 
 
 @job_group.command("stop")

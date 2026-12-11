@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 import pytest
+import click
 from click.testing import CliRunner
 from hopsworks.cli import session, waits
 from hopsworks.cli.commands import job as job_cmd
@@ -933,3 +934,79 @@ def test_deploy_stops_when_the_job_cannot_be_read(monkeypatch):
     assert done.exit_code != 0
     assert "Could not read job 'train'" in done.output
     assert created == []
+
+
+def _ended_job(mock_project, schedule):
+    from hopsworks_common.job_schedule import JobSchedule
+
+    job = mock_project.get_job_api.return_value.get_job.return_value
+    job.name = "green-line-departure-history"
+    job.job_schedule = (
+        JobSchedule(
+            start_date_time=1796385600000,
+            cron_expression="0 */5 * ? * * *",
+            enabled=True,
+            next_execution_date_time=1796392800000,
+        )
+        if schedule
+        else None
+    )
+    ended = SimpleNamespace(id=41, state="FINISHED")
+    job.get_executions.return_value = [ended]
+    return job, ended
+
+
+def test_a_wait_on_an_ended_run_reports_it_and_names_the_next_fire(mock_project):
+    job, ended = _ended_job(mock_project, schedule=True)
+    ended.final_status = "SUCCEEDED"
+    with mock.patch.object(job_cmd, "_await", return_value=ended) as awaited:
+        result = CliRunner().invoke(
+            cli, ["job", "wait", "green-line-departure-history", "--timeout", "840"]
+        )
+    assert result.exit_code == 0, result.output
+    assert "Error" not in result.output
+    assert (
+        "No run of green-line-departure-history is in progress (last run #41 FINISHED); "
+        "next scheduled run at 2026-12-04 14:00 UTC" in result.output
+    )
+    assert "execution #41 SUCCEEDED" in result.output
+    awaited.assert_called_once()
+
+
+def test_a_wait_on_a_failed_ended_run_still_fails_and_names_the_next_fire(
+    mock_project,
+):
+    job, ended = _ended_job(mock_project, schedule=True)
+    ended.state = "FAILED"
+    with mock.patch.object(
+        job_cmd,
+        "_await",
+        side_effect=click.ClickException("green-line-departure-history failed: last log lines"),
+    ):
+        result = CliRunner().invoke(cli, ["job", "wait", "green-line-departure-history"])
+    assert result.exit_code == 1
+    assert "(last run #41 FAILED); next scheduled run at 2026-12-04 14:00 UTC" in result.output
+    assert "failed: last log lines" in result.output
+
+
+def test_a_wait_on_a_job_that_never_ran_says_so(mock_project):
+    job, _ = _ended_job(mock_project, schedule=False)
+    job.get_executions.return_value = []
+    result = CliRunner().invoke(cli, ["job", "wait", "green-line-departure-history"])
+    assert result.exit_code == 1
+    assert (
+        "No run of green-line-departure-history is in progress; it has no active schedule."
+        in result.output
+    )
+
+
+def test_a_wait_on_a_named_execution_still_reports_an_ended_run(mock_project):
+    job, ended = _ended_job(mock_project, schedule=True)
+    with mock.patch.object(job_cmd, "_await", return_value=ended) as awaited, mock.patch.object(
+        job_cmd, "_report_run"
+    ):
+        result = CliRunner().invoke(
+            cli, ["job", "wait", "green-line-departure-history", "--execution", "41"]
+        )
+    assert result.exit_code == 0, result.output
+    awaited.assert_called_once()
