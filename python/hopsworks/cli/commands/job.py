@@ -10,9 +10,11 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import random
 import re
 import shutil
 import tempfile
+import time
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
@@ -20,6 +22,7 @@ import click
 from hopsworks.cli import output, session, versions, waits
 from hopsworks.cli.commands.agent import _llm_pick
 from hopsworks.cli.commands.alert import job_alert_group
+from hopsworks.cli.commands.embed import _send
 from hopsworks.cli.commands.files import makedirs
 
 
@@ -689,12 +692,33 @@ def _run(
     verb: str,
     window: str = "",
     start_timeout: int = START_TIMEOUT,
+    resend: bool = True,
+    sleep: Any = time.sleep,
+    jitter: Any = random.random,
     **run_args: Any,
 ) -> Any:
-    """Run `job` once, report it, and on a failed wait print its log tails and exit non-zero."""
-    try:
+    """Run `job` once, report it, and on a failed wait print its log tails and exit non-zero.
+
+    A start the platform refuses with a short Retry-After (its class's start rate, a
+    lock) is sent again as `hops fg embed` does; `resend=False` leaves that to the caller.
+    """
+
+    def start() -> Any:
         with output.sdk_quiet():
-            execution = job.run(await_termination=False, **run_args)
+            return job.run(await_termination=False, **run_args)
+
+    try:
+        execution = (
+            _send(
+                start,
+                "job",
+                sleep=sleep,
+                jitter=jitter,
+                busy=f"The platform class of job '{name}' is starting jobs at its maximum rate",
+            )
+            if resend
+            else start()
+        )
     except Exception as exc:  # noqa: BLE001
         raise click.ClickException(f"Could not {verb} job '{name}': {exc}") from exc
     if execution is None:

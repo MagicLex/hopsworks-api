@@ -1011,3 +1011,93 @@ def test_a_wait_on_a_named_execution_still_reports_an_ended_run(mock_project):
         )
     assert result.exit_code == 0, result.output
     awaited.assert_called_once()
+
+
+def _refused(code: int, retry_after: str | None) -> RestAPIError:
+    import json
+
+    import requests
+
+    response = requests.Response()
+    response.status_code = 429
+    response.reason = "Too Many Requests"
+    if retry_after is not None:
+        response.headers["Retry-After"] = retry_after
+    response._content = json.dumps(
+        {
+            "errorCode": code,
+            "errorMsg": "Platform class parse is starting jobs at its maximum rate; job pptx_pages_parse was not started",
+        }
+    ).encode()
+    return RestAPIError("http://hopsworks/jobs/pptx_pages_parse/executions", response)
+
+
+def _answering(answers):
+    answers = iter(answers)
+
+    def run(await_termination, **kwargs):
+        answer = next(answers)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    return SimpleNamespace(name="pptx_pages_parse", run=run)
+
+
+def test_a_start_refused_at_the_platform_class_rate_waits_and_starts(monkeypatch):
+    # Prod 2026-12-04 (papercut 22): two 130111 refusals with Retry-After ended the
+    # agent's `hops job run`; the same start went through 80 s later.
+    monkeypatch.setattr(job_cmd, "_report_run", lambda *a, **k: None)
+    slept = []
+    job = _answering([_refused(130111, "2"), _refused(130111, "1"), "execution"])
+    assert (
+        job_cmd._run(
+            job,
+            "pptx_pages_parse",
+            False,
+            "run",
+            sleep=slept.append,
+            jitter=lambda: 0.5,
+        )
+        == "execution"
+    )
+    assert slept == [2.5, 1.5]
+
+
+@pytest.mark.parametrize("retry_after", ["31", None, "soon"])
+def test_a_start_refused_with_a_long_or_unreadable_retry_after_is_not_resent(
+    retry_after,
+):
+    slept = []
+    job = _answering([_refused(130111, retry_after)])
+    with pytest.raises(click.ClickException, match="maximum rate"):
+        job_cmd._run(job, "pptx_pages_parse", False, "run", sleep=slept.append)
+    assert slept == []
+
+
+def test_a_quota_busy_start_and_a_caller_that_resends_itself_are_not_resent():
+    slept = []
+    with pytest.raises(click.ClickException):
+        job_cmd._run(
+            _answering([_refused(150138, "5")]), "j", False, "run", sleep=slept.append
+        )
+    with pytest.raises(click.ClickException):
+        job_cmd._run(
+            _answering([_refused(130111, "5")]),
+            "j",
+            False,
+            "run",
+            resend=False,
+            sleep=slept.append,
+        )
+    assert slept == []
+
+
+def test_a_start_stops_resending_at_its_budget():
+    from hopsworks.cli.commands import embed
+
+    slept = []
+    job = _answering([_refused(130111, "1") for _ in range(embed.START_SENDS)])
+    with pytest.raises(click.ClickException, match="maximum rate"):
+        job_cmd._run(job, "j", False, "run", sleep=slept.append, jitter=lambda: 0)
+    assert slept == [1] * (embed.START_SENDS - 1)
