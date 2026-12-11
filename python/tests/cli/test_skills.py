@@ -251,3 +251,35 @@ def test_every_skill_file_and_playbook_is_read_whole():
     assert not over, (
         f"over {READ_WHOLE_BUDGET} characters, move detail into references/: {over}"
     )
+
+
+# A feature store schema is `<backing name>_featurestore` and the backing name can start with a
+# digit, so Trino reads it unquoted as a syntax error. Every SQL text names it in double quotes.
+UNQUOTED_STORE = re.compile(
+    r"""(?:\b(?:delta|hudi|hive|iceberg)|\})\.(?:
+        (?:<[^>]*>|\w*)_featurestore\b(?!\.db)
+        | \{(?:schema|store)\}
+        | <(?:feature_store|store)>
+    )""",
+    re.VERBOSE,
+)
+
+
+def test_no_skill_or_playbook_names_a_feature_store_in_sql_without_double_quotes():
+    templates = SKILLS_ROOT.parent / "cli" / "templates"
+    files = [
+        p
+        for p in [*SKILLS_ROOT.rglob("*"), *templates.glob("*.md")]
+        if p.is_file() and p.suffix in {".md", ".py", ".js", ".sql", ".yaml"}
+    ]
+    found = {
+        f"{p.relative_to(SKILLS_ROOT.parent)}:{n}"
+        for p in files
+        for n, line in enumerate(p.read_text("utf-8").splitlines(), 1)
+        # `hops trino tables|columns` quote each part of their argument themselves.
+        if UNQUOTED_STORE.search(line)
+        and not re.match(r"\s*hops trino (tables|columns) ", line)
+    }
+    assert not found, (
+        f'quote the schema, delta."<backing name>_featurestore".<table>: {found}'
+    )
