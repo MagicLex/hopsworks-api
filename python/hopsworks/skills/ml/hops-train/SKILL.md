@@ -296,6 +296,20 @@ first, with `--sweep <id>` and `--json`.
           sweep.detail.update(sweep_id=sweep_id, candidates=len(candidates), metric=metric, metric_goal=goal)
       ...  # the one split, then every fit and registration
   ```
+- **A grid per candidate.** Each candidate family tries a few settings of its main parameters: at
+  most 8 per family and 24 trials per sweep (12 for a family the user named alone). Every trial
+  fits on the one split and is scored on validation only; the best trial of each family is fitted
+  again and registered as that family's run, scored on test once. The trials are recorded in that
+  run's `run.json`, so the registry holds one version per family and every trial still shows.
+  Workers: the CPU limit less one core (the Hopsable Preview and the shell run beside it), and no
+  more than the memory limit holds at three times the training frame each, at least one. Both
+  limits come from the process's cgroup (`cpu.max`, `memory.max`, the lowest up its path; the
+  `cpu.cfs_*` and `memory.limit_in_bytes` files on a cgroup v1 node), never
+  from `os.cpu_count()` alone: a container sees the node's CPUs. Each trial runs with `n_jobs=1`.
+  The sweep has one budget: trials still running at 8 minutes are stopped, refits still running at
+  10 minutes are stopped, so the scoring and the registrations end inside a 15-minute command.
+  Print the worker count. The code: `hops skills info hops-train references/grid.md`, copied
+  whole.
 - **Each run registers** its metrics (`val_<metric>`, `test_<metric>`), a one-line `description=`
   (candidate and its main params), and a `run.json` written into the model directory before
   `save()`. `params` is flat, one scalar per key (they become table columns); times are ISO 8601
@@ -329,8 +343,12 @@ first, with `--sweep <id>` and `--json`.
 
   A multiclass label whose largest class holds over 40% of the rows selects on `val_macro_f1`;
   otherwise on the metric asked for.
-- **Done** when `hops model runs <name> --sweep <id>` shows one row per finished candidate, all
-  with the same version under TD.
+- **Done** when all three pass, each run alone, after the last registration: `hops model info
+  <name>` names the feature view and a training dataset version (a model on a view); `hops model
+  runs <name> --sweep <id>` shows one row per family with a finished trial, all with the same
+  version under TD; and in that table each row's TRIALS (finished/total, from the trials in its
+  own `run.json`) shows at least two finished for a family that had a grid. A check that fails is
+  reported as failed, never as done.
 - **Report** the `hops model runs` table. When the best run's accuracy is within 2 points of the
   baseline, say so plainly, naming the class: "No better than always guessing `delivered`: these
   features carry no signal for `status`." Then the next step: class weights, another target, or
@@ -341,7 +359,7 @@ first, with `--sweep <id>` and `--json`.
 
 A notebook is where the code runs; this skill is the contract. Training, a sweep or a model built
 in notebook cells (`hops notebook run`, **hops-notebook**) follows sections 3 and 4 and "Runs and
-sweeps" as a job would: the sweep in one `events.tracked("experiment", ...)`, each candidate a run
+sweeps" as a job would, its grid included: the sweep in one `events.tracked("experiment", ...)`, each candidate a run
 with its metrics, `description=`, `run.json` and the charts in `images/`, and the chosen model
 registered. In a kernel, leave the matplotlib backend as it is (no `matplotlib.use("Agg")`, which
 blanks every later chart of the notebook) and close each chart after saving it. Data the

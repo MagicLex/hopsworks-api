@@ -113,8 +113,9 @@ def model_runs(
     """List the runs of model NAME, its versions, best first.
 
     Each version is one run. Its run.json (written next to the model files at
-    registration) gives the run and sweep ids, the candidate and its params; a
-    version without one shows its metrics and description only.
+    registration) gives the run and sweep ids, the candidate and its params, and
+    the trials of its parameter grid (TRIALS: finished/total); a version without
+    one shows its metrics and description only.
 
     \f
     Args:
@@ -157,6 +158,7 @@ def model_runs(
             "PARAMS",
             metric or "METRICS",
             "BASELINE",
+            "TRIALS",
             "TD",
             "CREATED",
         ],
@@ -171,6 +173,7 @@ def model_runs(
                 if metric
                 else _short_metrics(r["metrics"]),
                 _baseline(r),
+                _trials(r),
                 r.get("training_dataset_version") or "-",
                 _ts_label(r.get("created")),
             ]
@@ -214,6 +217,17 @@ def _runs(project: Any, models: list[Any]) -> list[dict[str, Any]]:
 
     with ThreadPoolExecutor(max_workers=8) as pool:
         return list(pool.map(record, models))
+
+
+def _trials(run: dict[str, Any]) -> str:
+    """`finished/total` of the trials in a run's run.json (hops-train, "A grid per candidate"); `-` without."""
+    trials = run.get("trials")
+    if not isinstance(trials, list) or not trials:
+        return "-"
+    finished = sum(
+        1 for t in trials if isinstance(t, dict) and t.get("status") == "finished"
+    )
+    return f"{finished}/{len(trials)}"
 
 
 def _baseline(run: dict[str, Any]) -> Any:
