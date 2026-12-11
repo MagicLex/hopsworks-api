@@ -238,6 +238,10 @@ def _predict(project: str, deployment: str, body: dict, deadline_s: float) -> di
     deadline = start + deadline_s
     attempt = 0
     last = "no attempt"
+
+    def spent() -> str:
+        return f"{time.monotonic() - start:.1f} s, {attempt + 1} attempt{'s' if attempt else ''}"
+
     while True:
         left = deadline - time.monotonic()
         if left <= 0:
@@ -255,20 +259,23 @@ def _predict(project: str, deployment: str, body: dict, deadline_s: float) -> di
                 _routes.pop((project, deployment), None)
             if status != 429:
                 raise EmbedError(
-                    f"Embedding deployment {deployment!r} answered HTTP {status}: not retried."
+                    f"Embedding deployment {deployment!r} answered HTTP {status} after {spent()}: "
+                    f"{_answer_text(response)}. Not retried."
                 ) from exc
             last = "HTTP 429"
             wait = _retry_after(response)
         except requests.exceptions.ConnectionError as exc:
             if not _never_sent(exc):
                 raise EmbedError(
-                    f"Embedding deployment {deployment!r} dropped the connection after the request went out: not retried."
+                    f"Embedding deployment {deployment!r} dropped the connection after the request went out "
+                    f"({type(exc).__name__}, after {spent()}): not retried."
                 ) from exc
             last = f"connection error ({type(exc).__name__})"
         # A read timeout, or an error answer at or past the deadline.
         except requests.exceptions.Timeout as exc:
             raise EmbedError(
-                f"Embedding deployment {deployment!r} did not answer within the deadline of {deadline_s:g} s."
+                f"Embedding deployment {deployment!r} did not answer within the deadline of {deadline_s:g} s "
+                f"({type(exc).__name__}, after {spent()})."
             ) from exc
         pause = max(wait, min(BACKOFF_MAX_S, BACKOFF_FIRST_S * 2**attempt))
         pause += random.uniform(0, JITTER * pause)
@@ -278,6 +285,46 @@ def _predict(project: str, deployment: str, body: dict, deadline_s: float) -> di
                 f"Embedding deployment {deployment!r} stayed unavailable for {deadline_s:g} s: last {last}."
             )
         time.sleep(pause)
+
+
+#: Characters of a refusal's own text kept in an EmbedError.
+ANSWER_TEXT_MAX = 300
+
+
+def _answer_text(response) -> str:
+    """The refusal's own words: the predictor names its upstream ("lex-embed did not answer: ...")."""
+    if response is None:
+        return "no answer body"
+    try:
+        doc = response.json()
+    except ValueError:
+        doc = None
+    text = ""
+    if isinstance(doc, dict):
+        words = [_words(doc.get(key)) for key in ("detail", "errorMsg", "usrMsg", "message", "error")]
+        # Hopsworks wraps a predictor's refusal as 500 250007: errorMsg is generic, usrMsg holds the predictor's body.
+        text = ": ".join(dict.fromkeys(w for w in words if w))
+    if not text and doc is None:
+        text = (getattr(response, "text", "") or "").strip()
+    text = " ".join(text.split())
+    if not text:
+        return "no answer body"
+    return text if len(text) <= ANSWER_TEXT_MAX else text[: ANSWER_TEXT_MAX - 3] + "..."
+
+
+def _words(value) -> str:
+    """A refusal field's text; a field that is itself a JSON body gives its own detail or message."""
+    if not isinstance(value, str) or not value.strip():
+        return ""
+    try:
+        inner = json.loads(value)
+    except ValueError:
+        return value.strip()
+    if isinstance(inner, dict):
+        for key in ("detail", "message", "error"):
+            if isinstance(inner.get(key), str) and inner[key].strip():
+                return inner[key].strip()
+    return value.strip()
 
 
 def _retry_after(response) -> float:
