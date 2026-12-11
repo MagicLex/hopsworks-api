@@ -22,8 +22,9 @@ app is changed they are replaced with the skeleton's current copy. A worked app 
   custom interaction is a Superset dashboard (hops-superset), not an app. Streamlit only
   when the user names it.
 - **Look.** The skeleton's `app.css` carries the Hopsworks tokens; extend it,
-  following [hops-design](../../hops-design/SKILL.md) (flat surfaces, records in
-  tables or lists, stats in one row, no shadows, light theme only).
+  following [hops-design](../../hops-design/SKILL.md) (a first screen that shows the best
+  result large, the output as an object, records in tables or lists, two colour modes,
+  a small motion on every click, no text for its own sake).
 - **Starting is not an error.** Every route reaches Hopsworks through `project()` (one locked
   login with retries, never reset) and `deployment()`; a read that fails is a 503 from
   `unavailable()` with words for the user, and the exception goes to the log only. The page

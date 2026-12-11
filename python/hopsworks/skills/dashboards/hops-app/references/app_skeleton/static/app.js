@@ -68,3 +68,26 @@ document.addEventListener("keydown", (event) => {
   tabs[to].focus();
   tabs[to].click();
 });
+
+// Colour mode (look.md, Modes): the system's choice until the band's mode button is clicked;
+// the pick is kept in localStorage and applied by index.html before the first paint.
+const root = document.documentElement;
+const isDark = () => (root.dataset.theme ? root.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches);
+function paintMode() {
+  const button = document.getElementById("mode");
+  if (button) button.textContent = isDark() ? "Light" : "Dark";
+  window.hopsChart?.theme(isDark());
+}
+document.addEventListener("click", (event) => {
+  if (!event.target.closest?.("#mode")) return;
+  root.dataset.theme = isDark() ? "light" : "dark";
+  try { localStorage.setItem("hops-theme", root.dataset.theme); } catch {}
+  paintMode();
+});
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", paintMode);
+paintMode();
+
+// Motion answers an action, never a load: app.css animates only under .acted.
+for (const type of ["pointerdown", "keydown"]) {
+  addEventListener(type, () => root.classList.add("acted"), { once: true });
+}

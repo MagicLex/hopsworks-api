@@ -135,9 +135,10 @@ Keep the skeleton's pattern:
 ## Look
 
 The UI is what the user sees of the whole system, so it has to look finished. Start from the
-skeleton's `static/app.css` and keep its tokens and components (the header band, the stats row,
+skeleton's `static/app.css` and keep its tokens and components (the header band with its mode button, the hero with its
+display figure and the stage that shows the output as an object, the stats row,
 charts, tables with score bars, status dots, underline tabs, the question box, loading and empty states); add to it rather than
-restyling. The page's header is the band of the skeleton's `app.css` (`<header class="band">`, as in the example), with the title and the controls in it, never a header of its own. Every view shows a loading state, an empty state and an error in words, numbers are
+restyling. The first screen is the hero: the app's best result large, beside its output as an object; a space to fill takes a design element computed from the data, never a sentence. The page's header is the band of the skeleton's `app.css` (`<header class="band">`, as in the example), with the title and the controls in it, never a header of its own. Every view shows a loading state, an empty state and an error in words, numbers are
 formatted (percentages, thousands separators, dates), and the layout works from a phone width up.
 Nothing moves when the user interacts: a list or panel that reloads keeps its current content,
 dimmed with `aria-busy`, until the new content replaces it (placeholders only on the first load),
@@ -145,7 +146,8 @@ and the page reserves the scrollbar gutter, so a filter or a selection never mak
 Every URL the page's JavaScript fetches is relative (`getJSON("api/top")`), never `/api/...` or
 the app's full URL: under the proxy mount an absolute path reaches Hopsworks, which answers with
 its own HTML page, not the app. No CDN and no build step: fonts are the design system's stack,
-and every chart is Chart.js with the skeleton's `static/chart-theme.js`, never hand-drawn SVG. Follow **hops-design**: a white page,
+and every chart is Chart.js with the skeleton's `static/chart-theme.js`, never hand-drawn SVG. Follow **hops-design**: appeal first, then function, then detail; both colour modes through the
+token variables, never a literal colour; a small motion on every click and none on a load;
 sections grouped by spacing and hairlines with no box per section, stats that fit their cell.
 Colours and fonts come from the tokens in `app.css` (`var(--accent)`, `var(--muted)`, ...), never a
 new value: the look pass flags a colour or a font outside the design system. Text says what is:

@@ -7,40 +7,65 @@ description: "The Hopsworks look and the layout rules for every visual an agent 
 
 ## Concept
 An app or dashboard built on Hopsworks opens inside the Hopsworks UI, often in a
-narrow panel beside a chat. It should read as part of the platform: light, flat,
-quiet, with the green accent where it means something. The page shows the data
-and the actions on it; it does not explain itself.
+narrow panel beside a chat. It reads as part of the platform, and it has to make the
+user want to use it: a page that is only clean looks unfinished. The page shows its
+best result first, then the data and the actions on it; it does not explain itself.
+
+Decide in this order, and let the earlier win a conflict:
+
+1. **Appeal.** The first screen is composed and shows the app's best result large.
+2. **Function.** Every action and list is obvious and one step away.
+3. **Capability.** Detail (ids, hashes, raw values, logs) is present and visually quiet.
 
 ## Key facts / rules
 
+### The first screen
+- A hero opens the page: the headline result as a display figure (one number or one
+  short phrase, three to five times the body size) beside the app's output shown as an
+  object. The skeleton's `.hero`, `.display`, `.stage` and `.sheet` (hops-app
+  `references/look.md`).
+- The output is an object, not a description of one: the invoice as a page, the
+  prediction as a card, the answer as a message, drawn on a tinted stage. It is the
+  visual centre of the first screen.
+- A space that needs filling takes a design element computed from the data (a split
+  bar, a share bar, chips with initials, small thumbnails of the other objects, a
+  chart), never a sentence.
+- The title names the app once. One line under it at most, eight words or fewer.
+
 ### Tokens (hopsworks-front)
 
-| Token | Value | Use |
-|---|---|---|
-| background | `#ffffff` | the page and every surface |
-| muted | `#f7f7f7` | a tinted region, an input, a hovered row |
-| border | `#e5e5e5` | hairlines: dividers, table rules, inputs |
-| text | `#252525` | body and headings |
-| muted text | `#737373` | labels, metadata, units, timestamps |
-| accent | `#1eb182` | the one primary action, the selection, a positive state |
-| accent soft | `#e6f2ee` | the background of a selected or positive item |
-| danger | `#e7000b` | errors and destructive actions only |
-| warn | `#e0a100` | the middle band of a score bar; never text |
-| radius | `10px` (controls `8px`) | a child's radius is at most its parent's |
-| font | `Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif` | everything |
-| mono | `"IBM Plex Mono", ui-monospace, monospace` | code, ids, paths, SQL |
+| Token | Light | Dark | Use |
+|---|---|---|---|
+| background | `#ffffff` | `#0b0d10` | the page and every surface |
+| muted | `#f7f7f7` | `#14171b` | a tinted region, an input, a hovered row |
+| border | `#e5e5e5` | `#262a30` | hairlines: dividers, table rules, inputs |
+| text | `#252525` | `#ececec` | body and headings |
+| muted text | `#737373` | `#9a9fa6` | labels, metadata, units, timestamps |
+| accent | `#1eb182` | `#1eb182` | the one primary action, the selection, a positive state |
+| accent soft | `#e6f2ee` | `#12261f` | the background of a selected or positive item |
+| danger | `#e7000b` | `#ff6467` | errors and destructive actions only |
+| warn | `#e0a100` | `#e0a100` | the middle band of a score bar; never text |
+| radius | `10px` (controls `8px`) | | a child's radius is at most its parent's |
+| font | `Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif` | | everything |
+| mono | `"IBM Plex Mono", ui-monospace, monospace` | | code, ids, paths, SQL |
 
-- Light theme only: the app renders inside the light Hopsworks UI. No dark mode, no
-  `prefers-color-scheme` switch.
+- Two modes, always: the page follows the system's `prefers-color-scheme` and carries a
+  mode button that overrides it; the pick is stored and applied before the first paint.
+  Every colour is a token variable, so one rule serves both modes. An output shown as an
+  object (a document page) keeps its paper colours in both.
 - Accent sparingly: one primary button per view, the current selection, a positive
   status. Everything else is neutral grey.
+- No accent line on one edge of a rounded box (a coloured top, left or bottom border on a
+  tile or card). Identity is a small swatch beside the label; emphasis is a full tint or
+  a full outline.
 - Tabs are text on a hairline with the selected tab underlined in the accent, never filled buttons; a question box is a full-width `textarea` with its button in one border. Copy `.tabs` and `form.ask` from the skeleton (hops-app `references/look.md`).
 - A `select` drops the native arrow (`appearance: none`) and draws its own muted chevron with extra right padding; copy the `select` rule from the skeleton's `app.css` so the arrow never sits against the border.
-- No gradients, no banners, no emoji in titles or labels, no logo badge.
+- No colour gradients, no emoji in titles or labels, no logo badge.
 
 ### Surfaces and nesting
 - No shadow unless it means "floats above the page": a popover, a menu, a sticky
-  toolbar over scrolling content. Cards, panels and buttons are flat.
+  toolbar over scrolling content, and the one output object on its stage. Cards, panels
+  and buttons are flat.
 - A white page. Sections are grouped by spacing and at most a hairline between
   them, never a bordered card per section; a filter bar sits above what it
   filters, not in a box of its own.
@@ -60,39 +85,56 @@ and the actions on it; it does not explain itself.
 - Check the layout at about 600px and 900px wide.
 - One spacing scale (4, 8, 12, 16, 24, 32px). Related things sit closer together
   than unrelated ones; a section gap is at least twice the gap inside a section.
-- Nothing shifts when data loads or reloads: keep the old content dimmed until the
-  new arrives, reserve the scrollbar gutter, size placeholders like the content.
+- Content changes size; the layout does not. Every region that loads or swaps content
+  has its size reserved, so nothing around it moves on a load, a reload, a refresh or a
+  selection: keep the old content dimmed until the new arrives, reserve the scrollbar
+  gutter, size placeholders like the content, give a swapped object a fixed frame.
 - No empty gaps: space is reserved only for content that will load into it, at
   that content's size.
 
 ### Hierarchy and copy
-- At most three type sizes per view: the title, body, small (labels and metadata).
-  Emphasise by de-emphasising the rest (muted text), not by adding sizes or colors.
+- Three type sizes per view (the title, body, small for labels and metadata), plus the
+  one display figure of the hero. Emphasise by de-emphasising the rest (muted text), not
+  by adding sizes or colors.
 - Show, do not tell: no intro paragraph, no "This dashboard shows...", no
   marketing copy. A heading names the thing; the numbers and charts speak.
 - Labels are short nouns. Units sit with the number (`42 ms`, `1.2k rows`).
 - Text says what is. No filler or consultant words ("overview of", "leverage", "insights",
   "seamless"), no line that says what the page already shows ("Results appear here"), no label
   that repeats the heading beside it.
+- No text for its own sake. Delete the sentence: if the user can still act, it stays
+  deleted. Never say what a click will do when the layout shows it ("Select one to read
+  it above").
 - A text block takes its container's width: no `max-width` or `ch` cap on a paragraph or
-  heading, no `text-wrap: balance`. Only the page column (`main`) has a max width.
+  heading, no `text-wrap: balance`. Only the page column (`main`) and an output object
+  sized as what it is (a page) have a max width.
+
+### Motion
+- Every click answers: a button presses in and springs back, a row gives a little, a
+  selection settles, a mode change fades. Short (0.05 to 0.35s), from the skeleton's
+  `app.css`.
+- Motion answers an action, never a load: nothing animates when the page loads or
+  reloads, and it opens in its final position, mode included.
+- None under `prefers-reduced-motion`.
 
 ### Records: lists and tables
 - Records of one kind go in a list or a table, never a grid of cards. Cards are for
   mixed content to browse.
 - A list row: one label line, one muted metadata line. Fixed positions in every row.
 - A table: text left-aligned, numbers right-aligned with
-  `font-variant-numeric: tabular-nums`, never centered. Header in muted text.
-- Status is a dot plus a word (`● materialized`), never color alone and never a
-  pill per row.
+  `font-variant-numeric: tabular-nums`, never centered. Header in muted text, always on
+  a hairline.
+- Status is a dot plus a word (`● materialized`), never color alone. An attribute of a
+  row (a rate, a type, a plan) may be a pill (`.badge`); a state is not.
 - Names sharing a prefix wrap to two lines rather than truncate; when a value must be
   cut, keep its full text in a `title`.
 - One or two row actions inline; more go in a menu. Every row leads somewhere.
 - Say when only part is shown: `20 of 1,204`, with a link to the rest.
 
 ### Numbers and stats
-- Key figures as one row of stats separated by hairlines, not one box each: muted
-  label, value, optional muted delta or context.
+- The headline figure is the hero's display figure. The other key figures are one row
+  of stats separated by hairlines, not one box each (muted label, value, optional muted
+  delta or context), or the parts of the headline as one split bar with its legend.
 - A value never overflows its cell: every column `minmax(0, 1fr)` with
   `min-width: 0`, the value sized to the cell (`font-size: clamp(...)` in container
   units), on one line, cut with an ellipsis and its full text in `title` past the
@@ -169,10 +211,11 @@ the research under "Chart research" below.
 | danger | `#e7000b` | `#e7000b` | a threshold breach only |
 
 Light values reach 3:1 on the page `#ffffff` and on the muted `#f5f5f5`; dark values on the
+dark page `#0b0d10` and dark muted `#14171b` (the lowest is danger on muted, 3.77:1), and on the
 Hopsworks dark card `#171717` and dark muted `#262626`. The closest pair is chart focus and chart
 context under protan vision, ΔE 8.4. Chart focus is a darker step of the accent: the accent itself
 is 2.74:1 on white, under the 3:1 a mark needs, so buttons keep `#1eb182` and marks use
-`#1b7d5e`. The dark column is for surfaces with a dark theme (the Hopsworks UI has one); an app stays light.
+`#1b7d5e`. The skeleton's `chart-theme.js` holds both columns and recolours drawn charts when the mode changes.
 
 #### Chart research
 - Position on a common scale is read most accurately, then length, then angle and area
