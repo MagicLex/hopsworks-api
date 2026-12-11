@@ -267,12 +267,15 @@ def _job_config(
     environment: str | None,
     main_class: str | None,
     app_args: str | None,
+    base: dict | None = None,
 ) -> dict:
-    """The type's default configuration, with the job's application, environment, entry class and arguments."""
-    try:
-        config = api.get_configuration(job_type.upper())
-    except Exception as exc:  # noqa: BLE001
-        raise click.ClickException(f"Could not load default config: {exc}") from exc
+    """``base``, else the type's default configuration, with the job's application, environment, entry class and arguments."""
+    config = base
+    if config is None:
+        try:
+            config = api.get_configuration(job_type.upper())
+        except Exception as exc:  # noqa: BLE001
+            raise click.ClickException(f"Could not load default config: {exc}") from exc
     config["appPath"] = app_path
     if environment:
         config["environmentName"] = environment
@@ -313,6 +316,16 @@ def _job_config(
     help='Arguments passed to the program, split as shell words: quote a value that holds spaces ("2026-10-16 00:00:00").',
 )
 @click.option("--description", help="Free-form description of the job.")
+@click.option(
+    "--resources",
+    default=None,
+    help=(
+        "Resources the job runs with, as JSON with the configuration fields to set, e.g. "
+        '\'{"resourceConfig": {"cores": 2, "memory": 8192}}\' or '
+        "'{\"spark.executor.memory\": 8192}'. Other fields keep the type's default. "
+        "A start beyond the project's quota is refused."
+    ),
+)
 @click.pass_context
 def job_create(
     ctx: click.Context,
@@ -323,6 +336,7 @@ def job_create(
     main_class: str | None,
     app_args: str | None,
     description: str | None,
+    resources: str | None,
 ) -> None:
     """Create a job from a program on HopsFS.
 
@@ -336,12 +350,15 @@ def job_create(
         main_class: JVM entry class for a Spark JAR.
         app_args: Optional argument string passed to the job.
         description: Optional free-form description.
+        resources: JSON with the configuration fields to set on the job.
     """
+    job_resources = _parse_resources(resources)
     project = session.get_project(ctx)
     api = project.get_job_api()
     config = _job_config(api, job_type, app_path, environment, main_class, app_args)
     if description:
         config["description"] = description
+    _merge_resources(config, job_resources)
     try:
         with output.sdk_quiet():
             job = api.create_job(name=name, config=config)
@@ -403,6 +420,16 @@ def job_create(
     is_flag=True,
     help="Refuse when a job of that name exists, so a new job never replaces another one.",
 )
+@click.option(
+    "--resources",
+    default=None,
+    help=(
+        "Resources the job runs with, as JSON with the configuration fields to set, e.g. "
+        '\'{"resourceConfig": {"cores": 2, "memory": 8192}}\'. Other fields keep the '
+        "job's stored value, or the type's default for a new job. "
+        "A start beyond the project's quota is refused."
+    ),
+)
 @click.pass_context
 def job_deploy(
     ctx: click.Context,
@@ -419,11 +446,13 @@ def job_deploy(
     overwrite: bool,
     start_timeout: int,
     new: bool,
+    resources: str | None,
 ) -> None:
     """Upload, configure, schedule and run a job in one step.
 
-    One-shot for what ``create``, ``schedule`` and ``run`` do separately, plus the local file upload.
-    ``SCRIPT`` is either a local file, which is uploaded to HopsFS, or an existing HopsFS path.
+    One-shot for what `create`, `schedule` and `run` do separately, plus the local file upload.
+    A redeploy of a job of the same type keeps its stored configuration and changes only what is given.
+    `SCRIPT` is either a local file, which is uploaded to HopsFS, or an existing HopsFS path.
 
     \f
     Args:
@@ -441,7 +470,9 @@ def job_deploy(
         overwrite: Overwrite an existing uploaded script.
         start_timeout: With `wait`, seconds to wait for the execution to reach RUNNING.
         new: Refuse when a job of that name exists.
+        resources: JSON with the configuration fields to set on the job.
     """
+    job_resources = _parse_resources(resources)
     project = session.get_project(ctx)
     api = project.get_job_api()
     if new:
@@ -459,7 +490,11 @@ def job_deploy(
                 "another name, or drop --new to update a job you made."
             )
 
-    config = _job_config(api, job_type, script, environment, main_class, app_args)
+    # A redeploy of a job of the same type starts from its stored configuration.
+    stored = _stored_config(api, name, job_type.upper())
+    config = _job_config(
+        api, job_type, script, environment, main_class, app_args, stored
+    )
 
     if os.path.isfile(script):
         dataset = project.get_dataset_api()
@@ -475,6 +510,8 @@ def job_deploy(
         output.success(
             "✓ Uploaded %s -> %s", os.path.basename(script), config["appPath"]
         )
+
+    _merge_resources(config, job_resources)
 
     try:
         with output.sdk_quiet():
@@ -1447,6 +1484,40 @@ def _read_log(path: str | None, tail: int | None) -> str:
     if tail is not None and tail >= 0:
         lines = lines[-tail:]
     return "".join(lines)
+
+
+def _parse_resources(resources: str | None) -> dict | None:
+    if not resources:
+        return None
+    try:
+        parsed = json.loads(resources)
+    except ValueError as exc:
+        raise click.UsageError(f"--resources is not valid JSON: {exc}") from exc
+    if not isinstance(parsed, dict):
+        raise click.UsageError("--resources must be a JSON object.")
+    return parsed
+
+
+def _merge_resources(config: dict, resources: dict | None) -> None:
+    """Lay ``resources`` over ``config``: a nested object changes only the keys it names."""
+    for key, value in (resources or {}).items():
+        if isinstance(value, dict) and isinstance(config.get(key), dict):
+            _merge_resources(config[key], value)
+        else:
+            config[key] = value
+
+
+def _stored_config(api: Any, name: str, job_type: str) -> dict | None:
+    """The configuration of job ``name`` when it exists with ``job_type``, else None."""
+    try:
+        job = api.get_job(name)
+    except Exception as exc:  # noqa: BLE001
+        if getattr(getattr(exc, "response", None), "status_code", None) == 404:
+            return None
+        raise click.ClickException(f"Could not read job '{name}': {exc}") from exc
+    if job is None or str(getattr(job, "job_type", "")).upper() != job_type:
+        return None
+    return dict(job.config)
 
 
 def _get_job(ctx: click.Context, name: str) -> Any:
