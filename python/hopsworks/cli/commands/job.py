@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
 import click
-from hopsworks.cli import output, session, waits
+from hopsworks.cli import output, session, versions, waits
 from hopsworks.cli.commands.agent import _llm_pick
 from hopsworks.cli.commands.alert import job_alert_group
 from hopsworks.cli.commands.files import makedirs
@@ -478,6 +478,12 @@ def job_create(
 )
 @_resource_options
 @_start_timeout_option
+@click.option(
+    "--new",
+    "new",
+    is_flag=True,
+    help="Refuse when a job of that name exists, so a new job never replaces another one.",
+)
 @click.pass_context
 def job_deploy(
     ctx: click.Context,
@@ -498,6 +504,7 @@ def job_deploy(
     memory: int | None,
     gpus: int | None,
     start_timeout: int,
+    new: bool,
 ) -> None:
     """Upload, configure, schedule and run a job in one step.
 
@@ -525,9 +532,22 @@ def job_deploy(
         memory: Memory in MB of a Python or Docker job.
         gpus: GPUs of a Python or Docker job.
         start_timeout: With `wait`, seconds to wait for the execution to reach RUNNING.
+        new: Refuse when a job of that name exists.
     """
     project = session.get_project(ctx)
     api = project.get_job_api()
+    if new:
+        try:
+            existing = api.get_job(name)
+        except Exception as exc:  # noqa: BLE001
+            if not versions.not_found(exc):  # JOB_NOT_FOUND is a 404
+                raise click.ClickException(f"Could not check job '{name}': {exc}") from exc
+            existing = None
+        if existing is not None:
+            raise click.ClickException(
+                f"Job '{name}' already exists: --new never replaces it. Deploy under "
+                "another name, or drop --new to update a job you made."
+            )
 
     config = _job_config(api, job_type, script, environment, main_class, app_args)
     before = _job_as_deployed(api, name, config)
