@@ -373,7 +373,7 @@ class TestProjects:
         sales.transfer_ownership.assert_called_once_with("carol@example.com")
         assert "sales is now owned by meb10001" in result.output
 
-    def test_transfer_ownership_asks_first_and_a_no_changes_nothing(self, sales):
+    def test_transfer_ownership_asks_first_and_a_no_changes_nothing(self, sales, tty):
         sales.owner = "meb10000"
 
         result = CliRunner().invoke(
@@ -392,7 +392,9 @@ class TestProjects:
             "owner": "meb10001",
         }
 
-        result = _run("--json", "transfer-ownership", "sales", "carol@example.com")
+        result = _run(
+            "--json", "transfer-ownership", "sales", "carol@example.com", "--yes"
+        )
 
         assert result.exit_code == 0, result.output
         assert json.loads(result.output)["owner"] == "meb10001"

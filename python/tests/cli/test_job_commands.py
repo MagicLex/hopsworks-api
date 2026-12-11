@@ -869,7 +869,7 @@ def test_unschedule_reports_a_failure(ingest):
 @pytest.mark.parametrize(
     ("answer", "exit_code", "deleted"), [("y\n", 0, True), ("n\n", 1, False)]
 )
-def test_delete_asks_for_confirmation(ingest, answer, exit_code, deleted):
+def test_delete_asks_for_confirmation(ingest, tty, answer, exit_code, deleted):
     result = _invoke("delete", "ingest", input=answer)
     assert result.exit_code == exit_code
     assert "Delete job 'ingest'?" in result.output
@@ -877,7 +877,7 @@ def test_delete_asks_for_confirmation(ingest, answer, exit_code, deleted):
 
 
 def test_delete_in_json_mode_does_not_ask(ingest):
-    result = _invoke("delete", "ingest", "--json")
+    result = _invoke("delete", "ingest", "--yes", "--json")
     assert result.exit_code == 0, result.output
     ingest.delete.assert_called_once_with()
 

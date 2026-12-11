@@ -520,14 +520,14 @@ def test_one_shot_logs(fraud, text, args, expected):
 # region Delete and lineage
 
 
-def test_delete_deletes_once_confirmed(fraud):
+def test_delete_deletes_once_confirmed(fraud, tty):
     result = _invoke("delete", "fraud", "--force", input="y\n")
     assert result.exit_code == 0
     assert "Delete deployment 'fraud'?" in result.output
     fraud.delete.assert_called_once_with(force=True)
 
 
-def test_delete_declined_deletes_nothing(fraud):
+def test_delete_declined_deletes_nothing(fraud, tty):
     result = _invoke("delete", "fraud", "--force", input="n\n")
     assert result.exit_code == 1
     assert "Delete deployment 'fraud'?" in result.output

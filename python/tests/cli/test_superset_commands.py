@@ -242,12 +242,12 @@ def test_write_failures_are_reported(api, args, method, message):
     ("args", "stdin", "deleted"),
     [
         (["--yes"], None, True),
-        (["--json"], None, True),
+        (["--json", "--yes"], None, True),
         ([], "y\n", True),
         ([], "n\n", False),
     ],
 )
-def test_delete_asks_unless_yes_or_json(api, group, method, args, stdin, deleted):
+def test_delete_asks_unless_yes_or_json(api, tty, group, method, args, stdin, deleted):
     result = CliRunner().invoke(
         cli, ["superset", group, "delete", "8", *args], input=stdin
     )

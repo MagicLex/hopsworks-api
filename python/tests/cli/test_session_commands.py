@@ -707,7 +707,7 @@ def test_reset_json_reports_what_it_removed_without_asking(env):
     _remember_git_sync_choice()
     _stage_key(env)
     env.rest.running = True
-    out = _json(invoke("--json", "session", "reset"))
+    out = _json(invoke("--json", "session", "reset", "--yes"))
     assert out == {
         "project": "demo",
         "removed": ["id_ed25519"],
@@ -717,7 +717,7 @@ def test_reset_json_reports_what_it_removed_without_asking(env):
     assert "Users/lex/.ssh/id_ed25519" not in env.store.files
 
 
-def test_reset_asks_about_only_the_remembered_choice(env):
+def test_reset_asks_about_only_the_remembered_choice(env, tty):
     _remember_git_sync_choice()
     env.rest.failures["session"] = rest_error(500)
     result = invoke("session", "reset", input="y\n")
@@ -728,7 +728,7 @@ def test_reset_asks_about_only_the_remembered_choice(env):
     assert "hops session stop" not in result.output
 
 
-def test_reset_asks_about_only_the_staged_keys(env):
+def test_reset_asks_about_only_the_staged_keys(env, tty):
     _stage_key(env)
     result = invoke("session", "reset", input="y\n")
     assert result.exit_code == 0, result.output

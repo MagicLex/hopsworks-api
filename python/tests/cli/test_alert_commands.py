@@ -210,7 +210,7 @@ def test_create_reports_the_alert(alerts_api, json_args, expected):
 
 
 def test_delete_in_json_mode_skips_the_prompt(alerts_api):
-    result = invoke("--json", "alert", "delete", "3")
+    result = invoke("--json", "alert", "delete", "3", "--yes")
     assert result.exit_code == 0, result.output
     alerts_api.delete_alert.assert_called_once_with(3)
 

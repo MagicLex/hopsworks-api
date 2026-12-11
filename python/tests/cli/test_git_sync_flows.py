@@ -237,7 +237,7 @@ def test_a_clean_pushed_tree_passes(clone):
 
 @pytest.mark.parametrize("interactive", [False, True])
 def test_dirty_work_is_not_synced_without_consent(
-    clone, monkeypatch, capsys, interactive
+    clone, monkeypatch, capsys, interactive, tty
 ):
     (clone / "tracked.txt").write_text("v2\n")
     _answers(monkeypatch, [False])
@@ -249,7 +249,7 @@ def test_dirty_work_is_not_synced_without_consent(
 
 @pytest.mark.parametrize("untracked", [False, True])
 def test_tracked_changes_are_committed_and_pushed_and_untracked_stay(
-    clone, monkeypatch, capsys, untracked
+    clone, monkeypatch, capsys, untracked, tty
 ):
     (clone / "tracked.txt").write_text("v2\n")
     if untracked:
@@ -263,7 +263,9 @@ def test_tracked_changes_are_committed_and_pushed_and_untracked_stay(
     assert ("Unstaged changes remain local" in capsys.readouterr().err) is untracked
 
 
-def test_declining_to_stage_pushes_only_the_committed_work(clone, monkeypatch, capsys):
+def test_declining_to_stage_pushes_only_the_committed_work(
+    clone, monkeypatch, capsys, tty
+):
     (clone / "tracked.txt").write_text("v2\n")
     _answers(monkeypatch, [True, False])
     state = _state(root=str(clone))
@@ -272,7 +274,7 @@ def test_declining_to_stage_pushes_only_the_committed_work(clone, monkeypatch, c
     assert "M tracked.txt" in capsys.readouterr().err
 
 
-def test_a_failed_commit_skips_the_sync(clone, monkeypatch, capsys):
+def test_a_failed_commit_skips_the_sync(clone, monkeypatch, capsys, tty):
     hook = clone / ".git" / "hooks" / "pre-commit"
     hook.write_text("#!/bin/sh\nexit 1\n")
     hook.chmod(0o755)
@@ -283,7 +285,7 @@ def test_a_failed_commit_skips_the_sync(clone, monkeypatch, capsys):
     assert "git commit failed" in capsys.readouterr().err
 
 
-def test_a_failed_push_skips_the_sync(clone, monkeypatch, capsys):
+def test_a_failed_push_skips_the_sync(clone, monkeypatch, capsys, tty):
     _git_in(clone, "commit", "-q", "--allow-empty", "-m", "local")
     _git_in(clone, "remote", "set-url", "--push", "origin", str(clone / "missing.git"))
     _answers(monkeypatch, [True])
@@ -409,7 +411,7 @@ def test_an_unknown_host_without_a_terminal_has_no_token(providers):
 
 
 def test_an_unknown_host_asks_for_its_provider_and_registers_a_token(
-    providers, monkeypatch
+    providers, monkeypatch, tty
 ):
     prompt = mock.Mock(side_effect=["gitlab", "jim", "glpat"])
     monkeypatch.setattr(git_sync.click, "prompt", prompt)
@@ -428,7 +430,7 @@ def test_unreadable_providers_skip_the_sync(providers, capsys):
     assert "Could not read your Git providers (403)" in capsys.readouterr().err
 
 
-def test_declining_to_register_a_token_skips_the_sync(providers, monkeypatch):
+def test_declining_to_register_a_token_skips_the_sync(providers, monkeypatch, tty):
     providers.provider_for_host.return_value = "GitHub"
     monkeypatch.setattr(git_sync.click, "confirm", lambda *a, **k: False)
     assert git_sync._ensure_token("github.com", True) is False
@@ -436,7 +438,7 @@ def test_declining_to_register_a_token_skips_the_sync(providers, monkeypatch):
 
 
 def test_a_token_that_cannot_be_registered_skips_the_sync(
-    providers, monkeypatch, capsys
+    providers, monkeypatch, capsys, tty
 ):
     providers.provider_for_host.return_value = "GitHub"
     providers.register_provider.side_effect = RuntimeError("bad token")
@@ -474,10 +476,9 @@ def test_without_key_generation_the_menu_offers_a_token_and_remembers_it(
 
 
 @pytest.fixture
-def flow(monkeypatch, tmp_path):
+def flow(monkeypatch, tmp_path, tty):
     """An SSH-remote repository, a terminal, and every gate passing unless a test says otherwise."""
     monkeypatch.setattr(git_sync, "_repo_state", lambda: _state())
-    monkeypatch.setattr(git_sync.sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr(git_sync.Path, "home", classmethod(lambda cls: tmp_path))
     gates = mock.Mock()
     gates._prefs.return_value = {"answer": "always"}
@@ -579,7 +580,7 @@ def test_a_key_that_cannot_be_staged_syncs_nothing(flow, monkeypatch, tmp_path):
         "method": "ssh",
         "key_file": str(key),
     }
-    monkeypatch.setattr(git_sync.sys.stdin, "isatty", lambda: False)
+    monkeypatch.setattr(output, "_stdin_tty", lambda: False)
     flow._stage_key.side_effect = None
     flow._stage_key.return_value = None
     assert git_sync.maybe_collect(None, "Users/lex") is None

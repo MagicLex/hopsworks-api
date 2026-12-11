@@ -255,16 +255,16 @@ def test_share_and_unshare_report_failures(dataset_api, command, error, message)
 
 
 @pytest.mark.parametrize(
-    ("args", "stdin"), [(["--yes"], None), ([], "y\n"), (["--json"], None)]
+    ("args", "stdin"), [(["--yes"], None), ([], "y\n"), (["--json", "--yes"], None)]
 )
-def test_remove_deletes_after_confirmation_or_yes(dataset_api, args, stdin):
-    result = CliRunner().invoke(cli, ["files", "remove", "d", *args], input=stdin)
+def test_remove_deletes_after_confirmation_or_yes(dataset_api, tty, args, stdin):
+    result = CliRunner().invoke(cli, ["files", "delete", "d", *args], input=stdin)
     assert result.exit_code == 0, result.output
     dataset_api.remove.assert_called_once_with("d")
 
 
-def test_remove_aborts_when_not_confirmed(dataset_api):
-    result = CliRunner().invoke(cli, ["files", "remove", "d"], input="n\n")
+def test_remove_aborts_when_not_confirmed(dataset_api, tty):
+    result = CliRunner().invoke(cli, ["files", "delete", "d"], input="n\n")
     assert result.exit_code == 1
     assert "Aborted" in result.output
     dataset_api.remove.assert_not_called()
@@ -272,6 +272,6 @@ def test_remove_aborts_when_not_confirmed(dataset_api):
 
 def test_remove_reports_a_failure(dataset_api):
     dataset_api.remove.side_effect = RuntimeError("busy")
-    result = CliRunner().invoke(cli, ["files", "remove", "d", "--yes"])
+    result = CliRunner().invoke(cli, ["files", "delete", "d", "--yes"])
     assert result.exit_code == 1
-    assert "Remove failed: busy" in result.output
+    assert "Could not delete 'd': busy" in result.output

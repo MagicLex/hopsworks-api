@@ -210,7 +210,9 @@ def test_register_refuses_a_slug_it_cannot_find(project, home, monkeypatch):
 def test_delete_as_json_reports_each_step(project, registry):
     entries, removed = registry
     entries.append({"id": 8, "name": "Recs", "pathToCode": ORIGIN})
-    done = CliRunner().invoke(cli, ["--json", "factory", "system", "delete", "8"])
+    done = CliRunner().invoke(
+        cli, ["--json", "factory", "system", "delete", "8", "--yes"]
+    )
     assert done.exit_code == 0, done.output
     assert json.loads(done.stdout) == {
         "system": 8,
@@ -222,7 +224,7 @@ def test_delete_as_json_reports_each_step(project, registry):
     assert removed == [8]
 
 
-def test_delete_asks_first(project, registry):
+def test_delete_asks_first(project, registry, tty):
     entries, removed = registry
     entries.append({"id": 8, "name": "Recs", "pathToCode": ORIGIN})
     done = CliRunner().invoke(cli, ["factory", "system", "delete", "8"], input="n\n")
@@ -421,7 +423,8 @@ def test_partial_cleanup_holds_the_lease_while_it_deletes(
     job = project.get_job_api.return_value.get_job.return_value
     job.delete.side_effect = lambda: held.append(system_doc.lease(directory))
     done = CliRunner().invoke(
-        cli, ["factory", "system", "delete-assets", "7", "--job", "churn-train"]
+        cli,
+        ["factory", "system", "delete-assets", "7", "--yes", "--job", "churn-train"],
     )
     assert done.exit_code == 0, done.output
     assert held[0] is not None
@@ -437,13 +440,15 @@ def test_partial_cleanup_leaves_the_jobs_of_a_more_specific_system(
     _system(home, "sales-eu", {"system": {}}, entries, 9)
     job = project.get_job_api.return_value.get_job.return_value
     done = CliRunner().invoke(
-        cli, ["factory", "system", "delete-assets", "7", "--job", "sales-eu-train"]
+        cli,
+        ["factory", "system", "delete-assets", "7", "--yes", "--job", "sales-eu-train"],
     )
     assert done.exit_code == 1
     assert "carries the name of the system sales-eu" in done.output
     job.delete.assert_not_called()
     done = CliRunner().invoke(
-        cli, ["factory", "system", "delete-assets", "7", "--job", "sales-train"]
+        cli,
+        ["factory", "system", "delete-assets", "7", "--yes", "--job", "sales-train"],
     )
     assert done.exit_code == 0, done.output
     job.delete.assert_called_once()
@@ -562,7 +567,7 @@ def test_a_hopsfs_checkout_whose_git_repository_is_deleted_is_retried_as_before(
 
 
 def test_a_system_registered_inside_it_during_the_prompt_stops_the_delete(
-    project, registry, home, monkeypatch
+    project, registry, home, monkeypatch, tty
 ):
     entries, removed = registry
     sales = _system(home, "sales", {"system": {}}, entries, 7)
@@ -581,7 +586,7 @@ def test_a_system_registered_inside_it_during_the_prompt_stops_the_delete(
 
 
 def test_a_checkout_moved_during_the_prompt_stops_the_delete(
-    project, registry, home, monkeypatch
+    project, registry, home, monkeypatch, tty
 ):
     entries, removed = registry
     sales = _system(home, "sales", {"system": {}}, entries, 7)
@@ -599,7 +604,7 @@ def test_a_checkout_moved_during_the_prompt_stops_the_delete(
 
 
 def test_a_delete_run_inside_the_system_directory_names_it(
-    project, registry, home, monkeypatch
+    project, registry, home, monkeypatch, tty
 ):
     entries, _ = registry
     churn = _system(home, "churn", {"system": {}}, entries, 7)
@@ -775,7 +780,7 @@ def test_a_system_in_a_root_directory_has_no_name_to_tell_its_assets_by():
     ids=["a-build-step", "a-claim"],
 )
 def test_the_recheck_under_the_lease_stops_only_for_what_the_plan_reads(
-    project, registry, home, monkeypatch, change, stops
+    project, registry, home, monkeypatch, change, stops, tty
 ):
     entries, removed = registry
     _system(home, "sales", {"system": {}}, entries, 7)
@@ -1054,7 +1059,11 @@ def test_cleanup_respects_the_manifest_slug_in_a_renamed_checkout(
     api.get_jobs.return_value = jobs
     api.get_job.return_value = jobs[0]
     project.get_environment_api.return_value.get_environments.return_value = []
-    args = ["--assets", "--yes"] if command == "delete" else ["--job", "sales-train"]
+    args = (
+        ["--assets", "--yes"]
+        if command == "delete"
+        else ["--yes", "--job", "sales-train"]
+    )
     result = CliRunner().invoke(cli, ["factory", "system", command, "7", *args])
     assert result.exit_code == 0, result.output
     jobs[0].delete.assert_called_once()

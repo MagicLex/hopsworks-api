@@ -289,7 +289,7 @@ def _read_secret(
             raise click.BadParameter("stdin was empty", ctx=ctx, param=param)
     # An empty value (``--password ""`` or an empty env var) is missing, not a secret.
     if not value and required:
-        if _interactive():
+        if not output.no_input():
             value = click.prompt(flag.lstrip("-").replace("-", " "), hide_input=True)
         else:
             raise click.MissingParameter(ctx=ctx, param=param)
@@ -307,10 +307,6 @@ def _account_secret(ctx: click.Context, param: click.Parameter, name: str) -> st
             f"your account has no variable {name}", ctx=ctx, param=param
         )
     return var.value
-
-
-def _interactive() -> bool:
-    return sys.stdin.isatty()
 
 
 def _secret_option(
@@ -506,7 +502,7 @@ def connector_create_snowflake(
     if passphrase and not private_key:
         raise click.UsageError("--passphrase requires --private-key.")
     if not password and not private_key:
-        if not _interactive():
+        if output.no_input():
             raise click.UsageError("Provide --password or --private-key.")
         password = click.prompt("password", hide_input=True)
     body = {
@@ -2183,7 +2179,7 @@ def _credential_arguments(
             )
     bound = getattr(sc, "user_credentials", None) or {}
     if not _given(values, "--password") and not _given(values, "--password-secret"):
-        if _interactive():
+        if not output.no_input():
             values["password"] = click.prompt("password", hide_input=True)
         elif not bound.get("password_secret_name"):
             raise click.UsageError(
@@ -2416,8 +2412,8 @@ def credentials_delete(ctx: click.Context, name: str, yes: bool) -> None:
         yes: Skip confirmation when True.
     """
     sc = _provided_connector(ctx, name)
-    if not yes and not output.JSON_MODE:
-        click.confirm(f"Remove your credentials for '{name}'?", abort=True)
+    if not yes:
+        output.confirm(f"Remove your credentials for '{name}'?")
     try:
         sc.delete_credentials()
     except Exception as exc:  # noqa: BLE001
@@ -2472,11 +2468,11 @@ def connector_delete(ctx: click.Context, name: str, yes: bool, keep_data: bool) 
         ) from exc
     if found is None:
         raise click.ClickException(f"Data source '{name}' not found.")
-    if not yes and not output.JSON_MODE:
+    if not yes:
         kept = " Their offline data on it is kept." if keep_data else ""
-        click.confirm(
+        output.confirm(
             f"Delete connector '{name}' and the feature groups that use it?{kept}",
-            abort=True,
+            action=f"Delete connector '{name}'",
         )
 
     from hopsworks_common import events
@@ -3542,10 +3538,10 @@ def sharepoint_reset_script(ctx: click.Context, name: str, yes: bool) -> None:
         yes: Skip confirmation when True.
     """
     sc = _sharepoint(ctx, name)
-    if not yes and not output.JSON_MODE:
-        click.confirm(
-            f"Overwrite {sc.script_path or 'the sync script'}, discarding its edits?",
-            abort=True,
+    if not yes:
+        script = sc.script_path or "the sync script"
+        output.confirm(
+            f"Overwrite {script}, discarding its edits?", f"Overwrite {script}"
         )
     _call("reset the sync script", sc.reset_script)
     output.success("✓ Reset %s", sc.script_path or "the sync script")
@@ -3897,16 +3893,15 @@ def sharepoint_sync_delete(
         yes: Skip confirmation when True.
     """
     sync = _sync(ctx, name, sync_id)
-    if not yes and not output.JSON_MODE:
+    if not yes:
         what = "keeping" if keep_files else "and DELETE"
         index = (
             f" and index feature group '{sync.index_feature_group}'"
             if sync.index_feature_group
             else ""
         )
-        click.confirm(
-            f"Delete sync {sync_id} {what} dataset '{sync.dataset_name}'{index}?",
-            abort=True,
+        output.confirm(
+            f"Delete sync {sync_id} {what} dataset '{sync.dataset_name}'{index}?"
         )
     deleted = _call(
         "delete the sync", lambda: sync.delete(keep_files=keep_files, force=force)
