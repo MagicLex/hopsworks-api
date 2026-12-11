@@ -1614,7 +1614,9 @@ class Deleter:
             )
         try:
             with events.tracked("datasource", "delete", name=asset.name):
-                rest._send_request("DELETE", path)
+                rest._send_request(
+                    "DELETE", path, query_params={"expectedId": connector_id}
+                )
         except Exception as exc:
             if _missing(exc):
                 return "gone"
