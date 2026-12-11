@@ -178,7 +178,7 @@ fg = fs.create_feature_group(
 
 ## Table format and layout
 
-The offline table format is set at creation with `time_travel_format`: `"DELTA"` (default), `"ICEBERG"` (needs `pyiceberg`), `"HUDI"` (what online/`stream=True` FGs use), or `None`. The layout knobs (`partition_key`, `partitioned_by`, `clustered_by`, `zorder_by`, `sort_order`) are format-specific and the backend rejects the wrong combination. Before passing any of them, read `hops skills info hops-fg references/table-layout.md`. Diagnosing an existing table: **hops-table-maintenance**.
+The offline table format is set at creation with `time_travel_format`: `"DELTA"` (default), `"ICEBERG"` (needs `pyiceberg`), `"HUDI"`, or `None`; `stream=True` online FGs take the default too. The layout knobs (`partition_key`, `partitioned_by`, `clustered_by`, `zorder_by`, `sort_order`) are format-specific and the backend rejects the wrong combination. Before passing any of them, read `hops skills info hops-fg references/table-layout.md`. Diagnosing an existing table: **hops-table-maintenance**.
 
 ---
 
