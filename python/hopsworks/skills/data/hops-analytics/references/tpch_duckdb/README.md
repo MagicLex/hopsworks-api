@@ -42,7 +42,7 @@ V=$(hops env libraries dbt-pipeline | sed -n 's/^duckdb  *\([0-9][^ ]*\).*/\1/p'
 uv run -q --no-project --with "duckdb==$V" --with dbt-core --with dbt-duckdb \
   --with numpy --with pandas --with pyarrow --with pytest python -m pytest tests
 hops files upload tpch_duckdb <system dir>
-P=hdfs:///Projects/<project>/<system dir>/tpch_duckdb
+P=hdfs:///Projects/<backing name>/<system dir>/tpch_duckdb
 hops job deploy <slug>-pipeline $P/tpch_pipeline.py --env dbt-pipeline --args "--system <slug>"
 ```
 

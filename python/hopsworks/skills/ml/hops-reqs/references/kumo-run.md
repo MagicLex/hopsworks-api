@@ -98,7 +98,7 @@ the model must decide rows it has never seen.
 From the app directory, `python measure.py` reports the share of held-out
 situations the model gets right and the round trip of single-state decisions.
 As the job `<slug>-benchmark`, deploy it from its HopsFS path
-(`hdfs:///Projects/<project>/<system dir>/app/measure.py`), never an uploaded
+(`hdfs:///Projects/<backing name>/<system dir>/app/measure.py`), never an uploaded
 copy: it imports `game_rules.py` from beside it;
 `measured` gets the p99 against `requirements.sla.realtime`. On one core the
 small model takes about 150 ms per decision (a p99 of 260 to 370 ms for the round
@@ -123,10 +123,12 @@ integrity hash: the app serves everything the page loads. Then deploy `app/` as
 **hops-app** says, in `python-agent-pipeline`, with 1024 MB and half a core:
 
 ```bash
-hops app create <slug>-app --path /Projects/<project>/Users/<user>/<slug>/app/app.py \
+hops app create <slug>-app --path /Projects/<backing name>/Users/<user>/<slug>/app/app.py \
   --app-kind custom --entrypoint-command "python app.py" --app-port 8080 \
-  --readiness-probe-path /health --env python-agent-pipeline --cores 0.5 --memory 1024 --start
+  --readiness-probe-path /health --env python-agent-pipeline --cores 0.5 --memory 1024 --overwrite --start
 ```
+
+A rebuild runs the same command again: `--overwrite` keeps the app's URL and public link and takes this build's path, environment and sizes. On an app that is running, leave out `--start` and run `hops app redeploy <slug>-app`.
 
 The page is the game; *Let Kumo Tabular fly* (`?pilot=kumo`) hands it to the
 model. Each move is a request to the app's `/api/decide`, which sends the state
