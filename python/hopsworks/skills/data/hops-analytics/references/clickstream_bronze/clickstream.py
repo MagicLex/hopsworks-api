@@ -24,7 +24,7 @@ row per key: fct_sessions, fct_product_activity and fct_order_lines. The semanti
 dbt/ is defined on them.
 
 Every table is an offline Delta feature group tagged analytics_table, with the layer bronze,
-or gold for the fact tables.
+or gold for the fact tables, or left untagged when the cluster has no analytics_table tag schema.
 """
 
 from __future__ import annotations
@@ -798,7 +798,13 @@ def _insert(fg, df: pd.DataFrame, lifecycle: str) -> None:
         for feature, description in TABLES[table]["features"].items():
             fg.update_feature_description(feature, description)
         layer = TABLES[table].get("layer", "bronze")
-        fg.add_tag(TAG, {"layer": layer, "lifecycle": lifecycle})
+        try:
+            fg.add_tag(TAG, {"layer": layer, "lifecycle": lifecycle})
+        except Exception as exc:
+            # 370000: the cluster has no analytics_table schema; the table stays untagged.
+            if getattr(exc, "error_code", None) != 370000:
+                raise
+            print(f"{fg.name}: not tagged, the cluster has no {TAG} tag schema", flush=True)
 
 
 def _read(fg, columns: list[str]) -> pd.DataFrame:
