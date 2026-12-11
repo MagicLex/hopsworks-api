@@ -421,7 +421,7 @@ def is_scope_refusal(exc: BaseException) -> bool:
 def login_serving(
     host: str,
     api_key_value: str,
-    project: str,
+    project: str | None,
     project_id: int | None = None,
     hostname_verification: bool = False,
 ) -> Any:
@@ -439,7 +439,7 @@ def login_serving(
     Args:
         host: Hopsworks host; ``https://`` prefix and trailing paths tolerated.
         api_key_value: API key.
-        project: Project name.
+        project: Project name, or None when only the id is known (``HOPSWORKS_PROJECT_ID`` alone).
         project_id: The project's id, used when the key cannot read the project by name.
         hostname_verification: Whether to verify Hopsworks' TLS certificate.
 
@@ -467,14 +467,30 @@ def login_serving(
     backing_name = None
     by_name = True
     try:
-        info = _client._get_project_info(project)
-        project_id = info["projectId"]
+        if project:
+            info = _client._get_project_info(project)
+            project_id = info["projectId"]
+        else:
+            # Only the id is known: the same read by id gives the name.
+            info = _client._send_request("GET", ["project", project_id])
+            project = info.get("projectName")
         namespace = info.get("namespace")
         backing_name = info.get("backingName")
     except Exception as exc:
         if not is_scope_refusal(exc):
             raise
         by_name = False
+    if not project:
+        if by_name:
+            raise click.ClickException(
+                f"Hopsworks answered project {project_id} without its name. "
+                "Name the project too: HOPSWORKS_PROJECT=<name> or --project."
+            )
+        # Without the PROJECT scope neither the name nor the backing name of the HopsFS paths is readable.
+        raise click.ClickException(
+            f"This API key cannot read project {project_id} (it has no PROJECT scope). "
+            "Name the project too: HOPSWORKS_PROJECT=<name> or --project."
+        )
     if not by_name and project_id is None:
         # Raised outside the handler: the CLI would otherwise append its
         # generic missing-scope advice to this one.
