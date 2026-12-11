@@ -48,7 +48,9 @@
   else Chart.defaults.animation.duration = 400;
 
   Chart.defaults.elements.line.borderWidth = 2;
-  Chart.defaults.elements.line.tension = 0.25;
+  // A smooth line that never passes above or below its points: a plain tension curve overshoots
+  // between two points and draws values the data does not hold.
+  Chart.defaults.elements.line.cubicInterpolationMode = "monotone";
   Chart.defaults.elements.point.radius = 0;
   Chart.defaults.elements.point.hoverRadius = 4;
   Chart.defaults.elements.bar.borderRadius = 2;
@@ -189,7 +191,7 @@
     beforeInit(chart, _args, opts) {
       if (!opts?.text) return;
       const options = chart.config.options;
-      options.layout = { ...options.layout, padding: { ...Chart.defaults.layout.padding, ...options.layout?.padding, top: 36 } };
+      options.layout = { ...options.layout, padding: { ...Chart.defaults.layout.padding, ...options.layout?.padding, top: 52 } };
     },
     afterDatasetsDraw(chart, _args, opts) {
       if (!opts?.text || opts.index == null) return;
@@ -199,14 +201,19 @@
       ctx.save();
       ctx.font = `italic 12px ${font}`;
       const width = ctx.measureText(opts.text).width;
-      const top = mark.y - 28 > 8;
-      const y = top ? mark.y - 28 : mark.y + 28;
+      // A vertical bar carries its value label above its end (hopsLabels): the leader starts
+      // above that label, so the two never cross.
+      const meta = chart.getDatasetMeta(opts.dataset || 0);
+      const labelled = meta.type === "bar" && chart.options.indexAxis !== "y" && chart.options.plugins.hopsLabels !== false;
+      const clear = labelled ? 20 : 4;
+      const top = mark.y - clear - 24 > 8;
+      const y = top ? mark.y - clear - 24 : mark.y + 28;
       let x = mark.x + 8;
       if (x + width > chartArea.right) x = Math.max(chartArea.left, mark.x - 8 - width);
       ctx.strokeStyle = tokens.muted;
       ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.moveTo(mark.x, mark.y + (top ? -4 : 4));
+      ctx.moveTo(mark.x, mark.y + (top ? -clear : 4));
       ctx.lineTo(mark.x, y + (top ? 4 : -4));
       ctx.stroke();
       ctx.fillStyle = tokens.muted;
