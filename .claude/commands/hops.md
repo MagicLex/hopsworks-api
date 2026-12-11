@@ -45,7 +45,7 @@ Already known:
   first, then up to three. The rest (four in all) are what
   the result points to: a dashboard over it, a model, or the whole ML system. An app only when
   the user asked for one. After a result, **Explore it in a notebook** comes first and
-  the pipeline last (Lex 2026-12-11).
+  the pipeline last.
 - When the result could carry a model (a table with an outcome column, a feature group with a key
   and an event time), that option is **Predict `<label>`: three tracked models** (the model piece
   with `candidates: 3`, minutes, every candidate a run in the registry). Once `hops model runs`
@@ -93,7 +93,7 @@ Already known:
 | --- | --- |
 | none | Ask "What do you want to do?": **Explore data**, **Make a table and look at it**, **Build or resume an ML system**, **A dashboard or an app** (then ask which); with a system listed above, **Resume <slug>** replaces **Explore data**, first and recommended, and runs `/hops-build <slug>`. Then continue with that choice below. |
 | `explore`, or a look or a question ("show", "list", "what is in", "how many") | Explore (below). |
-| an instruction to make or change something outside an ML system (a table, features, a model input, a training dataset, a change of a feature group, a model or candidates, scoring, a real-time endpoint for a model, a dashboard, an app, an agent, a notebook, an analytics layer, metrics or a semantic layer), alone or several together, and not a request for an ML system or an FTI pipeline | Pieces (below), whatever its first word. |
+| an instruction to make or change something outside an ML system (a table, features, a model input, a training dataset, a change of a feature group, a model or candidates, scoring, a real-time endpoint for a model, a dashboard, an app, an agent, a notebook, an analytics layer, metrics or a semantic layer, feature monitoring), alone or several together, and not a request for an ML system or an FTI pipeline | Pieces (below), whatever its first word. |
 | `dashboard` | Run the `hops-piece-dashboard` command (Skill tool, the rest as its arguments) and follow it. |
 | `app` | Run the `hops-piece-app` command (Skill tool, the rest as its arguments) and follow it. |
 | `agent` | Run the `hops-piece-agent` command (Skill tool, the rest as its arguments) and follow it. |
@@ -133,6 +133,7 @@ is the whole dispatch:
 | app | what it reads: feature groups, or a deployment for predictions (never the model file) | app `<a>` serving, a Node.js app unless `/hops-piece-app` step 2 makes it Python | `hops app info <a>` shows `State` `RUNNING`, and `Type` `NODEJS` for a Node.js app | **hops-app-builder** (`/hops-piece-app`) |
 | agent | feature groups with rows it answers from, and an LLM through the project's LLM gateway | agent deployment `<a>` with tracing, its chat app `<a>_chat`, and evaluation suite `<a>` with one run | one question the data answers gets an answer whose trace has a tool call, `hops app info <a>_chat` shows `State` `RUNNING`, and the suite's run has a pass rate | **hops-agent-builder** (`/hops-piece-agent`) |
 | notebook | what it reads: feature groups or a feature view | notebook `<path>.ipynb` with its outputs | every `hops notebook run` of this turn exited 0 (each prints `ran as In [n]` or the cell's error); a notebook from an earlier turn: `hops notebook info <path>.ipynb` shows a `RUN` number on every code cell | you, no builder (`/hops-piece-notebook`) |
+| monitoring | a feature group with rows | its config `<c>` and a run | `get_history()` has a result | **hops-monitoring** skill |
 | analytics layer | bronze: a source; silver: feature groups with rows, used as bronze by name, never copied; gold: silver tables | the layer's tables with rows | `hops fg preview <table> --limit 1` for each table its `system.yaml` lists | `/hops-bronze` only for the example bronze of generated data, never when the request names a table or this conversation made one (that table is the bronze: `hops factory run analytics-silver` with it by name), then `/hops-silver`, `/hops-gold` |
 
 0. **Look first.** An app, UI or webcam: `/hops-piece-first-result` first.
@@ -160,8 +161,7 @@ is the whole dispatch:
    `not listed`, not a count alone), the piece is not among them, and no earlier step of this
    turn made or touched it. Passing: the piece exists; say so in one line and go on. Failing or
    missing: spawn its builder with the Agent tool and its prompt below, adding `touched: yes` when
-   an earlier step of this turn made or touched the piece (Hopsable also names earlier sub-agents
-   of the turn in the builder's prompt). The builder runs the same exit check
+   an earlier step of this turn made or touched the piece. The builder runs the same exit check
    last. It counts only when the tool log Hopsable adds under the report (`[Hopsable: the
    sub-agent's last commands ...]`) shows that command, `[exit code 0]` and its passing output;
    otherwise run the check yourself, never on the builder's words. Failing: stop and say which
@@ -212,5 +212,4 @@ columns fit the request equally.
 
 With a system listed above, run `python <slug>/status.py` and `hops factory system plan <slug>`
 and print their output verbatim: the plan says what the project already has and what is next. Without
-one, list apps (`hops app list`) and dashboards (`hops superset dashboard list`, which works from
-anywhere).
+one, list apps (`hops app list`) and dashboards (`hops superset dashboard list`).

@@ -84,28 +84,48 @@ persists it.
 ```python
 config = fg.create_feature_monitoring(
     name="amount_drift",
-    feature_name="amount",              # None = all features
     cron_expression="0 0 12 ? * * *",   # daily noon UTC
-).with_detection_window(
+).with_detection_window(                # required on a feature group: a rolling window
     time_offset="1d", window_length="1d", row_percentage=0.1,
-).with_reference_window(                # one of: window / value / training dataset
+).with_reference_window(                # one of: window / training dataset / specific_value below
     time_offset="1w1d", window_length="1d",
 ).compare_on(
-    metric="mean", threshold=0.5, relative=True, strict=False,
+    metric="mean", threshold=0.5, feature_name="amount", relative=True, strict=False,
 ).save()
 
 # Reference alternatives:
-#   .with_reference_value(value=0.0)
+#   no with_reference_*, and compare_on(..., specific_value=0.0)
 #   .with_reference_training_dataset(training_dataset_version=1)
 
-# Statistics-only (no comparison): fg.create_statistics_monitoring(...).with_detection_window(...).save()
+# Statistics-only (no comparison): fg.create_scheduled_statistics(name, feature_names=[...]).with_detection_window(...).save()
 
-config.run_job()                        # run immediately
+job = config.run_once()                 # starts one run now; returns its job
 config.disable(); config.enable()       # toggle schedule
-config.get_history(start_time="2026-01-01", end_time="2026-06-01", with_statistics=True)
+config.get_history(with_statistics=True)  # results, newest run included; empty until a run finishes
 fg.get_feature_monitoring_configs(name="amount_drift")
 config.delete()
 ```
+- The feature is named in `compare_on(feature_name=...)`; `create_feature_monitoring` takes none.
+- `.save()` always saves an enabled schedule: there is no config without one, and an
+  `end_date_time` at or before now is refused (422 120001). Like any schedule it needs the
+  user's yes: one ask_user before `.save()` naming the schedule (the one the request names,
+  else the default daily noon UTC), marked (Recommended) when the request asked for
+  monitoring. `config.disable()` keeps the config and its history with no further runs.
+- A feature group's detection window must be a rolling window: without
+  `with_detection_window(window_length=...)` the save is refused (400 270287).
+- A rolling window starts `time_offset` before the run and ends `window_length` later, at
+  most at the run: `time_offset="1d"` reads only the last day of event times. Reach back
+  far enough to cover the rows (generated rows that end yesterday need more than `1d`).
+- Each result of `get_history()` has `monitoring_time` (epoch ms), `shift_detected`,
+  `shifted_feature_names`, `empty_detection_window`, `empty_reference_window` and
+  `feature_statistics_results`. `empty_detection_window` True: no rows fell in the window
+  and nothing was compared.
+- The run is a Spark job (about 8.3 GB with its driver). An insert into the group starts
+  its `<fg>_<version>_compute_stats` job, which takes the same project quota; `run_once()`
+  while it runs can be refused with 412 130087 ("... memory are free in project ...").
+  Wait for that job (`hops job history <fg>_<version>_compute_stats` shows FINISHED),
+  then call `run_once()` again. Wait for the run the same way
+  (`hops job history <fg>_<version>_run_fm_<config name>`) before reading `get_history()`.
 Feature views use the **same API** (`fv.create_feature_monitoring(...)`), and commonly
 compare serving data to a training-dataset baseline with `.with_reference_training_dataset(...)`.
 
