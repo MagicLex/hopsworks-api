@@ -33,6 +33,8 @@ hops fg create orders --version 1 --primary-key order_id --event-time order_ts -
   --features "order_id:bigint:Order id,order_ts:timestamp:When the order was placed,country:string:Shipping country,category:string:Product category,revenue:double:Order value in EUR"
 ```
 
+A managed group stored in the user's bucket (they ask for a managed or cached group stored on their S3, GCS or ADLS source): add `--data-source <source>` to `hops fg create`; the CLI puts it in a new folder of that source. Never an ordinary group first, and never SDK code with a chosen path. Before `hops fg delete --yes` on a group whose `hops fg info` Location is on s3://, gs:// or abfss://, ask the user and name that Location: the delete removes every object under it.
+
 `--features` is `name:type:description` per column, comma-separated, Hive types (`bigint` for a
 Polars `Int64`, `double`, `string`, `timestamp`, `date`, `boolean`); a description holds no comma.
 `hops fg create --help` lists the rest. Every integer column is `bigint`. The generator builds the frame,
