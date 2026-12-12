@@ -124,6 +124,39 @@ column the group lacks is an error. A group past 100,000 rows is refused with th
 "/api/score": async (p) => predict("fraud", [[Number(p.get("amount")), Number(p.get("age"))]]),
 ```
 
+A page that moves follows a live group over one WebSocket: the rows as the group's job writes
+them, a fraction of a second after the feed, where the online store shows a write a few seconds
+late. In `server.js`, beside the route of the first view:
+
+```javascript
+const routes = { "/api/ticks": () => online("btc_ticks", 1, { order_by: [{ column: "ts", descending: true }], limit: 500 }) };
+const live = { "/api/live": ["btc_ticks", 1, ["product_id", "price", "ts"]] };
+```
+
+and in the page, with `follow` from `hops.js`:
+
+```javascript
+follow("api/live", {
+  start: async () => draw(await getJSON("api/ticks")),   // the view from the online rows, at every connect
+  onRows: (rows) => rows.forEach(apply),                  // rows as written, oldest first; the first repeat the last seconds
+  onDeletes: (keys) => keys.forEach(remove),              // primary keys of deleted rows
+});
+```
+
+The third part of a `live` entry names the columns a follower gets, the primary key among them.
+Always name them: without it every column of the group goes to every browser that follows,
+whatever `online()`'s `columns` show, and a public app's visitors are any browser. A missing number
+arrives as `null`. Times arrive as ISO 8601 in UTC with their offset, `Z` from `online()` and `+00:00` from `follow`:
+`new Date(value)` reads both. `apply` sets a row by its primary key and ignores one older than what the page shows, since the
+first rows after a connect repeat the last 10 s. One reader of the group's Kafka topic runs per app
+process, whatever the pages, and stops 60 s after the last page left. An app takes 20 followers at
+once (`LIVE_SOCKETS`); the next page, and a network that blocks WebSockets, gets the same view by
+`start()` every 2 s, then less often, with no code of its own. Hopsworks takes 100 WebSockets per
+instance pod for all apps, notebooks and terminals together: `LIVE_SOCKETS` times the live apps on
+a pod stays under that, so raise it only with the administrator. A hidden tab lets go and starts over when shown. Never
+write a poll loop, an event stream (SSE) or a held request for this: the Hopsworks app address holds
+few requests at once, and a held one stops every other app's.
+
 Python-only work the app needs (a model scored in the app, a Python library) is one more
 function in `sdk.py`'s `OPERATIONS`, called with `sdkCall("<op>", args, "<what failed, in
 words>")` from `server.js`; a library the app's environment lacks goes into a clone of it
