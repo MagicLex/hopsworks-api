@@ -3148,6 +3148,12 @@ def test_a_new_app_is_written_route_first_with_no_template_and_its_own_icon_colo
         < order.index("`static/app.js`")
     )
     assert "The first write is `index.html`" in order
+    # The twelve sim apps of 2026-12-12 typed the skeleton's head again in every index.html, 1,100 to
+    # 1,400 characters each: the builder writes the page's <main> and keeps the copy's head.
+    assert "the `<main>` of `static/index.html`" in order
+    assert "sed -i -e '/<main[ >]/,/<\\/main>/d' -e '/<body>/r /dev/stdin' apps/<name>/static/index.html <<'HTML'" in order
+    assert "the head is never typed again" in playbook
+    assert "a later change of one view is an edit in place, never the whole `<main>` again" in playbook
     assert "Library installs, vendored files, server code and test inputs all come after it." in order
     assert "A page never asks for a route that does not answer yet." in order
     assert "Write the whole app in one shot" in order
