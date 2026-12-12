@@ -635,6 +635,99 @@ def test_what_runs_in_a_named_environment_blocks_it(project):
     assert env.calls == []
 
 
+class AppWithJob(Item):
+    """An app as Hopsworks keeps one: a job of the app's name that the app's delete removes."""
+
+    def delete(self, force=None):
+        super().delete(force)
+        self.job._store.pop(self.job._key, None)
+
+
+def app_with_job(project, name, env):
+    project.apps[name] = AppWithJob(
+        project.apps,
+        name,
+        name=name,
+        _creator=ME.email,
+        agent_deployment_id=None,
+        environment_name=env,
+    )
+    job = project.job(name, config={"environmentName": env})
+    # As the SDK's job does once Hopsworks has deleted it: its delete answers 404.
+    job._fails = "Job not found."
+    project.apps[name].job = job
+    return project.apps[name], job
+
+
+def test_an_apps_own_job_does_not_block_the_apps_environment(project):
+    app, job = app_with_job(project, "glider", "glider-app-env")
+    env = project.env("glider-app-env")
+    project.job("etl")
+    result = run("--app", "glider", "--env", "glider-app-env", "--job", "etl", "--yes")
+    assert result.exit_code == 0, result.output
+    assert "Blocks:" not in result.output
+    assert "Still listed in Hopsworks: none" in result.output
+    assert app.calls[-1] == ("delete", None) and env.calls == [("delete", None)]
+    assert job.calls == []
+    assert not project.apps and not project.jobs and not project.envs
+
+
+def test_an_apps_job_still_blocks_when_its_app_is_not_named(project):
+    app_with_job(project, "glider", "glider-app-env")
+    env = project.env("glider-app-env")
+    result = run("--env", "glider-app-env", "--yes")
+    assert result.exit_code == 2
+    for line in ("app glider", "job glider"):
+        assert (
+            f"{line} runs in environment glider-app-env, and is not being deleted"
+            in result.output
+        )
+    assert env.calls == []
+
+
+def test_an_apps_job_named_beside_its_app_is_gone_and_the_rest_is_deleted(project):
+    app, job = app_with_job(project, "glider", "glider-app-env")
+    env = project.env("glider-app-env")
+    etl = project.job("etl")
+    result = run(
+        *("--app", "glider", "--job", "glider", "--job", "etl"),
+        *("--env", "glider-app-env", "--yes"),
+    )
+    assert result.exit_code == 0, result.output
+    assert "job glider: already gone: Hopsworks no longer lists it" in result.output
+    assert "not reached" not in result.output
+    assert "Still listed in Hopsworks: none" in result.output
+    assert etl.calls[-1] == ("delete", None) and env.calls == [("delete", None)]
+    assert not project.apps and not project.jobs and not project.envs
+
+
+def test_a_delete_answered_not_found_for_an_asset_still_listed_fails(project):
+    dep = project.deployment("churndep", fails="Model not found.")
+    model = project.model("churn", 3)
+    result = run("--deployment", "churndep", "--model", "churn:3", "--yes")
+    assert result.exit_code == 1
+    assert "deployment churndep: failed: Model not found." in result.output
+    assert "model churn v3: not reached: an earlier delete failed" in result.output
+    assert model.calls == [] and dep.calls == [("delete", True)]
+
+
+def test_a_job_no_app_of_this_run_took_fails_on_not_found_even_when_unlisted(project):
+    class Vanishing(Item):
+        def delete(self, force=None):
+            del self._store[self._key]
+            raise Missing(self._key)
+
+    project.jobs["etl"] = Vanishing(
+        project.jobs, "etl", name="etl", creator=rest_user(ME), job_schedule=None
+    )
+    model = project.model("churn", 3)
+    result = run("--job", "etl", "--model", "churn:3", "--yes")
+    assert result.exit_code == 1
+    assert "job etl: failed: etl" in result.output
+    assert "already gone" not in result.output
+    assert model.calls == []
+
+
 @pytest.mark.parametrize(
     "theirs, mine, flags, line",
     [
