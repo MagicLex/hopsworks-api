@@ -569,7 +569,7 @@ def _execute(run_id: str, session: Any, base: str, project: Any, host: str) -> b
             session=session,
             api_base=host,
             project_id=project.id,
-            project_name=project.name,
+            project_name=project.backing_name,
             deployment_id=deployment_id,
         )
         otel_base = _otel(host, project.id, deployment_id)

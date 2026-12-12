@@ -73,11 +73,11 @@ Every judge check and the analysis job take the same keys:
 - `provider`: `openai`, `anthropic`, `google`, `mistral`, `fireworks`, `groq`, `deepseek`, `xai`, `custom`.
 - `model`: the provider's model id. `agents.evaluators.judge_models(provider)` lists what the provider offers with the project's key.
 - `api_key_env`: the **name** of the environment variable holding the key; the key itself is never in the spec.
-- `base_url`: the endpoint, for `custom` or to point a provider elsewhere (Azure, a gateway, a self-hosted vLLM).
+- `base_url`: the endpoint, for `custom` or to point a provider elsewhere (Azure, a gateway, a self-hosted vLLM); a value `$NAME` is read from the environment at call time, and an unset one refuses the judge.
 - `headers`: extra headers as a dict; a value `$NAME` is replaced from the environment at call time (for gateway tokens).
 - `reasoning_effort`: for models that take one.
 
-Without `api_key_env` the provider's conventional variable is read (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, ...); set it for a job by adding it to your account's environment variables.
+On the project's LLM gateway, set `base_url` to the `Anthropic base URL` that `hops llm gateway status` shows (`provider="anthropic"`) or its `OpenAI base URL` (`provider="openai"`), `model` from the same command, and `api_key_env="SERVING_API_KEY"`: no provider key. Hopsworks sets `SERVING_API_KEY` in the project's jobs. Write the URL itself, never `"$HOPSWORKS_LLM_ANTHROPIC_BASE_URL"`: the evaluation job's judge does not read a variable there, and every trial fails with "judge call failed: Connection error". Without `api_key_env` the provider's conventional variable is read (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, ...); set it for a job by adding it to your account's environment variables.
 An `anthropic` judge with no key runs on the Claude Code login the user connected (`CLAUDE_CODE_OAUTH_TOKEN`, handed to the job by the platform), unless it names `api_key_env`, `base_url` or `headers`: Claude Code calls its own endpoint, so a routed judge needs a key.
 
 ## Built-in judge templates

@@ -16,12 +16,15 @@ Three steps, always in this order: `events` reads the user's recent events from
 the online `user_events` feature group, `retrieve` embeds the query with the
 registered sentence-transformers model and takes the k nearest chunks from the
 embedding feature group's vector index, and `answer` puts both into the context
-window of the LLM at LLM_URL (an OpenAI-compatible endpoint; model LLM_MODEL),
-with LLM_API_KEY. For a vLLM deployment in the same project, LLM_URL is
-project.get_model_serving().get_openai_url(), LLM_MODEL is the deployment name
-and LLM_API_KEY is a Hopsworks API key. The three come from the user's account environment variables,
-which Hopsworks sets in the deployment. Without them the answer says so and the
-retrieved context is still returned.
+window of the LLM. By default that is the project's LLM gateway, whose OpenAI base
+URL and model Hopsworks sets in the deployment as HOPSWORKS_LLM_OPENAI_BASE_URL and
+HOPSWORKS_LLM_MODEL, called with the project's API key SERVING_API_KEY. A user who
+wants their own endpoint sets LLM_URL (an OpenAI-compatible endpoint; model
+LLM_MODEL) and LLM_API_KEY in their account environment variables, which Hopsworks
+sets in the deployment and which then win. For a vLLM deployment in the same
+project, LLM_URL is project.get_model_serving().get_openai_url(), LLM_MODEL is the
+deployment name and LLM_API_KEY is a Hopsworks API key. Without either the answer
+says so and the retrieved context is still returned.
 
 Every step's inputs and outputs are logged and returned as `trace`, and sent
 as OpenTelemetry spans to the deployment's trace collector, which fills its
@@ -35,7 +38,6 @@ import contextlib
 import json
 import logging
 import os
-import re
 from typing import Any, TypedDict
 
 _logger = logging.getLogger("helpdesk_agent")
@@ -145,18 +147,6 @@ def context_prompt(state: State) -> str:
     )
 
 
-def _temperature(model: str) -> dict[str, float]:
-    """Temperature 0 for repeatable answers, left out for OpenAI's reasoning models.
-
-    The o-series, GPT-5 and GPT-6 set their own sampling, so they are sent none. Only
-    their whole ids match (o3, o4-mini, gpt-5.1), so a deployment named o11y keeps 0.
-    """
-    name = model.strip().lower().rsplit("/", 1)[-1]
-    if re.match(r"(o[134]|gpt-[56])([.-]|$)", name):
-        return {}
-    return {"temperature": 0}
-
-
 class Agent:
     """Loads the feature groups, the embedder and the LLM once; answers each request."""
 
@@ -177,12 +167,16 @@ class Agent:
 
     def _llm(self):
         url, key = os.environ.get("LLM_URL"), os.environ.get("LLM_API_KEY")
+        model = os.environ.get("LLM_MODEL", "gpt-6-luna")
         if not (url and key):
-            return None
+            url = os.environ.get("HOPSWORKS_LLM_OPENAI_BASE_URL")
+            key = os.environ.get("SERVING_API_KEY")
+            model = os.environ.get("HOPSWORKS_LLM_MODEL")
+            if not (url and key and model):
+                return None
         from langchain_openai import ChatOpenAI
 
-        model = os.environ.get("LLM_MODEL", "gpt-6-luna")
-        return ChatOpenAI(base_url=url, api_key=key, model=model, **_temperature(model))
+        return ChatOpenAI(base_url=url, api_key=key, model=model, max_tokens=1024)
 
     def _graph(self):
         from langgraph.graph import END, START, StateGraph
@@ -254,9 +248,11 @@ class Agent:
         prompt = context_prompt(state)
         if self.llm is None:
             answer = (
-                "No LLM is configured: set LLM_URL and LLM_API_KEY in your account "
-                "settings (Environment variables) and restart the agent. The documents "
-                "and events found for this question are listed below."
+                "No LLM is configured: Hopsworks set no LLM gateway in this deployment "
+                "(`hops llm gateway status` says why), and LLM_URL and LLM_API_KEY are not "
+                "set in your account settings (Environment variables). Restart the agent "
+                "once either is there. The documents and events found for this question "
+                "are listed below."
             )
         else:
             reply = self.llm.invoke([("system", SYSTEM_PROMPT), ("user", prompt)])

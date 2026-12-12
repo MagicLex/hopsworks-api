@@ -1,10 +1,5 @@
 # ruff: noqa: INP001
-"""Customer lookup.
-
-Shows a customer's latest features and churn score. A person types a customer
-id and sees the feature values and the score, and the ten highest-risk
-customers are listed on load. Reads the telco_churn_predictions feature group
-through Trino, which picks each customer's latest prediction and the top ten.
+"""App description.
 
 The description above is the app's record: `/hops app` writes it from the
 user's words and updates it on every edit, so the next edit starts from what
@@ -13,77 +8,133 @@ the app is now.
 A custom Hopsworks app: one process serving a JSON API under /api and a static
 JavaScript UI, bound to 0.0.0.0:$APP_PORT, with /health for the readiness probe.
 The UI calls the API with relative URLs, so the Hopsworks proxy mount
-(/hopsworks-api/pythonapp/<project>/<app>/) works without the app knowing it.
+(/hopsworks-api/pythonapp/<backing name>/<app>/) works without the app knowing it.
 """
 
 from __future__ import annotations
 
+import logging
 import os
 import threading
 import time
+from contextlib import asynccontextmanager, suppress
 from functools import lru_cache
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 STATIC = Path(__file__).resolve().parent / "static"
-# The feature group's Trino catalog follows its table format: delta, hudi or iceberg.
-PREDICTIONS = {"name": "telco_churn_predictions", "version": 1, "catalog": "delta"}
-MAX_LIMIT = 100
 CACHE_SECONDS = 30
+LOGIN_TRIES = 3  # 1 s, then 2 s between tries; the page retries on top
 
-# Trino picks each customer's latest prediction and the top k, so a request reads k rows,
-# not the prediction history.
-TOP = """
-SELECT customer_id, score FROM (
-  SELECT customer_id, score,
-         ROW_NUMBER() OVER (PARTITION BY customer_id ORDER BY predicted_at DESC) AS newest
-  FROM {table}
-) AS latest WHERE newest = 1
-ORDER BY score DESC
-LIMIT ?
-"""
-CUSTOMER = """
-SELECT score, predicted_at FROM {table}
-WHERE customer_id = ?
-ORDER BY predicted_at DESC
-LIMIT 1
-"""
-
-app = FastAPI(title="Customer lookup", docs_url=None, redoc_url=None)
-app.mount("/static", StaticFiles(directory=STATIC), name="static")
+log = logging.getLogger("app")
 _cache: dict[tuple, tuple[float, list]] = {}
 _cache_lock = threading.Lock()
+_login_lock = threading.Lock()
+_project: list = []
 
 
-@lru_cache(maxsize=1)
-def _connection():
-    # Deferred so the app starts and answers /health before the SDK connects.
-    import hopsworks
+def project():
+    """The logged-in project, made once for every route: the only place the app logs in.
 
-    project = hopsworks.login()
-    return project.get_trino_api().connect(
-        catalog=PREDICTIONS["catalog"], schema=f"{project.name.lower()}_featurestore"
+    Routes call this and nothing else to reach Hopsworks, and nothing resets it: a second
+    `hopsworks.login()` replaces the process's client while other requests still use it.
+    """
+    with _login_lock:
+        if not _project:
+            # Deferred so the app starts and answers /health before the SDK connects.
+            import hopsworks
+
+            for attempt in range(1, LOGIN_TRIES + 1):
+                try:
+                    _project.append(hopsworks.login())
+                    break
+                except Exception:
+                    log.exception("Login failed, try %d of %d", attempt, LOGIN_TRIES)
+                    if attempt == LOGIN_TRIES:
+                        raise
+                    time.sleep(2 ** (attempt - 1))
+        return _project[0]
+
+
+def unavailable(what: str, cause: Exception | None = None) -> HTTPException:
+    """A 503 the page retries, then shows: `what` in words for the user, the cause in the log only."""
+    if cause is not None:
+        log.warning("%s (%s)", what, cause, exc_info=cause)
+    return HTTPException(503, what, headers={"Retry-After": "3"})
+
+
+def deployment(name: str):
+    """A model deployment that is running, else a 503 in words while it is made or starts."""
+    try:
+        found = project().get_model_serving().get_deployment(name)
+        running = found is not None and found.is_running()
+    except Exception as exc:  # noqa: BLE001
+        raise unavailable(f"The model {name} is starting.", exc) from exc
+    if found is None:
+        raise unavailable(f"The model {name} is not deployed yet.")
+    if not running:
+        raise unavailable(f"The model {name} is starting.")
+    return found
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    """Log in while the page loads, so its first data request does not wait for it."""
+
+    def warm() -> None:
+        # Logged by project(); the first route that needs it tries again.
+        with suppress(Exception):
+            project()
+
+    threading.Thread(target=warm, daemon=True).start()
+    yield
+
+
+app = FastAPI(title="App", docs_url=None, redoc_url=None, lifespan=lifespan)
+app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+
+@lru_cache(maxsize=4)
+def _connection(catalog: str = "delta"):
+    """Trino on the project's feature store; `catalog` follows the table format: delta, hudi or iceberg."""
+    current = project()
+    # Off only where the client turns it off: run outside the cluster (a laptop, a build
+    # sandbox), Trino answers on an IP its certificate does not name. The app's pod
+    # leaves the variable unset and verifies.
+    verify = os.environ.get("HOPSWORKS_HOSTNAME_VERIFICATION", "true").lower() != "false"
+    return current.get_trino_api().connect(
+        catalog=catalog,
+        schema=f"{getattr(current, 'backing_name', current.name).lower()}_featurestore",
+        verify=verify,
     )
 
 
-def _table() -> str:
-    return f'"{PREDICTIONS["name"]}_{PREDICTIONS["version"]}"'
+def _query(
+    sql: str, params: tuple, catalog: str = "delta", missing_ok: bool = False
+) -> list[tuple]:
+    """Rows of `sql`, its values bound as parameters, from a cache of CACHE_SECONDS.
 
-
-def _query(sql: str, params: tuple) -> list[tuple]:
-    """Rows of `sql`, its values bound as parameters, from a cache of CACHE_SECONDS."""
-    key = (sql, params)
+    A failed read is a 503 the page retries; with `missing_ok`, a table not made yet
+    (a feature group the app creates on its first write) reads as no rows.
+    """
+    key = (sql, params, catalog)
     now = time.monotonic()
     with _cache_lock:
         hit = _cache.get(key)
         if hit and hit[0] > now:
             return hit[1]
-    cursor = _connection().cursor()
-    cursor.execute(sql.format(table=_table()), params)
-    rows = cursor.fetchall()
+    try:
+        cursor = _connection(catalog).cursor()
+        cursor.execute(sql, params)
+        rows = cursor.fetchall()
+    except Exception as exc:  # noqa: BLE001
+        if missing_ok and ("TABLE_NOT_FOUND" in str(exc) or "does not exist" in str(exc)):
+            return []
+        _connection.cache_clear()  # a broken Trino session is opened again; the login stays
+        raise unavailable("The data is not ready yet.", exc) from exc
     with _cache_lock:
         _cache[key] = (now + CACHE_SECONDS, rows)
         for stale in [k for k, (until, _) in _cache.items() if until <= now]:
@@ -103,26 +154,11 @@ def index() -> FileResponse:
     return FileResponse(STATIC / "index.html")
 
 
-@app.get("/api/top")
-def top(limit: int = Query(10, ge=1, le=MAX_LIMIT)) -> list[dict]:
-    """The customers with the highest score, each by its latest prediction."""
-    return [
-        {"customer_id": customer_id, "score": float(score)}
-        for customer_id, score in _query(TOP, (limit,))
-    ]
-
-
-@app.get("/api/customers/{customer_id}")
-def customer(customer_id: int) -> dict:
-    """One customer's latest score."""
-    rows = _query(CUSTOMER, (customer_id,))
-    if not rows:
-        raise HTTPException(status_code=404, detail=f"no predictions for customer {customer_id}")
-    score, predicted_at = rows[0]
-    return {"customer_id": customer_id, "score": float(score), "predicted_at": str(predicted_at)}
-
-
 if __name__ == "__main__":
     import uvicorn
+
+    logging.basicConfig(
+        level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
+    )
 
     uvicorn.run(app, host="0.0.0.0", port=int(os.environ.get("APP_PORT", "8080")))

@@ -21,6 +21,7 @@ import logging
 import os
 import re
 import sys
+import threading
 import warnings
 import weakref
 from typing import TYPE_CHECKING
@@ -159,6 +160,9 @@ class Connection:
         self._model_serving_api_cache = None
         self._serving_defaults_loaded = False
         self._serving_defaults_loading = False
+        # Reentrant: the load reads the serving settings through the client
+        # getters, which call back into the load on the same thread.
+        self._serving_defaults_lock = threading.RLock()
 
         self._connect()
 
@@ -219,7 +223,7 @@ class Connection:
             A feature store handle object to perform operations on.
         """
         if not name:
-            name = client._get_instance()._project_name
+            name = client._get_instance()._project_backing_name
         return self._feature_store_api._get(util._append_feature_store_suffix(name))
 
     @usage._method_logger
@@ -306,16 +310,23 @@ class Connection:
 
     @usage._method_logger
     @_connected
-    def _get_project(self, name: str | None = None) -> Project:
+    def _get_project(
+        self, name: str | None = None, project_id: int | None = None
+    ) -> Project:
         """Get an existing project.
 
         Parameters:
-            name: The name of the project.
+            name: The name of the project. A project name starts with a letter, so an all-digit `name` is a project id.
+            project_id: The id of the project. Takes precedence over `name`.
 
         Returns:
             A project handle object to perform operations on.
         """
         _client = client._get_instance()
+        if project_id is None and name and name.isdigit():
+            project_id = int(name)
+        if project_id is not None:
+            return self._project_api._get_project_by_id(project_id)
         if not name and not _client._project_name:
             raise ValueError(
                 "No project name provided. Please provide a project name or"
@@ -324,7 +335,11 @@ class Connection:
         if not _client._project_name:
             self._provide_project(name)
         elif not name:
-            name = client._get_instance()._project_name
+            # The connected project is known by id; its display name may be shared.
+            connected_id = getattr(_client, "_project_id", None)
+            if connected_id:
+                return self._project_api._get_project_by_id(connected_id)
+            name = _client._project_name
 
         return self._project_api._get_project(name)
 
@@ -369,12 +384,10 @@ class Connection:
         major_minor_backend = regexMatcher.search(self._backend_version).group(0)
 
         if major_minor_backend != major_minor_client:
-            print("\n", file=sys.stderr)
             warnings.warn(
                 f"The installed hopsworks client version {client_version} may not be compatible with the connected Hopsworks backend version {self._backend_version}. \nTo ensure compatibility please install the latest bug fix release matching the minor version of your backend ({major_minor_backend}) by running 'pip install hopsworks=={major_minor_backend}.*'",
                 stacklevel=1,
             )
-            sys.stderr.flush()
 
     @_not_connected
     def _connect(self) -> None:
@@ -499,43 +512,48 @@ class Connection:
         ``client._load_serving_defaults``) rather than during login, so a caller
         that never deploys a model pays neither the requests nor the import.
         """
-        if (
-            self._serving_defaults_loaded
-            or self._serving_defaults_loading
-            or not self._connected
-            or not self._project
-        ):
-            return
-        # Loading reads the serving settings itself (via the client getters), so
-        # the in-progress flag stops that recursion; ``loaded`` is only set once
-        # the load succeeded, or was deliberately skipped, so a transient error
-        # leaves the next call free to retry.
-        self._serving_defaults_loading = True
-        try:
-            serving_available = self._variable_api._get_data_science_profile_enabled()
-            if serving_available:
-                try:
-                    # istio client, default resources,...
-                    self._model_serving_api._load_default_configuration()
-                except RestAPIError as e:
-                    if e.response.error_code == 403 and e.error_code == 320004:
-                        print(
-                            'The used API key does not include "SERVING" scope, the related functionality will be disabled.'
-                        )
-                        _logger.debug(f"The ignored exception: {e}")
-                        serving_available = False
-                    else:
-                        raise e
-            if not serving_available:
-                # Serving is off for this session: give the getters definite
-                # values (no KServe, no instance limits, no Knative domain)
-                # instead of None.
-                client._set_kserve_installed(False)
-                client._set_serving_num_instances_limits([-1, -1])
-                client._set_knative_domain("")
-            self._serving_defaults_loaded = True
-        finally:
-            self._serving_defaults_loading = False
+        # Other threads wait here until the load ends, instead of seeing the
+        # in-progress flag and going on without the istio client.
+        with self._serving_defaults_lock:
+            if (
+                self._serving_defaults_loaded
+                or self._serving_defaults_loading
+                or not self._connected
+                or not self._project
+            ):
+                return
+            # Loading reads the serving settings itself (via the client getters), so
+            # the in-progress flag stops that recursion; ``loaded`` is only set once
+            # the load succeeded, or was deliberately skipped, so a transient error
+            # leaves the next call free to retry.
+            self._serving_defaults_loading = True
+            try:
+                serving_available = (
+                    self._variable_api._get_data_science_profile_enabled()
+                )
+                if serving_available:
+                    try:
+                        # istio client, default resources,...
+                        self._model_serving_api._load_default_configuration()
+                    except RestAPIError as e:
+                        if e.response.error_code == 403 and e.error_code == 320004:
+                            print(
+                                'The used API key does not include "SERVING" scope, the related functionality will be disabled.'
+                            )
+                            _logger.debug(f"The ignored exception: {e}")
+                            serving_available = False
+                        else:
+                            raise e
+                if not serving_available:
+                    # Serving is off for this session: give the getters definite
+                    # values (no KServe, no instance limits, no Knative domain)
+                    # instead of None.
+                    client._set_kserve_installed(False)
+                    client._set_serving_num_instances_limits([-1, -1])
+                    client._set_knative_domain("")
+                self._serving_defaults_loaded = True
+            finally:
+                self._serving_defaults_loading = False
 
     def _close(self) -> None:
         """Close a connection gracefully.
@@ -567,8 +585,9 @@ class Connection:
         self._feature_store_api = None
         self._model_registry_api = None
         self._model_serving_api = None
-        self._serving_defaults_loaded = False
-        self._serving_defaults_loading = False
+        with self._serving_defaults_lock:
+            self._serving_defaults_loaded = False
+            self._serving_defaults_loading = False
         self._connected = False
         _logger.info("Connection closed.")
 

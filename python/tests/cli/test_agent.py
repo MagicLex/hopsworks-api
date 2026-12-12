@@ -85,7 +85,7 @@ def test_agent_start_calls_sdk(mock_project):
     ms.get_deployment.return_value = agent
     mock_project.get_model_serving.return_value = ms
 
-    result = CliRunner().invoke(cli, ["agent", "start", "my-agent", "--wait", "30"])
+    result = CliRunner().invoke(cli, ["agent", "start", "my-agent", "--timeout", "30"])
     assert result.exit_code == 0, result.output
     agent.start.assert_called_with(await_running=30)
 
@@ -96,7 +96,7 @@ def test_agent_stop_calls_sdk(mock_project):
     ms.get_deployment.return_value = agent
     mock_project.get_model_serving.return_value = ms
 
-    result = CliRunner().invoke(cli, ["agent", "stop", "my-agent", "--wait", "45"])
+    result = CliRunner().invoke(cli, ["agent", "stop", "my-agent", "--timeout", "45"])
     assert result.exit_code == 0, result.output
     agent.stop.assert_called_with(await_stopped=45)
 
@@ -137,7 +137,12 @@ def test_agent_logs_one_shot_defaults_to_kubernetes_source(mock_project):
     result = CliRunner().invoke(cli, ["agent", "logs", "my-agent", "--tail", "5"])
     assert result.exit_code == 0, result.output
     agent.read_logs.assert_called_with(
-        component="predictor", tail=5, source="kubernetes", since=None, until=None
+        component="predictor",
+        tail=5,
+        source="kubernetes",
+        since=None,
+        until=None,
+        previous=False,
     )
     assert "line1" in result.output
 
@@ -213,6 +218,32 @@ def test_agent_create_invokes_deploy_agent(mock_project, tmp_path):
     assert kwargs["resources"] is None
 
 
+def test_agent_create_prints_the_restart_notice_once_on_its_success_line(
+    mock_project, tmp_path
+):
+    import warnings
+
+    notice = "The deployment restarts: the project's compute quota has no room."
+    ms = mock.MagicMock()
+    created = _agent_mock("entry")
+    created._notice = notice
+
+    def deploy(**_kwargs):
+        warnings.warn(notice, stacklevel=2)
+        return created
+
+    ms.deploy_agent.side_effect = deploy
+    mock_project.get_model_serving.return_value = ms
+    entry = tmp_path / "entry.py"
+    entry.write_text("def predict(x):\n    return x\n")
+
+    result = CliRunner().invoke(cli, ["agent", "create", str(entry)])
+
+    assert result.exit_code == 0, result.output
+    assert f"Created agent entry. {notice}" in result.output
+    assert result.output.count("The deployment restarts") == 1
+
+
 def test_agent_create_sets_a_memory_limit(mock_project, tmp_path):
     ms = mock.MagicMock()
     ms.deploy_agent.return_value = _agent_mock("entry")
@@ -225,8 +256,9 @@ def test_agent_create_sets_a_memory_limit(mock_project, tmp_path):
     assert result.exit_code == 0, result.output
     resources = ms.deploy_agent.call_args.kwargs["resources"]
     assert resources.limits.memory == 3072
-    # The rest keep the platform defaults.
-    assert resources.limits.cores is not None and resources.requests.memory is not None
+    # What is not given is left for the backend to fill.
+    assert resources.limits.cores is None
+    assert resources.requests is None
 
 
 def test_agent_list_falls_back_to_model_name_heuristic(mock_project):

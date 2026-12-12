@@ -104,6 +104,44 @@ class TestDatasetApiUploadChunk:
         # DatasetErrorCode range=110000, UPLOAD_DISK_SPACE_ERROR code=55
         assert DatasetApi.DATASET_ERROR_CODE_UPLOAD_DISK_SPACE == 110055
 
+    def test_project_quota_error_carries_the_server_message(self, mocker):
+        api = DatasetApi()
+        message = (
+            "Project demo reached its storage quota: 10.0 of 10 GiB used in "
+            "Resources. Ask for more: https://example.test/billing"
+        )
+        error = _make_rest_api_error(
+            DatasetApi.DATASET_ERROR_CODE_PROJECT_STORAGE_QUOTA, status_code=412
+        )
+        error.response.json.return_value["usrMsg"] = message
+        error.user_message = message
+        mocker.patch.object(api, "_upload_request", side_effect=error)
+        chunk = Chunk(b"data", 1, "pending")
+
+        with pytest.raises(DatasetException) as exc_info:
+            api._upload_chunk({}, "/test/path", "file.txt", chunk, None, 3, 0)
+
+        assert message in str(exc_info.value)
+        assert "storage is full" not in str(exc_info.value).lower()
+        assert chunk.status == "failed"
+
+    def test_project_quota_error_is_not_retried(self, mocker):
+        api = DatasetApi()
+        error = _make_rest_api_error(
+            DatasetApi.DATASET_ERROR_CODE_PROJECT_STORAGE_QUOTA, status_code=412
+        )
+        mock_upload = mocker.patch.object(api, "_upload_request", side_effect=error)
+        chunk = Chunk(b"data", 1, "pending")
+
+        with pytest.raises(DatasetException):
+            api._upload_chunk({}, "/test/path", "file.txt", chunk, None, 3, 0)
+
+        assert mock_upload.call_count == 1
+
+    def test_dataset_error_code_project_storage_quota_constant(self):
+        # DatasetErrorCode range=110000, PROJECT_STORAGE_QUOTA_EXCEEDED code=59
+        assert DatasetApi.DATASET_ERROR_CODE_PROJECT_STORAGE_QUOTA == 110059
+
     def test_upload_not_allowed_error_names_the_policy(self, mocker):
         # Arrange
         api = DatasetApi()
@@ -282,6 +320,64 @@ class TestDatasetApiUploadChunk:
         mock_profile.assert_not_called()
 
 
+class TestDatasetApiUploadReadBack:
+    """A quota refusal the server lost used to answer 200 with an empty file."""
+
+    def _upload(self, mocker, tmp_path, content: bytes, stored_size: int):
+        api = DatasetApi()
+        mocker.patch.object(api, "_upload_request")
+        get = mocker.patch.object(
+            api, "_get", return_value={"attributes": {"size": stored_size}}
+        )
+        local = tmp_path / "data.bin"
+        local.write_bytes(content)
+        api._upload_file("data.bin", str(local), "/Projects/p/Resources", 4, 2, 0, 0)
+        return get
+
+    def test_size_mismatch_raises(self, mocker, tmp_path):
+        with pytest.raises(DatasetException) as exc_info:
+            self._upload(mocker, tmp_path, b"0123456789", 0)
+
+        assert "/Projects/p/Resources/data.bin" in str(exc_info.value)
+        assert "0 of 10 bytes" in str(exc_info.value)
+
+    def test_matching_size_reads_back_once(self, mocker, tmp_path):
+        get = self._upload(mocker, tmp_path, b"0123456789", 10)
+
+        get.assert_called_once_with("/Projects/p/Resources/data.bin")
+
+    def test_empty_file_skips_the_read_back(self, mocker, tmp_path):
+        get = self._upload(mocker, tmp_path, b"", 0)
+
+        get.assert_not_called()
+
+
+class TestDatasetApiFlowIdentifier:
+    def _identifiers(self, mocker, tmp_path, content: bytes):
+        api = DatasetApi()
+        sent = mocker.patch.object(api, "_upload_request")
+        mocker.patch.object(
+            api, "_get", return_value={"attributes": {"size": len(content)}}
+        )
+        local = tmp_path / "data.bin"
+        local.write_bytes(content)
+        api._upload_file("data.bin", str(local), "/Projects/p/Resources", 4, 2, 0, 0)
+        return [call.args[0]["flowIdentifier"] for call in sent.call_args_list]
+
+    def test_chunks_of_one_upload_share_one_identifier(self, mocker, tmp_path):
+        ids = self._identifiers(mocker, tmp_path, b"0123456789")
+
+        assert len(ids) == 3
+        assert len(set(ids)) == 1
+        assert ids[0].startswith("10_data.bin_")
+
+    def test_two_uploads_of_the_same_file_differ(self, mocker, tmp_path):
+        first = self._identifiers(mocker, tmp_path, b"0123456789")
+        second = self._identifiers(mocker, tmp_path, b"0123456789")
+
+        assert first[0] != second[0]
+
+
 class TestDatasetApiTags:
     def _patch_client(self, mocker, send_request_return) -> MagicMock:
         client_instance = MagicMock()
@@ -374,7 +470,8 @@ class TestDatasetApiMkdir:
     def _patch_client(self, mocker, send_request_return) -> MagicMock:
         client_instance = MagicMock()
         client_instance._project_id = 119
-        client_instance._project_name = "my_project"
+        client_instance._project_name = "My Project"
+        client_instance._project_backing_name = "my_project"
         client_instance._send_request.return_value = send_request_return
         mocker.patch(
             "hopsworks_common.core.dataset_api.client._get_instance",
@@ -406,3 +503,49 @@ class TestDatasetApiMkdir:
         assert call.args[0] == "POST"
         assert call.args[1] == ["project", 119, "dataset", "my_dataset"]
         assert call.kwargs["query_params"]["action"] == "create"
+
+
+class TestDatasetApiReadContent:
+    @pytest.mark.parametrize(
+        "path, expected",
+        [
+            ("/Projects/p/Users/u/app.py", "Projects/p/Users/u/app.py"),
+            ("Users/u/app.py", "Users/u/app.py"),
+        ],
+    )
+    def test_read_content_takes_absolute_and_project_relative_paths(
+        self, mocker, path, expected
+    ):
+        client_instance = MagicMock()
+        client_instance._project_id = 1
+        mocker.patch(
+            "hopsworks_common.core.dataset_api.client._get_instance",
+            return_value=client_instance,
+        )
+
+        DatasetApi().read_content(path)
+
+        path_params = client_instance._send_request.call_args.args[1]
+        assert path_params == [
+            "project",
+            1,
+            "dataset",
+            "download",
+            "with_auth",
+            expected,
+        ]
+
+
+class TestDatasetApiList:
+    def test_a_hopsworks_path_stays_posix_on_windows(self, mocker):
+        import ntpath
+
+        mocker.patch("hopsworks_common.core.dataset_api.client._get_instance")
+        mocker.patch("hopsworks_common.core.dataset_api.os.path", ntpath)
+        listed = mocker.patch.object(
+            DatasetApi, "_list_dataset_path", return_value=(0, [])
+        )
+
+        DatasetApi().list("Resources/ontology/sales/graph")
+
+        assert listed.call_args.args[0] == "Resources/ontology/sales/graph"

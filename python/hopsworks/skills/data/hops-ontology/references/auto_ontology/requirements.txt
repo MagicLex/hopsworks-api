@@ -1,0 +1,7 @@
+# The ontology app for the ontology factory, at the commit the build pins: Hopsable's fork, the commit Hopsable's
+# python-feature-pipeline image ships (HABLE-369: the platform embedder and the semantic foreign keys on it). The
+# environment phase uses python-feature-pipeline when its image ships this commit, else installs this file into a clone
+# of it named after the commit. Change the commit here only.
+auto-ontology-server @ git+https://github.com/MagicLex/ontology-app@a6effac0470e244b373d11fdb96fda90e4eec36b
+# The jobs read the sources through Trino with the hopsworks client's trino extra, which python-feature-pipeline ships.
+trino[sqlalchemy]==0.336.0

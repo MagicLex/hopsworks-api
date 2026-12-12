@@ -615,6 +615,29 @@ def _resolve_headers(
     return resolved
 
 
+def _resolve_base_url(
+    config: JudgeConfig, environ: dict[str, str] | None = None
+) -> str:
+    """The base URL, a "$NAME" value read from the environment at call time.
+
+    The project's LLM gateway URL is a cluster address that Hopsworks sets in each
+    workload, so a stored judge names its variable. One that is not set refuses:
+    the provider's own endpoint would receive the project's API key.
+    """
+    value = config.base_url
+    if not (value.startswith("$") and len(value) > 1):
+        return value
+    env = environ if environ is not None else os.environ
+    resolved = env.get(value[1:], "")
+    if not resolved:
+        raise JudgeConfigError(
+            f"base_url names {value[1:]}, which is not set in the environment. "
+            "Hopsworks sets the LLM gateway variables in the project's jobs, apps, "
+            "deployments and Jupyter while its LLM gateway access is on."
+        )
+    return resolved
+
+
 def _client_options(
     api_key: str, base_url: str, headers: dict[str, str]
 ) -> dict[str, Any]:
@@ -640,7 +663,7 @@ def _completer_for(config: JudgeConfig, api_key: str) -> Callable[[str], str]:
     registry = PROVIDERS.get(config.provider, PROVIDERS["openai"])
     # An explicit base_url overrides the registry's, which is how someone points
     # a known provider at a proxy without inventing a new provider name.
-    base_url = config.base_url or registry["base_url"]
+    base_url = _resolve_base_url(config) or registry["base_url"]
     model = config.model or registry["default_model"]
     headers = _resolve_headers(config)
     if registry["adapter"] == "openai":

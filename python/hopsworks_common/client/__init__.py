@@ -71,10 +71,12 @@ def _get_instance() -> hopsworks.Client | external.Client:
 
 @also_available_as("hopsworks.client._stop")
 def _stop() -> None:
-    global _client
+    global _client, _connection
     if _client:
         _client._close()
     _client = None
+    # A closed or failed connection reports no backend version; later calls must not read it.
+    _connection = None
     # Only touch the istio client if that subpackage was ever imported; importing
     # it here just to close nothing would pull in grpc and pandas.
     istio = sys.modules.get("hopsworks_common.client.istio")

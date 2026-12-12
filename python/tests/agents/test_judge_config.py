@@ -1464,3 +1464,91 @@ class TestARoutedJudgeNeverRunsOnTheLogin:
             self.config(base_url="https://judge-gateway.invalid/v1")
         )
         assert "CLAUDE_CODE_OAUTH_TOKEN" in _api_key_source(self.config())
+
+
+class TestABaseUrlFromTheEnvironment:
+    """A stored judge names the gateway URL's variable; the cluster address stays out of it."""
+
+    def test_a_dollar_base_url_is_read_at_call_time(self):
+        config = jc._parse_judge_config(
+            {"provider": "anthropic", "base_url": "$HOPSWORKS_LLM_ANTHROPIC_BASE_URL"}
+        )
+        assert config.base_url == "$HOPSWORKS_LLM_ANTHROPIC_BASE_URL"
+        assert (
+            jc._resolve_base_url(
+                config, environ={"HOPSWORKS_LLM_ANTHROPIC_BASE_URL": "http://gw/a"}
+            )
+            == "http://gw/a"
+        )
+        plain = jc._parse_judge_config({"provider": "anthropic", "base_url": "http://x"})
+        assert jc._resolve_base_url(plain, environ={}) == "http://x"
+
+    def test_an_unset_variable_refuses_instead_of_calling_the_provider(
+        self, monkeypatch
+    ):
+        monkeypatch.delenv("HOPSWORKS_LLM_ANTHROPIC_BASE_URL", raising=False)
+        config = jc._parse_judge_config(
+            {"provider": "anthropic", "base_url": "$HOPSWORKS_LLM_ANTHROPIC_BASE_URL"}
+        )
+        with pytest.raises(JudgeConfigError, match="HOPSWORKS_LLM_ANTHROPIC_BASE_URL"):
+            jc._completer_for(config, "project-key")
+
+    def test_the_anthropic_client_calls_the_resolved_url(self, monkeypatch):
+        import threading
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+
+        seen = []
+
+        class Gateway(BaseHTTPRequestHandler):
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers["Content-Length"]))
+                credential = self.headers.get("x-api-key") or self.headers.get(
+                    "Authorization", ""
+                ).removeprefix("Bearer ")
+                seen.append((self.path, credential, json.loads(body)))
+                reply = json.dumps(
+                    {
+                        "id": "msg_1",
+                        "type": "message",
+                        "role": "assistant",
+                        "model": "m",
+                        "content": [{"type": "text", "text": '{"score": 5}'}],
+                        "stop_reason": "end_turn",
+                        "stop_sequence": None,
+                        "usage": {"input_tokens": 1, "output_tokens": 1},
+                    }
+                ).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(reply)))
+                self.end_headers()
+                self.wfile.write(reply)
+
+            def log_message(self, *args):
+                pass
+
+        server = HTTPServer(("127.0.0.1", 0), Gateway)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            monkeypatch.setenv(
+                "HOPSWORKS_LLM_ANTHROPIC_BASE_URL",
+                f"http://127.0.0.1:{server.server_port}/v1/demo/v1/anthropic",
+            )
+            config = jc._parse_judge_config(
+                {
+                    "provider": "anthropic",
+                    "model": "hopsable-anthropic/claude-sonnet-5-5",
+                    "base_url": "$HOPSWORKS_LLM_ANTHROPIC_BASE_URL",
+                }
+            )
+            assert jc._completer_for(config, "project-key")("hello") == '{"score": 5}'
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=5)
+        assert len(seen) == 1
+        path, key, body = seen[0]
+        assert path == "/v1/demo/v1/anthropic/v1/messages"
+        assert key == "project-key"
+        assert body["model"] == "hopsable-anthropic/claude-sonnet-5-5"

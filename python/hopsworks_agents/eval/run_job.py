@@ -493,7 +493,7 @@ def _execute(run_id: str, session, base: str, project, host: str, args) -> bool:
             session=session,
             api_base=host,
             project_id=project.id,
-            project_name=project.name,
+            project_name=project.backing_name,
             deployment_id=run["deploymentId"],
         )
         sources = _check_sources(session, base, host, project, run)
@@ -628,7 +628,7 @@ def _check_sources(session, base: str, host: str, project, run: dict[str, Any]):
             ).json()
             if str(suite.get("status") or "").upper() == "PUBLISHED":
                 snapshot_dir = (
-                    f"/Projects/{project.name}/Resources/agent_evals/suites/"
+                    f"/Projects/{project.backing_name}/Resources/agent_evals/suites/"
                     f"{suite_id}/v{suite.get('version') or version or 1}/checks"
                 )
         except Exception:  # noqa: BLE001 -- then this run does not pin
@@ -639,7 +639,7 @@ def _check_sources(session, base: str, host: str, project, run: dict[str, Any]):
         dataset_api = None
     return _CheckSources(
         dataset_api=dataset_api,
-        project_name=project.name,
+        project_name=project.backing_name,
         serving_view=serving_view,
         snapshot_dir=snapshot_dir,
     )

@@ -674,6 +674,7 @@ class TestOneExecution:
     class Project:
         id = 9
         name = "demo"
+        backing_name = "demo_backing"
 
         def __init__(self, store):
             self._store = store
@@ -714,6 +715,36 @@ class TestOneExecution:
         assert set(store.group.frames[0]["cluster_id"]) == {
             clusters["cluster_id"].iloc[0]
         }
+
+    def test_the_agent_client_is_given_the_backing_name(self, monkeypatch):
+        seen = {}
+
+        class Stop(Exception):
+            pass
+
+        def client(**kwargs):
+            seen.update(kwargs)
+            raise Stop
+
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
+        monkeypatch.setattr(rj, "_completer_for", lambda config, key: good_reply)
+        monkeypatch.setattr(rj, "HopsworksAgentClient", client)
+        session = FakeSession(
+            [feedback(0)],
+            details={"trace-0": detail()},
+            run=run_row(),
+            job={"config": {"provider": "anthropic", "model": "m"}},
+        )
+
+        rj._execute(
+            "run-1",
+            session,
+            "http://h/agent-evals",
+            self.Project(FakeFeatureStore()),
+            "http://h",
+        )
+
+        assert seen["project_name"] == "demo_backing"
 
     def test_a_window_nothing_could_be_analysed_in_fails(self, monkeypatch):
         """Every model call failing is not a reviewed window.

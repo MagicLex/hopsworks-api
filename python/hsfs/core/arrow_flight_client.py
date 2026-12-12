@@ -20,7 +20,10 @@ import contextlib
 import inspect
 import json
 import logging
+import random
 import re
+import threading
+import time
 import warnings
 from functools import wraps
 from typing import TYPE_CHECKING, Any
@@ -32,29 +35,67 @@ from retrying import retry
 if not HAS_PYARROW:
     raise ModuleNotFoundError(pyarrow_not_installed_message)
 
-import pyarrow
-import pyarrow._flight
-import pyarrow.flight
 from hopsworks_common import client
 from hopsworks_common.client.exceptions import FeatureStoreException
 from hopsworks_common.core.constants import HAS_POLARS, polars_not_installed_message
-from hsfs import feature_group
+from hsfs import feature_group, training_dataset_split
 from hsfs.core.variable_api import VariableApi
 from hsfs.storage_connector import StorageConnector
-from pyarrow.flight import FlightServerError
 
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
+    import pyarrow
     from hsfs.constructor import query
     from hsfs.constructor.fs_query import FsQuery
 
-
-if HAS_POLARS:
-    import polars as pl
-
 _logger = logging.getLogger(__name__)
+
+
+def _holds_integers(data_type) -> bool:
+    import pyarrow
+
+    if pyarrow.types.is_integer(data_type):
+        return True
+    if (
+        pyarrow.types.is_list(data_type)
+        or pyarrow.types.is_large_list(data_type)
+        or pyarrow.types.is_fixed_size_list(data_type)
+    ):
+        return _holds_integers(data_type.value_type)
+    if pyarrow.types.is_map(data_type):
+        return _holds_integers(data_type.key_type) or _holds_integers(
+            data_type.item_type
+        )
+    if pyarrow.types.is_struct(data_type):
+        return any(_holds_integers(field.type) for field in data_type)
+    return False
+
+
+def _to_pandas_with_exact_integers(table: pyarrow.Table):
+    """The plain pandas conversion, with the exact values of the integers it rounds.
+
+    The plain conversion turns an integer holding a null into float64, also inside lists and
+    structs, which rounds values above 2^53. Those columns are kept exactly in `frame.attrs`
+    for the split hash; the frame itself is what a plain read returns.
+    """
+    import pyarrow
+
+    frame = table.to_pandas()
+    rounded = [
+        field.name
+        for field, column in zip(table.schema, table.columns, strict=True)
+        if _holds_integers(field.type)
+        and (column.null_count or not pyarrow.types.is_integer(field.type))
+    ]
+    if rounded:
+        exact = table.select(rounded).to_pandas(integer_object_nulls=True)
+        frame.attrs[training_dataset_split.EXACT_COLUMNS_ATTR] = {
+            name: exact[name].tolist() for name in rounded
+        }
+    return frame
+
 
 _arrow_flight_instance = None
 
@@ -81,16 +122,28 @@ def _disable_feature_query_service_client():
 
 
 def _should_retry(exception):
+    import pyarrow._flight
+
+    return isinstance(exception, pyarrow._flight.FlightUnavailableError)
+
+
+def _should_retry_write(exception):
+    import pyarrow._flight
+
     return isinstance(exception, pyarrow._flight.FlightUnavailableError)
 
 
 def _is_feature_query_service_queue_full_error(exception):
+    import pyarrow._flight
+
     return isinstance(
         exception, pyarrow._flight.FlightServerError
     ) and "no free slot available for" in str(exception)
 
 
 def _is_no_commits_found_error(exception):
+    import pyarrow._flight
+
     return isinstance(
         exception, pyarrow._flight.FlightServerError
     ) and "No commits found" in str(exception)
@@ -102,6 +155,8 @@ _ENDPOINT_REFUSAL = "resolves to a loopback, link-local or unspecified address"
 
 
 def _is_no_metadata_found_error(exception):
+    import pyarrow._flight
+
     return isinstance(exception, pyarrow._flight.FlightServerError) and any(
         msg in str(exception)
         for msg in ["No hudi properties found", "No delta logs found"]
@@ -109,6 +164,8 @@ def _is_no_metadata_found_error(exception):
 
 
 def _is_no_data_found_error(exception):
+    import pyarrow._flight
+
     # Error message: 'No data found for featuregroup fg_read_uvbhz.fg_polars_online_true_1. Detail: Failed....
     return isinstance(
         exception, pyarrow._flight.FlightServerError
@@ -121,6 +178,8 @@ def _data_source_error(exception) -> str | None:
     A member reading through their own credentials needs the database's reason to tell a missing grant from a wrong password.
     A user whose endpoint is refused needs to know that the endpoint failed, not the store.
     """
+    import pyarrow._flight
+
     if not isinstance(exception, pyarrow._flight.FlightServerError):
         return None
     if _ENDPOINT_REFUSAL in str(exception):
@@ -132,6 +191,8 @@ def _data_source_error(exception) -> str | None:
 
 
 def _should_retry_healthcheck(exception):
+    import pyarrow._flight
+
     return isinstance(
         exception,
         (pyarrow._flight.FlightUnavailableError, pyarrow._flight.FlightTimedOutError),
@@ -213,6 +274,7 @@ class ArrowFlightClient:
         StorageConnector.HOPSWORKS,
         StorageConnector.S3,
         StorageConnector.GLUE,
+        StorageConnector.HOPSFS,
     ]
     # Oracle rides on StorageConnector.SQL above — it's distinguished on the
     # backend by sqlConnector.databaseType == "ORACLE". Keep that routing in
@@ -226,6 +288,10 @@ class ArrowFlightClient:
     DEFAULT_TIMEOUT_SECONDS = 900
     DEFAULT_HEALTHCHECK_TIMEOUT_SECONDS = 5
     DEFAULT_GRPC_MIN_RECONNECT_BACKOFF_MS = 2000
+    # A read after about this many seconds (0.5 to 1.5 times, drawn per connection) opens a new connection, so
+    # long-lived clients spread over the Query Service replicas, including those added after they connected.
+    # 0 keeps one connection.
+    DEFAULT_MAX_CONNECTION_AGE_SECONDS = 60
 
     def __init__(self, disabled_for_session: bool = False):
         _logger.debug("Initializing Hopsworks Query Service Client.")
@@ -235,8 +301,16 @@ class ArrowFlightClient:
         )
 
         self._enabled_on_cluster: bool = False
+        self._disabled_reason: str | None = None
         self._host_url: str | None = None
         self._connection: pyarrow.flight.FlightClient | None = None
+        self._max_connection_age: float = (
+            ArrowFlightClient.DEFAULT_MAX_CONNECTION_AGE_SECONDS
+        )
+        self._connected_at: float | None = None
+        self._age_factor: float = 1.0
+        self._server_version = None
+        self._connection_lock = threading.Lock()
         if disabled_for_session:
             self._disable_for_session(on_purpose=True)
             return
@@ -249,6 +323,8 @@ class ArrowFlightClient:
         )
 
         self._certificates_json: str | None = None
+        # Set before the health check, which can fail and leave the client enabled for a later read.
+        self._server_version: bytes | None = None
 
         try:
             self._check_cluster_service_enabled()
@@ -275,8 +351,6 @@ class ArrowFlightClient:
                 action.type for action in self._connection.list_actions()
             ]:
                 self._server_version = self._get_server_version()
-            else:
-                self._server_version = None
             if self._server_version is None:
                 self._register_certificates()
         except Exception as e:
@@ -327,25 +401,28 @@ class ArrowFlightClient:
         self, message: str | None = None, on_purpose: bool = False
     ) -> None:
         self._disabled_for_session = True
+        self._disabled_reason = message
         if on_purpose:
             warnings.warn(
                 "Hopsworks Query Service will be disabled for this session.",
                 stacklevel=1,
             )
-        if self._enabled_on_cluster:
+        elif not self._enabled_on_cluster:
             warnings.warn(
-                "Hospworks Query Service is disabled on cluster. Contact your administrator to enable it.",
+                "Hopsworks Query Service is disabled on cluster. Contact your administrator to enable it.",
                 stacklevel=1,
             )
         else:
             warnings.warn(
-                f"Client initialisation failed: {message}. Hopsworks Query Service will be disabled for this session."
-                "If you believe this is a transient error, you can call `(hopsworks.)hsfs.reset_offline_query_service_client()`"
+                f"Client initialisation failed: {message}. Hopsworks Query Service will be disabled for this session. "
+                "If you believe this is a transient error, you can call `fs._reset_hopsworks_feature_query_service_client()` on the feature store"
                 " to re-enable it.",
                 stacklevel=1,
             )
 
     def _initialize_flight_client(self):
+        import pyarrow.flight
+
         (tls_root_certs, cert_chain, private_key) = self._extract_certs()
         self._connection = pyarrow.flight.FlightClient(
             location=self.host_url,
@@ -358,9 +435,38 @@ class ArrowFlightClient:
                     # https://arrow.apache.org/docs/cpp/flight.html#excessive-traffic
                     "GRPC_ARG_MIN_RECONNECT_BACKOFF_MS",
                     ArrowFlightClient.DEFAULT_GRPC_MIN_RECONNECT_BACKOFF_MS,
-                )
+                ),
+                # Inside the cluster the service name resolves to every replica: spread the calls over them.
+                ("grpc.lb_policy_name", "round_robin"),
             ],
         )
+        self._connected_at = time.monotonic()
+        # Processes started together would otherwise reconnect together and land on the same replicas.
+        self._age_factor = random.uniform(0.5, 1.5)
+
+    def _connection_for_read(self) -> pyarrow.flight.FlightClient:
+        """The connection a read uses for all its calls, new once the current one is older than max_connection_age.
+
+        The service picks a replica per connection (a load balancer, or DNS with pick_first), so a client that keeps
+        one connection keeps one replica. A read already running keeps the connection it started with.
+        """
+        if (
+            self._max_connection_age
+            and self._connected_at is not None
+            and self._connection_is_old()
+        ):
+            with self._connection_lock:
+                if self._connection_is_old():
+                    _logger.debug("Reconnecting to Hopsworks Query Service.")
+                    self._initialize_flight_client()
+                    if self._server_version is None:
+                        # a server without get-version keeps client certificates per replica
+                        self._register_certificates()
+        return self._connection
+
+    def _connection_is_old(self) -> bool:
+        age = time.monotonic() - self._connected_at
+        return age >= self._max_connection_age * self._age_factor
 
     @retry(
         wait_exponential_multiplier=1000,
@@ -368,6 +474,8 @@ class ArrowFlightClient:
         retry_on_exception=_should_retry_healthcheck,
     )
     def _health_check(self):
+        import pyarrow.flight
+
         _logger.debug("Performing healthcheck of Hopsworks Query Service.")
         action = pyarrow.flight.Action("healthcheck", b"")
         options = pyarrow.flight.FlightCallOptions(timeout=self.health_check_timeout)
@@ -380,6 +488,8 @@ class ArrowFlightClient:
         retry_on_exception=_should_retry,
     )
     def _get_server_version(self):
+        import pyarrow.flight
+
         _logger.debug("Acquiring the server version of Hopsworks Query Service.")
         action = pyarrow.flight.Action("get-version", b"")
         options = pyarrow.flight.FlightCallOptions(timeout=self.health_check_timeout)
@@ -443,6 +553,9 @@ class ArrowFlightClient:
         retry_on_exception=_should_retry_certificate_registration,
     )
     def _register_certificates(self):
+        import pyarrow
+        import pyarrow.flight
+
         certificates_json = self._make_certificates_json()
         certificates_json_buf = pyarrow.py_buffer(certificates_json)
         action = pyarrow.flight.Action(
@@ -456,6 +569,8 @@ class ArrowFlightClient:
 
     def _handle_afs_exception(user_message="None"):
         def _needs_certificates(instance, error) -> bool:
+            from pyarrow.flight import FlightServerError
+
             return instance._server_version is None and (
                 isinstance(error, FlightServerError)
                 and "Please register client certificates first." in str(error)
@@ -530,11 +645,18 @@ class ArrowFlightClient:
         stop_max_attempt_number=3,
         retry_on_exception=_should_retry,
     )
-    def _get_flight_info(self, descriptor):
+    def _get_flight_info(self, descriptor, connection=None):
+        import pyarrow.flight
+
         # The timeout needs not be as long as timeout for do_get or do_action
-        _logger.debug("Getting flight info for descriptor: %s", str(descriptor))
+        # The descriptor command is the HQS payload, which carries data source credentials.
+        _logger.debug(
+            "Getting flight info for a %s descriptor.", descriptor.descriptor_type
+        )
+        if connection is None:
+            connection = self._connection_for_read()
         options = pyarrow.flight.FlightCallOptions(timeout=self.health_check_timeout)
-        return self._connection.get_flight_info(
+        return connection.get_flight_info(
             descriptor,
             options=options,
         )
@@ -545,24 +667,40 @@ class ArrowFlightClient:
         retry_on_exception=_should_retry,
     )
     def _get_dataset(
-        self, descriptor, timeout=None, headers=None, dataframe_type="pandas"
+        self,
+        descriptor,
+        timeout=None,
+        headers=None,
+        dataframe_type="pandas",
+        exact_integers=False,
     ):
+        import pyarrow.flight
+
+        if HAS_POLARS:
+            import polars as pl
+
         if timeout is None:
             timeout = self.timeout
-        info = self._get_flight_info(descriptor)
-        _logger.debug("Retrieved flight info: %s. Fetching dataset.", str(info))
+        connection = self._connection_for_read()
+        info = self._get_flight_info(descriptor, connection)
+        _logger.debug(
+            "Retrieved flight info with %d endpoints. Fetching dataset.",
+            len(info.endpoints),
+        )
 
         if headers is None:
             headers = self._certificates_headers()
 
         options = pyarrow.flight.FlightCallOptions(timeout=timeout, headers=headers)
 
-        reader = self._connection.do_get(info.endpoints[0].ticket, options)
+        reader = connection.do_get(info.endpoints[0].ticket, options)
         _logger.debug("Dataset fetched. Converting to dataframe %s.", dataframe_type)
         if dataframe_type.lower() == "polars":
             if not HAS_POLARS:
                 raise ModuleNotFoundError(polars_not_installed_message)
             return pl.from_arrow(reader.read_all())
+        if exact_integers:
+            return _to_pandas_with_exact_integers(reader.read_all())
         return reader.read_pandas()
 
     @_handle_afs_exception(user_message=READ_ERROR)
@@ -581,15 +719,18 @@ class ArrowFlightClient:
         batches, left early or raised, so a cancelled read does not leave the
         connection consuming a result nobody will take.
         """
+        import pyarrow.flight
+
         if timeout is None:
             timeout = self.timeout
-        info = self._get_flight_info(descriptor)
+        connection = self._connection_for_read()
+        info = self._get_flight_info(descriptor, connection)
         if headers is None:
             headers = self._certificates_headers()
         options = pyarrow.flight.FlightCallOptions(timeout=timeout, headers=headers)
 
         for endpoint in info.endpoints:
-            reader = self._connection.do_get(endpoint.ticket, options)
+            reader = connection.do_get(endpoint.ticket, options)
             try:
                 while True:
                     try:
@@ -607,6 +748,8 @@ class ArrowFlightClient:
     # retry is handled in get_dataset
     @_handle_afs_exception(user_message=READ_ERROR)
     def _read_query(self, query_object: FsQuery, arrow_flight_config, dataframe_type):
+        import pyarrow.flight
+
         query_encoded = query_object.hqs_payload.encode("ascii")
         descriptor = pyarrow.flight.FlightDescriptor.for_command(query_encoded)
         return self._get_dataset(
@@ -627,12 +770,17 @@ class ArrowFlightClient:
                 else None
             ),
             dataframe_type=dataframe_type,
+            exact_integers=bool(
+                arrow_flight_config and arrow_flight_config.get("exact_integers")
+            ),
         )
 
     def _stream_query(
         self, query_object: FsQuery, arrow_flight_config
     ) -> Iterator[pyarrow.RecordBatch]:
         """The record batches of a query, as the server produces them."""
+        import pyarrow.flight
+
         query_encoded = query_object.hqs_payload.encode("ascii")
         descriptor = pyarrow.flight.FlightDescriptor.for_command(query_encoded)
         return self._stream_dataset(
@@ -657,6 +805,8 @@ class ArrowFlightClient:
     # retry is handled in get_dataset
     @_handle_afs_exception(user_message=READ_ERROR)
     def _read_path(self, path, arrow_flight_config, dataframe_type):
+        import pyarrow.flight
+
         descriptor = pyarrow.flight.FlightDescriptor.for_path(path)
         return self._get_dataset(
             descriptor,
@@ -676,20 +826,27 @@ class ArrowFlightClient:
         # do_action call did not trigger any write on the server
         # Technically same as _should_retry, used for read operations but to avoid future mistakes
         # it is better to have separate retry_on_exception function with explicit limitations
-        retry_on_exception=lambda e: isinstance(
-            e, pyarrow._flight.FlightUnavailableError
-        ),
+        retry_on_exception=_should_retry_write,
     )
     def _create_training_dataset(
         self, feature_view_obj, training_dataset_obj, query_obj, arrow_flight_config
     ):
+        import pyarrow
+        import pyarrow.flight
+
         training_dataset = {}
         training_dataset["project_name"] = self._client._project_name
         training_dataset["fv_name"] = feature_view_obj.name
         training_dataset["fv_version"] = feature_view_obj.version
         training_dataset["tds_version"] = training_dataset_obj.version
         training_dataset["query"] = json.loads(query_obj.hqs_payload)
-        _logger.debug(f"Creating training dataset: {training_dataset}")
+        _logger.debug(
+            "Creating training dataset %s for feature view %s v%s.",
+            training_dataset_obj.version,
+            feature_view_obj.name,
+            feature_view_obj.version,
+        )
+        connection = self._connection_for_read()
         try:
             training_dataset_encoded = json.dumps(training_dataset).encode("ascii")
             training_dataset_buf = pyarrow.py_buffer(training_dataset_encoded)
@@ -704,7 +861,7 @@ class ArrowFlightClient:
             options = pyarrow.flight.FlightCallOptions(
                 timeout=timeout, headers=self._certificates_headers()
             )
-            for result in self._connection.do_action(action, options):
+            for result in connection.do_action(action, options):
                 return result.body.to_pybytes()
         except pyarrow.lib.ArrowIOError as e:
             _logger.debug("Caught ArrowIOError in create_training_dataset: %s", str(e))
@@ -733,6 +890,15 @@ class ArrowFlightClient:
         self._health_check_timeout = value
 
     @property
+    def max_connection_age(self) -> int | float:
+        """Seconds after which a read opens a new connection to Hopsworks Query Service; 0 keeps one connection."""
+        return self._max_connection_age
+
+    @max_connection_age.setter
+    def max_connection_age(self, value: float) -> None:
+        self._max_connection_age = value
+
+    @property
     def host_url(self) -> str | None:
         """URL of Hopsworks Query Service."""
         return self._host_url
@@ -745,6 +911,11 @@ class ArrowFlightClient:
     def disabled_for_session(self) -> bool:
         """Whether the client is disabled for the current session."""
         return self._disabled_for_session
+
+    @property
+    def disabled_reason(self) -> str | None:
+        """Why the client failed to initialise, when it did; `None` otherwise."""
+        return self._disabled_reason
 
     @property
     def enabled_on_cluster(self) -> bool:

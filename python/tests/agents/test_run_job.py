@@ -431,3 +431,77 @@ class TestTheJobAsksATaskAsItsSubject:
     def test_a_context_that_is_not_an_object_is_dropped(self):
         suite = _to_suite(run(), [task(context="[1, 2]")])
         assert suite.tasks[0].context == {}
+
+
+class TestPathsTakeTheBackingName:
+    """A project's files live under its backing name, not its display name."""
+
+    @staticmethod
+    def project():
+        import types
+
+        return types.SimpleNamespace(
+            id=1,
+            name="Display Name",
+            backing_name="backing1",
+            get_dataset_api=lambda: object(),
+        )
+
+    def test_the_check_sources_and_the_snapshot_dir_are_under_the_backing_name(self):
+        from hopsworks_agents.eval.run_job import _check_sources
+
+        class Session:
+            @staticmethod
+            def get(url, params=None, timeout=None):
+                class Response:
+                    @staticmethod
+                    def json():
+                        return {"status": "PUBLISHED", "version": 2}
+
+                return Response()
+
+        sources = _check_sources(
+            Session(), "base", "https://h", self.project(), run(deploymentId=5)
+        )
+
+        assert sources._project_name == "backing1"
+        assert sources._snapshot_dir == (
+            "/Projects/backing1/Resources/agent_evals/suites/s1/v2/checks"
+        )
+
+    def test_the_agent_client_is_given_the_backing_name(self, monkeypatch):
+        import types
+
+        from hopsworks_agents.eval import client as client_module
+        from hopsworks_agents.eval.run_job import _execute
+
+        seen = {}
+
+        class Stop(Exception):
+            pass
+
+        class FakeClient:
+            def __init__(self, **kwargs):
+                seen.update(kwargs)
+                raise Stop
+
+        monkeypatch.setattr(client_module, "HopsworksAgentClient", FakeClient)
+
+        class Session:
+            @staticmethod
+            def get(url, params=None, timeout=None):
+                class Response:
+                    @staticmethod
+                    def json():
+                        return run(deploymentId=5)
+
+                return Response()
+
+            @staticmethod
+            def put(url, params=None, timeout=None):
+                return types.SimpleNamespace(status_code=200, text="")
+
+        args = types.SimpleNamespace(judge_provider=None, judge_model=None)
+        _execute("r1", Session(), "base", self.project(), "https://h", args)
+
+        assert seen["project_name"] == "backing1"

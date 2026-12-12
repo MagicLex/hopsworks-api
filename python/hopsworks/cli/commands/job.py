@@ -10,17 +10,36 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import random
+import re
 import shutil
 import tempfile
-from datetime import timezone
+import time
+from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
 import click
-from hopsworks.cli import output, session
+from hopsworks.cli import output, session, versions, waits
+from hopsworks.cli.commands.alert import job_alert_group
+from hopsworks.cli.commands.embed import _rest_error, _send
+from hopsworks.cli.commands.files import makedirs
 
 
 if TYPE_CHECKING:
     from datetime import datetime
+
+    from hopsworks_common.execution import Execution
+
+
+START_TIMEOUT = 600
+
+_start_timeout_option = click.option(
+    "--start-timeout",
+    type=int,
+    default=START_TIMEOUT,
+    show_default=True,
+    help="Seconds to wait for the execution to reach RUNNING; past it the command fails and leaves the execution as is.",
+)
 
 
 def _user_label(value: Any) -> str:
@@ -54,17 +73,43 @@ def _ts_label(value: Any) -> str:
         return "-"
     if isinstance(value, (int, float)):
         seconds = value / 1000 if value > 10**12 else value
-        from datetime import datetime as _dt  # noqa: PLC0415
-
-        return _dt.fromtimestamp(seconds, tz=timezone.utc).strftime(
-            "%Y-%m-%dT%H:%M:%SZ"
-        )
+        value = datetime.fromtimestamp(seconds, tz=timezone.utc)
+    elif isinstance(value, str):
+        try:
+            # fromisoformat reads a trailing Z only from Python 3.11.
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return value
+        if parsed.tzinfo is None:  # no zone given: shown as sent, never guessed
+            return value
+        value = parsed
+    if isinstance(value, datetime) and value.tzinfo is not None:
+        return value.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     return str(value)
+
+
+def _ts_or_none(value: Any) -> str | None:
+    """``_ts_label`` for JSON: the same ISO-8601 UTC string, or None when unknown."""
+    label = _ts_label(value)
+    return None if label == "-" else label
 
 
 @click.group("job")
 def job_group() -> None:
-    """Job commands."""
+    """Jobs: Python, Spark and Docker programs the cluster runs."""
+
+
+@job_group.group("schedule")
+def job_schedule_group() -> None:
+    """The cron schedule of a job."""
+
+
+@job_group.group("tag")
+def job_tag_group() -> None:
+    """Tags (name/value pairs) on a job."""
+
+
+job_group.add_command(job_alert_group)
 
 
 @job_group.command("list")
@@ -72,6 +117,7 @@ def job_group() -> None:
 def job_list(ctx: click.Context) -> None:
     """List every job defined in the active project.
 
+    \f
     Args:
         ctx: Click context.
     """
@@ -99,8 +145,12 @@ def job_list(ctx: click.Context) -> None:
 @click.argument("name")
 @click.pass_context
 def job_info(ctx: click.Context, name: str) -> None:
-    """Show the configuration of a single job.
+    """Show the configuration of a single job and its last run.
 
+    The last run's state is read once. To wait for a run to end, use
+    `hops job wait NAME`.
+
+    \f
     Args:
         ctx: Click context.
         name: Job name.
@@ -109,12 +159,20 @@ def job_info(ctx: click.Context, name: str) -> None:
     try:
         job = project.get_job_api().get_job(name)
     except Exception as exc:  # noqa: BLE001
-        raise click.ClickException(f"Job '{name}' not found: {exc}") from exc
+        raise click.ClickException(f"Could not find job '{name}': {exc}") from exc
     if job is None:
         raise click.ClickException(f"Job '{name}' not found.")
 
+    last = _last_execution(job)
     if output.JSON_MODE:
-        output.print_json(_job_to_dict(job))
+        output.print_json(
+            {
+                **_job_to_dict(job),
+                "last_run": _execution_to_dict(last)
+                if last and not isinstance(last, Exception)
+                else None,
+            }
+        )
         return
 
     rows = [
@@ -125,8 +183,32 @@ def job_info(ctx: click.Context, name: str) -> None:
         ["Created", _ts_label(getattr(job, "creation_time", None))],
         ["Description", output.first_line(getattr(job, "description", None))],
         ["Tags", output.format_mapping(output.read_tags(job))],
+        ["Last run", _last_run_label(name, last)],
     ]
     output.print_table(["FIELD", "VALUE"], rows)
+
+
+def _last_execution(job: Any) -> Any:
+    """The job's newest execution, one row read; None when it never ran, the error when the read failed."""
+    try:
+        execs = job._job_api.last_execution(job)
+    except Exception as exc:  # noqa: BLE001 - the config still shows
+        return exc
+    return execs[0] if execs else None
+
+
+def _last_run_label(name: str, execution: Any | None) -> str:
+    if execution is None:
+        return "never ran"
+    if isinstance(execution, Exception):
+        return f"unavailable ({execution})"
+    from hopsworks_common import constants  # noqa: PLC0415 - SDK loaded on use
+
+    state = getattr(execution, "state", "?")
+    label = f"#{getattr(execution, 'id', '?')} {state}"
+    if state in constants.JOBS.FINAL_STATES:
+        return f"{label}, {_duration_s(execution)} s"
+    return f"{label}: wait with `hops job wait {name} --execution {getattr(execution, 'id', '?')} --timeout 840`"
 
 
 def _job_to_dict(job: Any) -> dict[str, Any]:
@@ -175,8 +257,22 @@ def _job_to_dict(job: Any) -> dict[str, Any]:
     "environment",
     help="Python environment name (sets environmentName; otherwise the type default).",
 )
-@click.option("--args", "app_args", help="Arguments passed to the program.")
+@click.option(
+    "--args",
+    "app_args",
+    help='Arguments passed to the program, split as shell words: quote a value that holds spaces ("2026-10-16 00:00:00").',
+)
 @click.option("--description", help="Free-form description of the job.")
+@click.option(
+    "--resources",
+    default=None,
+    help=(
+        "Resources the job runs with, as JSON with the configuration fields to set, e.g. "
+        '\'{"resourceConfig": {"cores": 2, "memory": 8192}}\' or '
+        "'{\"spark.executor.memory\": 8192}'. Other fields keep the type's default. "
+        "A start beyond the project's quota is refused."
+    ),
+)
 @click.pass_context
 def job_create(
     ctx: click.Context,
@@ -186,18 +282,22 @@ def job_create(
     environment: str | None,
     app_args: str | None,
     description: str | None,
+    resources: str | None,
 ) -> None:
-    """Create a new job from a ``type`` + ``--app-path``.
+    """Create a job from a program on HopsFS.
 
+    \f
     Args:
         ctx: Click context.
         name: Job name.
-        job_type: One of ``PYTHON``/``PYSPARK``/``SPARK``/``DOCKER``.
+        job_type: One of `PYTHON`/`PYSPARK`/`SPARK`/`DOCKER`.
         app_path: HopsFS path to the script or JAR.
         environment: Python environment the job runs in; the type's default when omitted.
         app_args: Optional argument string passed to the job.
         description: Optional free-form description.
+        resources: JSON with the configuration fields to set on the job.
     """
+    job_resources = _parse_resources(resources)
     project = session.get_project(ctx)
     api = project.get_job_api()
     try:
@@ -211,8 +311,10 @@ def job_create(
         config["defaultArgs"] = app_args
     if description:
         config["description"] = description
+    _merge_resources(config, job_resources)
     try:
-        job = api.create_job(name=name, config=config)
+        with output.sdk_quiet():
+            job = api.create_job(name=name, config=config)
     except Exception as exc:  # noqa: BLE001
         raise click.ClickException(f"Could not create job: {exc}") from exc
     output.success("✓ Created job %s", getattr(job, "name", name))
@@ -234,14 +336,21 @@ def job_create(
     "environment",
     help="Python environment name (sets environmentName; otherwise the type default).",
 )
-@click.option("--args", "app_args", help="Arguments passed to the program.")
+@click.option(
+    "--args",
+    "app_args",
+    help='Arguments passed to the program, split as shell words: quote a value that holds spaces ("2026-10-16 00:00:00").',
+)
 @click.option(
     "--cron",
     help="Schedule (Quartz cron or @hourly/@daily/@weekly/@monthly shorthand).",
 )
 @click.option("--run", "do_run", is_flag=True, help="Run once after deploying.")
 @click.option(
-    "--wait", is_flag=True, help="With --run, block until the execution finishes."
+    "--wait/--no-wait",
+    default=False,
+    show_default=True,
+    help="With --run, wait until the execution finishes.",
 )
 @click.option(
     "--upload-dir",
@@ -253,6 +362,23 @@ def job_create(
     default=True,
     show_default=True,
     help="Overwrite the uploaded script if it exists: a redeploy runs the new script.",
+)
+@_start_timeout_option
+@click.option(
+    "--new",
+    "new",
+    is_flag=True,
+    help="Refuse when a job of that name exists, so a new job never replaces another one.",
+)
+@click.option(
+    "--resources",
+    default=None,
+    help=(
+        "Resources the job runs with, as JSON with the configuration fields to set, e.g. "
+        '\'{"resourceConfig": {"cores": 2, "memory": 8192}}\'. Other fields keep the '
+        "job's stored value, or the type's default for a new job. "
+        "A start beyond the project's quota is refused."
+    ),
 )
 @click.pass_context
 def job_deploy(
@@ -267,13 +393,17 @@ def job_deploy(
     wait: bool,
     upload_dir: str | None,
     overwrite: bool,
+    start_timeout: int,
+    new: bool,
+    resources: str | None,
 ) -> None:
-    """Deploy a job end to end: upload, set environment, schedule, run.
+    """Upload, configure, schedule and run a job in one step.
 
-    One-shot for what ``create`` + ``schedule`` + ``run`` do separately, plus
-    the environment selection that ``create`` cannot set. ``SCRIPT`` is either
-    a local file (uploaded to HopsFS) or an existing HopsFS path.
+    One-shot for what `create` + `schedule` + `run` do separately. A redeploy of
+    a job of the same type keeps its stored configuration and changes only what is
+    given. `SCRIPT` is either a local file (uploaded to HopsFS) or an existing HopsFS path.
 
+    \f
     Args:
         ctx: Click context.
         name: Job name (created or updated).
@@ -283,21 +413,38 @@ def job_deploy(
         app_args: Argument string passed to the job.
         cron: Schedule; Quartz or a shorthand. No schedule if omitted.
         do_run: Run once after deploying.
-        wait: With ``do_run``, block until the execution terminates.
+        wait: With `do_run`, block until the execution terminates.
         upload_dir: HopsFS directory for a local script upload.
         overwrite: Overwrite an existing uploaded script.
+        start_timeout: With `wait`, seconds to wait for the execution to reach RUNNING.
+        new: Refuse when a job of that name exists.
+        resources: JSON with the configuration fields to set on the job.
     """
+    job_resources = _parse_resources(resources)
     project = session.get_project(ctx)
     api = project.get_job_api()
+    if new:
+        try:
+            existing = api.get_job(name)
+        except Exception as exc:  # noqa: BLE001
+            if not versions.not_found(exc):  # JOB_NOT_FOUND is a 404
+                raise click.ClickException(
+                    f"Could not check job '{name}': {exc}"
+                ) from exc
+            existing = None
+        if existing is not None:
+            raise click.ClickException(
+                f"Job '{name}' already exists: --new never replaces it. Deploy under "
+                "another name, or drop --new to update a job you made."
+            )
 
     # 1. Resolve the app path — upload when a local file was given.
     app_path = script
     if os.path.isfile(script):
         dataset = project.get_dataset_api()
         dest_dir = upload_dir or f"Resources/jobs/{name}"
-        with contextlib.suppress(Exception):  # directory may already exist
-            dataset.mkdir(dest_dir)
         try:
+            makedirs(dataset, dest_dir)
             uploaded = dataset.upload(
                 local_path=script, upload_path=dest_dir, overwrite=overwrite
             )
@@ -306,20 +453,24 @@ def job_deploy(
         app_path = uploaded or f"{dest_dir}/{os.path.basename(script)}"
         output.success("✓ Uploaded %s -> %s", os.path.basename(script), app_path)
 
-    # 2. Build the config, including the environment the CLI otherwise can't set.
-    try:
-        config = api.get_configuration(job_type.upper())
-    except Exception as exc:  # noqa: BLE001
-        raise click.ClickException(f"Could not load default config: {exc}") from exc
+    # 2. Build the config: the stored one for a redeploy of the same type, else the type's default.
+    config = _stored_config(api, name, job_type.upper())
+    if config is None:
+        try:
+            config = api.get_configuration(job_type.upper())
+        except Exception as exc:  # noqa: BLE001
+            raise click.ClickException(f"Could not load default config: {exc}") from exc
     config["appPath"] = app_path
     if app_args:
         config["defaultArgs"] = app_args
     if environment:
         config["environmentName"] = environment
+    _merge_resources(config, job_resources)
 
     # 3. Create or update the job.
     try:
-        job = api.create_job(name=name, config=config)
+        with output.sdk_quiet():
+            job = api.create_job(name=name, config=config)
     except Exception as exc:  # noqa: BLE001
         raise click.ClickException(f"Could not deploy job: {exc}") from exc
     output.success("✓ Deployed job %s (env=%s)", name, environment or "default")
@@ -330,19 +481,323 @@ def job_deploy(
         try:
             job.schedule(cron_expression=cron_expr)
         except Exception as exc:  # noqa: BLE001
-            raise click.ClickException(f"Schedule failed: {exc}") from exc
+            raise click.ClickException(
+                f"Could not schedule job '{name}': {exc}"
+            ) from exc
         output.success("✓ Scheduled %s (%s)", name, cron_expr)
 
     # 5. Run.
     if do_run:
+        _run(job, name, wait, "run", start_timeout=start_timeout, args=app_args)
+
+
+LOG_TAIL = 50
+
+
+#: 429 codes of a platform class at its in-flight maximum (all of it, or the job's creator's share):
+#: a run ends in minutes, so the CLI does not wait for one.
+IN_FLIGHT_CODES = frozenset({"130112", "130113"})
+
+
+def _said(exc: BaseException, name: str) -> str:
+    """The platform's own words for a refused start of job `name`."""
+    cause = _rest_error(exc)
+    body: dict = {}
+    if cause is not None:
+        with contextlib.suppress(ValueError):
+            body = cause.response.json() or {}
+    said = (body.get("usrMsg") or body.get("errorMsg") or "").strip().rstrip(".")
+    return said or f"The platform refused to start job '{name}'"
+
+
+def _start_refusal(exc: BaseException, name: str) -> str | None:
+    """What `hops job run` says of a 429 it did not send again; None for any other failure.
+
+    The platform's message names the cause (its class's start rate, its in-flight
+    maximum, the project's compute quota). Nothing was started, and each cause
+    passes with time: run it again, at the time Retry-After names when it is given.
+    """
+    cause = _rest_error(exc)
+    if cause is None or cause.response.status_code != 429:
+        return None
+    after = (cause.response.headers.get("Retry-After") or "").strip()
+    if str(getattr(cause, "error_code", "")) in IN_FLIGHT_CODES:
+        when = "run it again once one of them ends" + (
+            f" (about {after} s)" if after.isdigit() else ""
+        )
+    else:
+        when = (
+            f"run it again after {after} s"
+            if after.isdigit()
+            else "run it again in a moment"
+        )
+    return f"{_said(exc, name)}; nothing was started; {when}"
+
+
+def _run(
+    job: Any,
+    name: str,
+    wait: bool,
+    verb: str,
+    window: str = "",
+    start_timeout: int = START_TIMEOUT,
+    resend: bool = True,
+    sleep: Any = time.sleep,
+    jitter: Any = random.random,
+    **run_args: Any,
+) -> Any:
+    """Run `job` once, report it, and on a failed wait print its log tails and exit non-zero.
+
+    A start the platform refuses with a short Retry-After (its class's start rate, a
+    lock) is sent again as `hops fg embed` does, and a 429 it gives up on is said as
+    `_start_refusal` says it; `resend=False` leaves both to the caller.
+    """
+
+    def start() -> Any:
+        with output.sdk_quiet():
+            return job.run(await_termination=False, **run_args)
+
+    try:
+        execution = (
+            _send(
+                start,
+                "job",
+                sleep=sleep,
+                jitter=jitter,
+                busy=lambda exc: _said(exc, name),
+            )
+            if resend
+            else start()
+        )
+    except Exception as exc:  # noqa: BLE001
+        refusal = _start_refusal(exc, name) if resend else None
+        if refusal is not None:
+            raise click.ClickException(refusal) from exc
+        raise click.ClickException(f"Could not {verb} job '{name}': {exc}") from exc
+    if wait and execution is not None:
+        execution = _await(job, name, execution, None, window, start_timeout)
+    _report_run(name, execution, wait, window)
+    return execution
+
+
+def _await(
+    job: Any,
+    name: str,
+    execution: Any,
+    timeout: int | None,
+    window: str = "",
+    start_timeout: int = START_TIMEOUT,
+) -> Any:
+    """The execution once it ends; a failure prints its log tails and exits 1.
+
+    Prints each state of the execution. The wait for RUNNING is bounded by `start_timeout`,
+    the whole wait by `timeout` (unbounded when None).
+    """
+    watch = waits.Watch(
+        f"{name}{window}: execution #{execution.id}", start_timeout, _POLL_SECONDS
+    )
+    final = _follow(job, name, execution.id, watch, timeout)
+    # The SDK waits for the logs of the types that write them after the final state.
+    if final.success is not None:
+        from hopsworks_common.client.exceptions import (  # noqa: PLC0415 - SDK loaded on use
+            JobExecutionException,
+        )
+
+        left = None if timeout is None else max(0.0, timeout - watch.elapsed())
+        if left != 0:
+            with contextlib.suppress(JobExecutionException):
+                final.await_termination(left)
+    if final.success is False:
+        _failed(name, final, window, watch.last_reason)
+    if final.success is None:
+        from hopsworks_common.constants import JOBS  # noqa: PLC0415 - SDK loaded on use
+
+        if final.state in JOBS.FINAL_STATES:
+            raise click.ClickException(
+                f"{name}{window}: execution #{final.id} {final.state}, but its final "
+                f"status is still {final.final_status} after {watch.elapsed():.0f} s."
+            )
+        raise click.ClickException(
+            f"{name}{window}: execution #{final.id} still {final.state} after {timeout} s."
+        )
+    return final
+
+
+# States of an execution waiting for its pod: scheduling (QUEUED) or pulling the image (DEPLOYING).
+_STARTING = ("INITIALIZING", "QUEUED", "DEPLOYING")
+_STARTED = ("RUNNING", "AGGREGATING_LOGS")
+_POLL_SECONDS = 3.0
+# A Spark execution's success comes from its final status, which YARN may write after its state.
+_SETTLE_SECONDS = 30.0
+
+
+def _execution_json(name: str, ident: int, kube: bool) -> dict:
+    """The execution as the backend returns it; with `kube`, with its pod's KubeMonitorDTO when there is one."""
+    from hopsworks_common import client  # noqa: PLC0415 - SDK loaded on use
+    from hopsworks_common.client.exceptions import (  # noqa: PLC0415 - SDK loaded on use
+        RestAPIError,
+    )
+
+    _client = client._get_instance()
+    path = ["project", _client._project_id, "jobs", name, "executions", ident]
+    if kube:
         try:
-            execution = job.run(args=app_args, await_termination=wait)
-        except Exception as exc:  # noqa: BLE001
-            raise click.ClickException(f"Run failed: {exc}") from exc
+            return (
+                _client._send_request(
+                    "GET", path, query_params={"expand": "kube_monitor"}
+                )
+                or {}
+            )
+        except RestAPIError as exc:
+            # A backend without the kube_monitor expansion answers 404.
+            if exc.response.status_code != 404:
+                raise
+    return _client._send_request("GET", path) or {}
+
+
+def _follow(
+    job: Any, name: str, ident: int, watch: waits.Watch, timeout: int | None
+) -> Execution:
+    """Print each state of the execution until it is final with its success known, or `timeout` passes.
+
+    Returns the execution as the last poll read it. `watch` bounds the wait for RUNNING;
+    `timeout` None is unbounded.
+    """
+    from hopsworks_common.constants import JOBS  # noqa: PLC0415 - SDK loaded on use
+    from hopsworks_common.execution import (  # noqa: PLC0415 - SDK loaded on use
+        Execution,
+    )
+
+    started = False
+    kube = True
+    ended_at = None
+    while True:
+        body = _execution_json(name, ident, kube)
+        execution = Execution.from_response_json(body, job)
+        state = execution.state or "?"
+        kube = state in _STARTING
+        watch.see(state, waits.kube_reason(body.get("kubeMonitor")) if kube else None)
+        if state in _STARTED:
+            started = True
+            watch.forget_reason()
+        # Spark and Ray set the final status before they aggregate the logs, and a Spark
+        # execution's success reads the final status: only a final state ends the wait.
+        if state in JOBS.FINAL_STATES:
+            if execution.success is not None:
+                return execution
+            ended_at = watch.elapsed() if ended_at is None else ended_at
+            if watch.elapsed() - ended_at >= _SETTLE_SECONDS:
+                return execution
+        elif not started and watch.expired():
+            watch.fail(
+                f"The execution is left as is: `hops job stop {name}` ends it, "
+                "or raise --start-timeout."
+            )
+        if timeout is not None and watch.elapsed() >= timeout:
+            return execution
+        watch.sleep()
+
+
+def _ended_as(execution: Execution) -> str:
+    """The state that says how the execution ended, read as Execution.success reads it."""
+    spark = (execution.job_type or "").lower() in ("spark", "pyspark")
+    if spark and execution.final_status not in (None, "UNDEFINED"):
+        return execution.final_status
+    return execution.state
+
+
+def _failed(
+    name: str, execution: Execution, window: str = "", kube_reason: str | None = None
+) -> None:
+    """Print the last lines of a failed execution's stdout and stderr, then exit 1.
+
+    The failure names how the pod's container ended when the backend wrote it in stderr.log,
+    else `kube_reason`, the last reason the pod gave while the wait followed it.
+    """
+    ident = execution.id
+    reason = None
+    egress = None
+    tmp = tempfile.mkdtemp(prefix="hops-joblogs-")
+    try:
+        stdout_path, stderr_path = execution.download_logs(path=tmp)
+        for stream, path in (("stdout", stdout_path), ("stderr", stderr_path)):
+            if path is None:
+                click.echo(f"(no {stream}.log)", err=True)
+                continue
+            text = _read_log(path, LOG_TAIL)
+            if text.strip():
+                click.echo(f"=== {stream}, last {LOG_TAIL} lines ===", err=True)
+                click.echo(text.rstrip("\n"), err=True)
+            if stream == "stderr":
+                egress = _egress_reason(text)
+        reason = egress or _pod_exit(stderr_path)
+    except Exception as exc:  # noqa: BLE001 - the failure is reported either way
+        click.echo(f"(logs not readable: {exc})", err=True)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    reason = reason or kube_reason
+    because = f": {reason.rstrip('.')}" if reason else ""
+    raise click.ClickException(
+        f"{name}{window}: execution #{ident} {_ended_as(execution)}{because}. "
+        f"Full logs: hops job logs {name} --execution {ident} --stdout"
+    )
+
+
+_EGRESS_PREFIX = "hopsworks egress: "
+
+
+def _egress_reason(tail: str) -> str | None:
+    """The text of the last ``hopsworks egress: `` line of a stderr tail, without the prefix."""
+    for line in reversed(tail.splitlines()):
+        if line.startswith(_EGRESS_PREFIX):
+            return line[len(_EGRESS_PREFIX) :].strip() or None
+    return None
+
+
+# The pod is gone once its execution ends, and the execution keeps no exit code. KubeJobsMonitor
+# writes how the container ended as the first line of stderr.log: after a termination whose pod
+# could not upload its own logs (an OOM kill), "Job failed with exit code: 137, Reason:
+# OOMKilled"; after a container-waiting timeout, "Job failed with: ErrImagePull - <message>".
+_POD_EXIT = re.compile(
+    r"Job failed with exit code: (?P<code>\d+)(?:, Reason: (?P<reason>[^,\n]+))?"
+    r"|Job failed with: (?P<waiting>[^\n]+)"
+)
+
+
+def _pod_exit(path: str | None) -> str | None:
+    """How the pod's container ended, as the backend wrote it in stderr.log, or None."""
+    if not path or not os.path.isfile(path):
+        return None
+    with open(path, encoding="utf-8", errors="replace") as fd:
+        match = _POD_EXIT.match(fd.readline())
+    if not match:
+        return None
+    if match["waiting"]:
+        reason, _, message = match["waiting"].partition(" - ")
+        return f"{reason}: {message}" if message else reason
+    code, reason = match["code"], match["reason"]
+    return f"{reason} (exit code {code})" if reason else f"exit code {code}"
+
+
+def _report_run(name: str, execution: Any, waited: bool, window: str = "") -> None:
+    """Say whether the execution finished (after a wait) or only started."""
+    if execution is None:
+        output.warn(
+            "A materialization of %s is already running; nothing started.", name
+        )
+        return
+    ident = getattr(execution, "id", "?")
+    if waited:
+        final = getattr(execution, "final_status", None) or getattr(
+            execution, "state", "?"
+        )
+        output.success("✓ %s finished%s: execution #%s %s", name, window, ident, final)
+    else:
         output.success(
-            "✓ Started %s (execution #%s, state=%s)",
+            "✓ %s started%s: execution #%s, %s",
             name,
-            getattr(execution, "id", "?"),
+            window,
+            ident,
             getattr(execution, "state", "?"),
         )
 
@@ -363,8 +818,17 @@ _UTC_DATETIME = _UtcDateTime(formats=_DT_FORMATS)
 
 @job_group.command("run")
 @click.argument("name")
-@click.option("--args", "app_args", help="Argument string passed to this execution.")
-@click.option("--wait", is_flag=True, help="Block until the execution terminates.")
+@click.option(
+    "--args",
+    "app_args",
+    help='Argument string passed to this execution, split as shell words: quote a value that holds spaces ("2026-10-16 00:00:00").',
+)
+@click.option(
+    "--wait/--no-wait",
+    default=False,
+    show_default=True,
+    help="Wait until the execution finishes.",
+)
 @click.option(
     "--start-time",
     type=_UTC_DATETIME,
@@ -386,6 +850,7 @@ _UTC_DATETIME = _UtcDateTime(formats=_DT_FORMATS)
         "'{\"spark.executor.memory\": 16384}'. Other fields keep the job's value."
     ),
 )
+@_start_timeout_option
 @click.pass_context
 def job_run(
     ctx: click.Context,
@@ -395,22 +860,25 @@ def job_run(
     start_time: datetime | None,
     end_time: datetime | None,
     resources: str | None,
+    start_timeout: int,
 ) -> None:
-    """Start a new one-off execution of ``name``.
+    """Run a job once now.
 
-    ``--start-time`` / ``--end-time`` are passed straight through to the
-    SDK and surface inside the job as ``HOPS_START_TIME`` /
-    ``HOPS_END_TIME``. Useful when you want to nudge a single run to
+    `--start-time` / `--end-time` are passed straight through to the
+    SDK and surface inside the job as `HOPS_START_TIME` /
+    `HOPS_END_TIME`. Useful when you want to nudge a single run to
     consume a specific data window without creating a schedule.
 
+    \f
     Args:
         ctx: Click context.
         name: Job name.
         app_args: Argument string passed to this execution.
         wait: Block until the execution terminates.
-        start_time: ISO timestamp for ``HOPS_START_TIME``.
-        end_time: ISO timestamp for ``HOPS_END_TIME``.
+        start_time: ISO timestamp for `HOPS_START_TIME`.
+        end_time: ISO timestamp for `HOPS_END_TIME`.
         resources: JSON with the compute fields to change for this execution alone.
+        start_timeout: With `wait`, seconds to wait for the execution to reach RUNNING.
     """
     if end_time is not None and start_time is None:
         raise click.UsageError("--end-time requires --start-time.")
@@ -423,22 +891,16 @@ def job_run(
         if not isinstance(run_resources, dict):
             raise click.UsageError("--resources must be a JSON object.")
     job = _get_job(ctx, name)
-    try:
-        execution = job.run(
-            args=app_args,
-            await_termination=wait,
-            start_time=start_time,
-            end_time=end_time,
-            resources=run_resources,
-        )
-    except Exception as exc:  # noqa: BLE001
-        raise click.ClickException(f"Run failed: {exc}") from exc
-
-    output.success(
-        "✓ Started job %s (execution #%s, state=%s)",
+    execution = _run(
+        job,
         name,
-        getattr(execution, "id", "?"),
-        getattr(execution, "state", "?"),
+        wait,
+        "run",
+        start_timeout=start_timeout,
+        args=app_args,
+        start_time=start_time,
+        end_time=end_time,
+        resources=run_resources,
     )
     if output.JSON_MODE:
         output.print_json(_execution_to_dict(execution))
@@ -458,7 +920,11 @@ def job_run(
     required=True,
     help="ISO timestamp for the end of the backfill window (HOPS_END_TIME).",
 )
-@click.option("--args", "app_args", help="Argument string passed to this execution.")
+@click.option(
+    "--args",
+    "app_args",
+    help='Argument string passed to this execution, split as shell words: quote a value that holds spaces ("2026-10-16 00:00:00").',
+)
 @click.option(
     "--wait/--no-wait",
     "wait",
@@ -466,6 +932,7 @@ def job_run(
     show_default=True,
     help="Block until the execution terminates (default: yes).",
 )
+@_start_timeout_option
 @click.pass_context
 def job_backfill(
     ctx: click.Context,
@@ -474,14 +941,18 @@ def job_backfill(
     end_time: datetime,
     app_args: str | None,
     wait: bool,
+    start_timeout: int,
 ) -> None:
-    """Run ``name`` once over an explicit [start_time, end_time] window.
+    """Run a job once over a start/end time window.
 
-    Same SDK call as ``run`` (which sets ``HOPS_START_TIME`` /
-    ``HOPS_END_TIME`` env vars on the execution); the difference is that
+    Run `name` once over an explicit [start_time, end_time] window.
+
+    Same SDK call as `run` (which sets `HOPS_START_TIME` /
+    `HOPS_END_TIME` env vars on the execution); the difference is that
     both timestamps are required, signalling intent to backfill a fixed
     historical interval rather than a normal one-off run.
 
+    \f
     Args:
         ctx: Click context.
         name: Job name.
@@ -489,37 +960,113 @@ def job_backfill(
         end_time: ISO timestamp for the end of the backfill window.
         app_args: Argument string passed to this execution.
         wait: Block until the execution terminates.
+        start_timeout: With `wait`, seconds to wait for the execution to reach RUNNING.
     """
     if end_time <= start_time:
         raise click.UsageError("--end-time must be strictly after --start-time.")
     job = _get_job(ctx, name)
-    try:
-        execution = job.run(
-            args=app_args,
-            await_termination=wait,
-            start_time=start_time,
-            end_time=end_time,
-        )
-    except Exception as exc:  # noqa: BLE001
-        raise click.ClickException(f"Backfill failed: {exc}") from exc
-
-    output.success(
-        "✓ Backfill of %s started (execution #%s, window %s → %s)",
+    execution = _run(
+        job,
         name,
-        getattr(execution, "id", "?"),
-        start_time.isoformat(),
-        end_time.isoformat(),
+        wait,
+        "backfill",
+        f" for {start_time.isoformat()} to {end_time.isoformat()}",
+        start_timeout,
+        args=app_args,
+        start_time=start_time,
+        end_time=end_time,
     )
     if output.JSON_MODE:
         output.print_json(_execution_to_dict(execution))
+
+
+@job_group.command("wait")
+@click.argument("name")
+@click.option(
+    "--execution",
+    "execution_id",
+    type=int,
+    help="Specific execution ID; defaults to the last one submitted.",
+)
+@click.option(
+    "--timeout",
+    type=int,
+    default=None,
+    help="Seconds to wait before giving up; unbounded by default.",
+)
+@_start_timeout_option
+@click.pass_context
+def job_wait(
+    ctx: click.Context,
+    name: str,
+    execution_id: int | None,
+    timeout: int | None,
+    start_timeout: int,
+) -> None:
+    """Wait for an execution to end.
+
+    A failed execution prints the last lines of its logs and exits 1. Without
+    --execution, when the latest run has already ended, that run is reported and
+    the next scheduled run is named: this command does not wait for a schedule
+    to fire. A job that never ran exits 1.
+
+    \f
+    Args:
+        ctx: Click context.
+        name: Job name.
+        execution_id: Specific execution; latest if omitted.
+        timeout: Seconds to wait; unbounded when omitted.
+        start_timeout: Seconds to wait for the execution to reach RUNNING.
+    """
+    from hopsworks_common import constants  # noqa: PLC0415 - SDK loaded on use
+
+    job = _get_job(ctx, name)
+    executions = _executions(job)
+    if not executions:
+        raise click.ClickException(_no_run_in_progress(name, job, executions))
+    target = executions[0]
+    if execution_id is not None:
+        matches = [e for e in executions if getattr(e, "id", None) == execution_id]
+        if not matches:
+            raise click.ClickException(f"Execution #{execution_id} not found.")
+        target = matches[0]
+    elif getattr(target, "state", None) in constants.JOBS.FINAL_STATES:
+        # The latest run has ended: report it as it ended, and name the next fire instead of waiting for it.
+        output.info(_no_run_in_progress(name, job, executions))
+    final = _await(job, name, target, timeout, start_timeout=start_timeout)
+    _report_run(name, final, True)
+    if output.JSON_MODE:
+        output.print_json(_execution_to_dict(final))
+
+
+def _no_run_in_progress(name: str, job: Any, executions: list[Any]) -> str:
+    """Why a wait on the job's latest run ends at once: nothing runs, so a wait would hold the caller until a scheduled fire."""
+    last = (
+        f" (last run #{getattr(executions[0], 'id', '?')} {getattr(executions[0], 'state', '?')})"
+        if executions
+        else ""
+    )
+    schedule = getattr(job, "job_schedule", None)
+    nxt = getattr(schedule, "next_execution_date_time", None) if schedule else None
+    if schedule is not None and getattr(schedule, "enabled", True) and nxt is not None:
+        when = (
+            nxt.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+            if hasattr(nxt, "astimezone")
+            else str(nxt)
+        )
+        after = f"next scheduled run at {when}; read it after that with `hops job history {name}`."
+    else:
+        after = "it has no active schedule."
+    return f"No run of {name} is in progress{last}; {after}"
 
 
 @job_group.command("stop")
 @click.argument("name")
 @click.pass_context
 def job_stop(ctx: click.Context, name: str) -> None:
-    """Stop the most recent execution of ``name``.
+    """Stop the last submitted execution of a job.
 
+    \f
     Args:
         ctx: Click context.
         name: Job name.
@@ -531,7 +1078,7 @@ def job_stop(ctx: click.Context, name: str) -> None:
     try:
         latest.stop()
     except Exception as exc:  # noqa: BLE001
-        raise click.ClickException(f"Stop failed: {exc}") from exc
+        raise click.ClickException(f"Could not stop job '{name}': {exc}") from exc
     output.success("✓ Stopped execution %s of %s", getattr(latest, "id", "?"), name)
 
 
@@ -549,7 +1096,7 @@ def _log_dir(path: str | None) -> str | None:
     "--execution",
     "execution_id",
     type=int,
-    help="Specific execution ID; defaults to the most recent.",
+    help="Specific execution ID; defaults to the last one submitted.",
 )
 @click.option(
     "--stdout",
@@ -557,6 +1104,12 @@ def _log_dir(path: str | None) -> str | None:
     is_flag=True,
     help="Print the log content to the terminal instead of downloading log "
     "directories into the working directory.",
+)
+@click.option(
+    "--stderr",
+    "only_stderr",
+    is_flag=True,
+    help="Print only the stderr log to the terminal; with --stdout, both.",
 )
 @click.option(
     "--dir",
@@ -569,7 +1122,7 @@ def _log_dir(path: str | None) -> str | None:
 @click.option(
     "--tail",
     type=int,
-    help="With --stdout, print only the last N lines of each stream.",
+    help="With --stdout or --stderr, print only the last N lines of each stream.",
 )
 @click.pass_context
 def job_logs(
@@ -577,23 +1130,26 @@ def job_logs(
     name: str,
     execution_id: int | None,
     to_stdout: bool,
+    only_stderr: bool,
     log_dir: str | None,
     tail: int | None,
 ) -> None:
     """Read stdout/stderr logs for a job execution.
 
-    By default this downloads ``stdout.log`` / ``stderr.log`` into a
-    ``logs-job-<name>-exec-<id>_*`` directory in the working directory, or in
-    ``--dir``, and prints the paths. Pass ``--stdout`` to print the content to the terminal
-    instead, leaving no files behind.
+    By default this downloads `stdout.log` / `stderr.log` into a
+    `logs-job-<name>-exec-<id>_*` directory in the working directory, or in
+    `--dir`, and prints the paths. Pass `--stdout` to print both logs to the terminal
+    instead, leaving no files behind, or `--stderr` to print the stderr log alone.
 
+    \f
     Args:
         ctx: Click context.
         name: Job name.
         execution_id: Specific execution; latest if omitted.
         to_stdout: Print content to the terminal instead of downloading files.
+        only_stderr: Print only the stderr log, unless `to_stdout` is also set.
         log_dir: Directory to download into instead of the working directory.
-        tail: With ``--stdout``, keep only the last N lines of each stream.
+        tail: With `--stdout` or `--stderr`, keep only the last N lines of each stream.
     """
     executions = _executions(_get_job(ctx, name))
     if not executions:
@@ -605,7 +1161,7 @@ def job_logs(
             raise click.ClickException(f"Execution #{execution_id} not found.")
         target = matches[0]
 
-    if to_stdout:
+    if to_stdout or only_stderr:
         tmp = tempfile.mkdtemp(prefix="hops-joblogs-")
         try:
             stdout_path, stderr_path = target.download_logs(path=tmp)
@@ -614,6 +1170,14 @@ def job_logs(
             raise click.ClickException(f"Could not read logs: {exc}") from exc
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
+        if stdout_path is None and stderr_path is None:
+            raise click.ClickException(_no_logs_yet(name, target))
+        if not to_stdout:
+            if output.JSON_MODE:
+                output.print_json({"stderr": err})
+            else:
+                click.echo(err or "(empty)")
+            return
         if output.JSON_MODE:
             output.print_json({"stdout": out, "stderr": err})
             return
@@ -627,6 +1191,8 @@ def job_logs(
         stdout_path, stderr_path = target.download_logs(path=_log_dir(log_dir))
     except Exception as exc:  # noqa: BLE001
         raise click.ClickException(f"Could not download logs: {exc}") from exc
+    if stdout_path is None and stderr_path is None:
+        raise click.ClickException(_no_logs_yet(name, target))
 
     if output.JSON_MODE:
         output.print_json({"stdout": stdout_path, "stderr": stderr_path})
@@ -639,12 +1205,30 @@ def job_logs(
         )
 
 
+def _no_logs_yet(name: str, execution: Any) -> str:
+    """Why an execution has no log files: it has not ended, or it ended without writing any."""
+    from hopsworks_common.constants import JOBS  # noqa: PLC0415 - SDK loaded on use
+
+    state = getattr(execution, "state", None) or "unknown state"
+    ident = getattr(execution, "id", "?")
+    if state in JOBS.FINAL_STATES:
+        return f"Execution #{ident} of '{name}' ({state}) wrote no logs. See `hops job history {name}`."
+    return (
+        f"No logs yet for execution #{ident} of '{name}' ({state}): it has not ended yet. "
+        f"Check `hops job history {name}`, then read them."
+    )
+
+
 @job_group.command("history")
 @click.argument("name")
 @click.pass_context
 def job_history(ctx: click.Context, name: str) -> None:
-    """List past executions of a job (newest first), with how long each ran.
+    """List past executions of a job, last submitted first.
 
+    List past executions of a job by submission time, last submitted first, with how
+    long each ran. Execution ids are not in time order.
+
+    \f
     Args:
         ctx: Click context.
         name: Job name.
@@ -688,7 +1272,7 @@ def _expand_cron_alias(cron: str) -> str:
     return _CRON_ALIASES.get(cron.strip().lower(), cron)
 
 
-@job_group.command("schedule")
+@job_schedule_group.command("set")
 @click.argument("name")
 @click.argument("cron")
 @click.option(
@@ -758,16 +1342,17 @@ def job_schedule(
     max_active_runs: int,
     max_catchup_runs: int | None,
 ) -> None:
-    """Attach (or update) a Quartz cron schedule to ``name``.
+    """Set the cron schedule of a job.
 
     The cron interval is the firing cadence. The data window the job
     consumes per fire is the previous fire to this one; current servers
-    refuse a negative ``--start-offset-seconds`` and ignore
-    ``--end-offset-seconds``, so a program that needs another window derives
-    it from ``HOPS_END_TIME``. ``--catchup``
-    replays missed intervals after an outage; ``--max-catchup-runs``
+    refuse a negative `--start-offset-seconds` and ignore
+    `--end-offset-seconds`, so a program that needs another window derives
+    it from `HOPS_END_TIME`. `--catchup`
+    replays missed intervals after an outage; `--max-catchup-runs`
     caps how many missed intervals are replayed.
 
+    \f
     Args:
         ctx: Click context.
         name: Job name.
@@ -775,8 +1360,8 @@ def job_schedule(
             @midnight, @weekly, @monthly, @yearly).
         start_time: ISO timestamp for the first trigger.
         end_time: ISO timestamp for the last trigger.
-        start_offset_seconds: Per-fire offset for ``HOPS_START_TIME``.
-        end_offset_seconds: Per-fire offset for ``HOPS_END_TIME``.
+        start_offset_seconds: Per-fire offset for `HOPS_START_TIME`.
+        end_offset_seconds: Per-fire offset for `HOPS_END_TIME`.
         catchup: Replay missed fires on recovery.
         max_active_runs: Upper bound on concurrent executions.
         max_catchup_runs: Upper bound on missed intervals to replay during catchup.
@@ -795,18 +1380,19 @@ def job_schedule(
             max_catchup_runs=max_catchup_runs,
         )
     except Exception as exc:  # noqa: BLE001
-        raise click.ClickException(f"Schedule failed: {exc}") from exc
+        raise click.ClickException(f"Could not schedule job '{name}': {exc}") from exc
     output.success("✓ Scheduled %s (%s)", name, cron)
     if output.JSON_MODE:
         output.print_json(_schedule_to_dict(schedule))
 
 
-@job_group.command("schedule-info")
+@job_schedule_group.command("info")
 @click.argument("name")
 @click.pass_context
 def job_schedule_info(ctx: click.Context, name: str) -> None:
     """Print the currently attached schedule, if any.
 
+    \f
     Args:
         ctx: Click context.
         name: Job name.
@@ -828,21 +1414,78 @@ def job_schedule_info(ctx: click.Context, name: str) -> None:
     output.print_table(["FIELD", "VALUE"], rows)
 
 
-@job_group.command("unschedule")
+def _set_schedule_enabled(ctx: click.Context, name: str, enabled: bool) -> None:
+    job = _get_job(ctx, name)
+    if getattr(job, "job_schedule", None) is None:
+        raise click.ClickException(f"No schedule attached to {name}.")
+    verb = "resume" if enabled else "pause"
+    try:
+        schedule = job.resume_schedule() if enabled else job.pause_schedule()
+    except Exception as exc:  # noqa: BLE001
+        raise click.ClickException(
+            f"Could not {verb} the schedule of job '{name}': {exc}"
+        ) from exc
+    output.success(
+        "✓ %s schedule of %s (%s, enabled: %s)",
+        "Resumed" if enabled else "Paused",
+        name,
+        schedule.cron_expression,
+        schedule.enabled,
+    )
+    if output.JSON_MODE:
+        output.print_json(_schedule_to_dict(schedule))
+
+
+@job_schedule_group.command("pause")
 @click.argument("name")
 @click.pass_context
-def job_unschedule(ctx: click.Context, name: str) -> None:
-    """Remove the schedule from a job.
+def job_schedule_pause(ctx: click.Context, name: str) -> None:
+    """Stop a schedule firing; its cron and settings are kept.
 
+    \f
     Args:
         ctx: Click context.
         name: Job name.
     """
+    _set_schedule_enabled(ctx, name, False)
+
+
+@job_schedule_group.command("resume")
+@click.argument("name")
+@click.pass_context
+def job_schedule_resume(ctx: click.Context, name: str) -> None:
+    """Let a paused schedule fire again, cron and settings unchanged.
+
+    \f
+    Args:
+        ctx: Click context.
+        name: Job name.
+    """
+    _set_schedule_enabled(ctx, name, True)
+
+
+@job_schedule_group.command("delete")
+@click.argument("name")
+@click.option("--yes", is_flag=True, help="Skip the confirmation prompt.")
+@click.pass_context
+def job_unschedule(ctx: click.Context, name: str, yes: bool) -> None:
+    """Remove the schedule from a job.
+
+    \f
+    Args:
+        ctx: Click context.
+        name: Job name.
+        yes: Skip confirmation when True.
+    """
     job = _get_job(ctx, name)
+    if not yes:
+        output.confirm(f"Remove the schedule of job '{name}'?")
     try:
         job.unschedule()
     except Exception as exc:  # noqa: BLE001
-        raise click.ClickException(f"Unschedule failed: {exc}") from exc
+        raise click.ClickException(
+            f"Could not delete the schedule of job '{name}': {exc}"
+        ) from exc
     output.success("✓ Removed schedule from %s", name)
 
 
@@ -851,29 +1494,31 @@ def job_unschedule(ctx: click.Context, name: str) -> None:
 @click.option("--yes", is_flag=True, help="Skip confirmation.")
 @click.pass_context
 def job_delete(ctx: click.Context, name: str, yes: bool) -> None:
-    """Delete a job definition (does not affect past execution logs).
+    """Delete a job with its executions and their logs.
 
+    \f
     Args:
         ctx: Click context.
         name: Job name.
         yes: Skip confirmation when True.
     """
     job = _get_job(ctx, name)
-    if not yes and not output.JSON_MODE:
-        click.confirm(f"Delete job '{name}'?", abort=True)
+    if not yes:
+        output.confirm(f"Delete job '{name}'?")
     try:
         job.delete()
     except Exception as exc:  # noqa: BLE001
-        raise click.ClickException(f"Delete failed: {exc}") from exc
+        raise click.ClickException(f"Could not delete job '{name}': {exc}") from exc
     output.success("✓ Deleted job %s", name)
 
 
-@job_group.command("tags")
+@job_tag_group.command("list")
 @click.argument("name")
 @click.pass_context
 def job_tags(ctx: click.Context, name: str) -> None:
     """Show all tags attached to a job.
 
+    \f
     Args:
         ctx: Click context.
         name: Job name.
@@ -886,7 +1531,7 @@ def job_tags(ctx: click.Context, name: str) -> None:
     output.render_tags(tags)
 
 
-@job_group.command("add-tag")
+@job_tag_group.command("add")
 @click.argument("name")
 @click.argument("tag")
 @click.option("--value", required=True, help="Tag value, JSON or a plain string.")
@@ -894,6 +1539,7 @@ def job_tags(ctx: click.Context, name: str) -> None:
 def job_add_tag(ctx: click.Context, name: str, tag: str, value: str) -> None:
     """Attach a tag (name/value pair) to a job.
 
+    \f
     Args:
         ctx: Click context.
         name: Job name.
@@ -908,13 +1554,14 @@ def job_add_tag(ctx: click.Context, name: str, tag: str, value: str) -> None:
     output.success("✓ Added tag '%s' to %s", tag, name)
 
 
-@job_group.command("remove-tag")
+@job_tag_group.command("remove")
 @click.argument("name")
 @click.argument("tag")
 @click.pass_context
 def job_remove_tag(ctx: click.Context, name: str, tag: str) -> None:
     """Remove a tag from a job.
 
+    \f
     Args:
         ctx: Click context.
         name: Job name.
@@ -928,13 +1575,14 @@ def job_remove_tag(ctx: click.Context, name: str, tag: str) -> None:
     output.success("✓ Removed tag '%s' from %s", tag, name)
 
 
-@job_group.command("describe")
+@job_group.command("update")
 @click.argument("name")
 @click.option("--description", required=True, help="New description of the job.")
 @click.pass_context
-def job_describe(ctx: click.Context, name: str, description: str) -> None:
-    """Set the description of a job.
+def job_update(ctx: click.Context, name: str, description: str) -> None:
+    """Update the description of a job.
 
+    \f
     Args:
         ctx: Click context.
         name: Job name.
@@ -942,8 +1590,9 @@ def job_describe(ctx: click.Context, name: str, description: str) -> None:
     """
     job = _get_job(ctx, name)
     try:
-        job.description = description
-        job.save()
+        with output.sdk_quiet():
+            job.description = description
+            job.save()
     except Exception as exc:  # noqa: BLE001
         raise click.ClickException(f"Could not update description: {exc}") from exc
     output.success("✓ Updated description of %s", name)
@@ -960,12 +1609,46 @@ def _read_log(path: str | None, tail: int | None) -> str:
     return "".join(lines)
 
 
+def _parse_resources(resources: str | None) -> dict | None:
+    if not resources:
+        return None
+    try:
+        parsed = json.loads(resources)
+    except ValueError as exc:
+        raise click.UsageError(f"--resources is not valid JSON: {exc}") from exc
+    if not isinstance(parsed, dict):
+        raise click.UsageError("--resources must be a JSON object.")
+    return parsed
+
+
+def _merge_resources(config: dict, resources: dict | None) -> None:
+    """Lay ``resources`` over ``config``: a nested object changes only the keys it names."""
+    for key, value in (resources or {}).items():
+        if isinstance(value, dict) and isinstance(config.get(key), dict):
+            _merge_resources(config[key], value)
+        else:
+            config[key] = value
+
+
+def _stored_config(api: Any, name: str, job_type: str) -> dict | None:
+    """The configuration of job ``name`` when it exists with ``job_type``, else None."""
+    try:
+        job = api.get_job(name)
+    except Exception as exc:  # noqa: BLE001
+        if getattr(getattr(exc, "response", None), "status_code", None) == 404:
+            return None
+        raise click.ClickException(f"Could not read job '{name}': {exc}") from exc
+    if job is None or str(getattr(job, "job_type", "")).upper() != job_type:
+        return None
+    return dict(job.config)
+
+
 def _get_job(ctx: click.Context, name: str) -> Any:
     project = session.get_project(ctx)
     try:
         job = project.get_job_api().get_job(name)
     except Exception as exc:  # noqa: BLE001
-        raise click.ClickException(f"Job '{name}' not found: {exc}") from exc
+        raise click.ClickException(f"Could not find job '{name}': {exc}") from exc
     if job is None:
         raise click.ClickException(f"Job '{name}' not found.")
     return job
@@ -976,8 +1659,26 @@ def _executions(job: Any) -> list[Any]:
         execs = list(job.get_executions() or [])
     except Exception as exc:  # noqa: BLE001
         raise click.ClickException(f"Could not list executions: {exc}") from exc
-    execs.sort(key=lambda e: getattr(e, "id", 0), reverse=True)
+    # Newest submitted first. Ids are not in time order: RonDB hands each MySQL server
+    # its own range of auto-increment ids, so a later run can get a lower id.
+    execs.sort(key=_submitted, reverse=True)
     return execs
+
+
+def _submitted(execution: Any) -> datetime:
+    """The execution's submission time in UTC; the earliest time when it is missing or unreadable."""
+    value = getattr(execution, "submission_time", None)
+    when = None
+    if isinstance(value, datetime):
+        when = value
+    elif isinstance(value, (int, float)) and not isinstance(value, bool):
+        when = datetime.fromtimestamp(value / 1000, tz=timezone.utc)
+    elif isinstance(value, str):
+        with contextlib.suppress(ValueError):
+            when = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if when is None:
+        return datetime.min.replace(tzinfo=timezone.utc)
+    return when if when.tzinfo else when.replace(tzinfo=timezone.utc)
 
 
 def _execution_to_dict(execution: Any) -> dict[str, Any]:
