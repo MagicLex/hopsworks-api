@@ -482,6 +482,50 @@ class TestAppApiCreate:
         with pytest.raises(ValueError, match="entrypoint_command is required"):
             api.create_app("custom_app", app_kind="CUSTOM", app_path=None)
 
+    def test_set_app_files_writes_replaced_settings_into_the_config_it_read(
+        self, mock_client
+    ):
+        mock_client._send_request.return_value = {
+            "config": {
+                "appKind": "CUSTOM",
+                "appPath": "/Projects/demo/Resources/apps/shop/app.py",
+                "entrypointCommand": "python app.py",
+                "environmentName": "shop-app-env",
+                "publicAccess": True,
+            }
+        }
+        AppApi()._set_app_files(
+            "shop",
+            "/Projects/demo/Resources/apps/shop/server.js",
+            "abc",
+            replace={"appKind": "NODEJS", "entrypointCommand": None},
+        )
+
+        put = mock_client._send_request.call_args
+        assert put.args[:2] == ("PUT", ["project", 119, "jobs", "shop"])
+        assert json.loads(put.kwargs["data"]) == {
+            "appKind": "NODEJS",
+            "appPath": "/Projects/demo/Resources/apps/shop/server.js",
+            "appFilesSha256": "abc",
+            "environmentName": "shop-app-env",
+            "publicAccess": True,
+        }
+
+    def test_set_app_files_without_replace_changes_only_the_file_and_its_hash(
+        self, mock_client
+    ):
+        mock_client._send_request.return_value = {
+            "config": {"appKind": "CUSTOM", "entrypointCommand": "python app.py"}
+        }
+        AppApi()._set_app_files("shop", "/p/app.py", "abc")
+
+        assert json.loads(mock_client._send_request.call_args.kwargs["data"]) == {
+            "appKind": "CUSTOM",
+            "entrypointCommand": "python app.py",
+            "appPath": "/p/app.py",
+            "appFilesSha256": "abc",
+        }
+
     def test_redeploy_posts_to_backend(self, mock_client):
         api = AppApi()
         api._redeploy("my_app")

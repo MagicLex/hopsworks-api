@@ -1555,8 +1555,240 @@ def test_deploy_refuses_a_node_app_under_the_name_of_a_python_app(
     )
     assert result.exit_code == 1
     assert f"App 'shop' is a Streamlit app running hdfs://{_SOURCE}" in result.output
-    assert "hops app delete shop --yes --force` (ask the user)" in result.output
+    assert "run this deploy again with --replace (ask the user first)" in result.output
+    assert "its URL, its tables and its public link stay" in result.output
+    assert _DELETE_COSTS in result.output
+    assert "hops app delete" not in result.output
     dataset_api.upload.assert_not_called()
+
+
+_DELETE_COSTS = "Deleting the app instead stops it, drops the tables it created and turns its public link off."
+_NO_DEPENDENCIES = '{"main": "server.mjs"}'
+
+
+def test_deploy_replace_changes_a_python_app_to_node_in_place(mock_project, tmp_path):
+    root = _node_dir(tmp_path, package=_NO_DEPENDENCIES, lockfile=None)
+    running = _app(3)
+    result, apps, _ = _deploy(
+        mock_project, root, "--replace", existing=running, polls=[_node_app(4)]
+    )
+    assert result.exit_code == 0, result.output
+    apps._set_app_files.assert_called_once_with(
+        "shop",
+        "/Projects/demo/Resources/apps/shop/server.mjs",
+        mock.ANY,
+        replace={
+            "appKind": "NODEJS",
+            "entrypointCommand": None,
+            "appPort": 8080,
+            "readinessProbePath": "/health",
+        },
+    )
+    assert (
+        "Changed app shop in place: kind Streamlit to Node.js, file app.py to server.mjs\n"
+        in result.output
+    )
+    assert "Moved app" not in result.output
+    apps.create_app.assert_not_called()
+    running.delete.assert_not_called()
+    running.redeploy.assert_called_once()
+
+
+def test_deploy_replace_changes_a_node_app_to_python_in_place(mock_project, tmp_path):
+    root = _app_dir(tmp_path)
+    running = _node_app(3, env="python-agent-pipeline")
+    result, apps, _ = _deploy(
+        mock_project, root, "--replace", existing=running, polls=[_app(4)]
+    )
+    assert result.exit_code == 0, result.output
+    assert apps._set_app_files.call_args.kwargs == {
+        "replace": {
+            "appKind": "CUSTOM",
+            "entrypointCommand": "python app.py",
+            "appPort": 8080,
+            "readinessProbePath": "/health",
+        }
+    }
+    running.delete.assert_not_called()
+
+
+def test_deploy_replace_of_an_unchanged_app_changes_no_setting(mock_project, tmp_path):
+    root = _node_dir(tmp_path, package=_NO_DEPENDENCIES, lockfile=None)
+    running = _node_app(3, env="python-agent-pipeline")
+    result, apps, _ = _deploy(
+        mock_project, root, "--replace", existing=running, polls=[_node_app(4)]
+    )
+    assert result.exit_code == 0, result.output
+    apps._set_app_files.assert_called_once_with(
+        "shop", "/Projects/demo/Resources/apps/shop/server.mjs", mock.ANY
+    )
+    assert "Changed app" not in result.output
+
+
+def test_deploy_refuses_another_environment_and_names_both_ways_to_keep_the_app(
+    mock_project, tmp_path
+):
+    root = _node_dir(tmp_path, package=_NO_DEPENDENCIES, lockfile=None)
+    result, apps, dataset_api = _deploy(
+        mock_project, root, existing=_node_app(3, env="shop-app-env")
+    )
+    assert result.exit_code == 1
+    assert (
+        "App 'shop' runs in environment 'shop-app-env', not 'python-agent-pipeline'. "
+        "Pass --env shop-app-env to keep it, or --replace to move the app to "
+        "'python-agent-pipeline' in place (ask the user first). " + _DELETE_COSTS
+    ) in result.output.replace("\n", " ")
+    assert "hops app delete" not in result.output
+    dataset_api.upload.assert_not_called()
+    apps._set_app_files.assert_not_called()
+
+
+def test_deploy_replace_moves_an_app_to_another_environment_in_place(
+    mock_project, tmp_path
+):
+    root = _node_dir(tmp_path, package=_NO_DEPENDENCIES, lockfile=None)
+    running = _node_app(3, env="shop-app-env")
+    result, apps, _ = _deploy(
+        mock_project, root, "--replace", existing=running, polls=[_node_app(4)]
+    )
+    assert result.exit_code == 0, result.output
+    assert apps._set_app_files.call_args.kwargs == {
+        "replace": {"environmentName": "python-agent-pipeline"}
+    }
+    assert "Changed app shop in place" in result.output
+    running.delete.assert_not_called()
+
+
+def test_deploy_replace_moves_a_streamlit_app_and_keeps_its_kind(
+    mock_project, tmp_path
+):
+    root = _app_dir(tmp_path)
+    running = _app(3, env="shop-app-env")
+    result, apps, _ = _deploy(
+        mock_project, root, "--replace", existing=running, polls=[_app(4)]
+    )
+    assert result.exit_code == 0, result.output
+    assert apps._set_app_files.call_args.kwargs == {
+        "replace": {"environmentName": "python-agent-pipeline"}
+    }
+    assert (
+        "Changed app shop in place: environment shop-app-env to python-agent-pipeline\n"
+        in result.output
+    )
+
+
+def test_deploy_refusal_names_the_kind_and_the_environment_replace_would_change(
+    mock_project, tmp_path
+):
+    root = _node_dir(tmp_path, package=_NO_DEPENDENCIES, lockfile=None)
+    result, apps, dataset_api = _deploy(
+        mock_project, root, existing=_app(3, env="other-env")
+    )
+    assert result.exit_code == 1
+    said = result.output.replace("\n", " ")
+    assert (
+        f"App 'shop' is a Streamlit app running hdfs://{_SOURCE}, not "
+        "/Projects/demo/Resources/apps/shop/server.mjs and runs in environment "
+        "'other-env', not 'python-agent-pipeline'. To change it in place"
+    ) in said
+    assert (
+        "; add --env other-env to keep its environment. Or pick another name." in said
+    )
+    dataset_api.upload.assert_not_called()
+    apps._set_app_files.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "flags, settings, line",
+    [
+        (
+            [],
+            {"environmentName": "python-agent-pipeline"},
+            "kind Streamlit to Node.js, environment other-env to python-agent-pipeline, "
+            "file app.py to server.mjs",
+        ),
+        (
+            ["--env", "other-env"],
+            {},
+            "kind Streamlit to Node.js, file app.py to server.mjs",
+        ),
+    ],
+)
+def test_deploy_replace_prints_each_change_and_env_keeps_the_environment(
+    mock_project, tmp_path, flags, settings, line
+):
+    root = _node_dir(tmp_path, package=_NO_DEPENDENCIES, lockfile=None)
+    result, apps, _ = _deploy(
+        mock_project,
+        root,
+        "--replace",
+        *flags,
+        existing=_app(3, env="other-env"),
+        polls=[_node_app(4, env="other-env")],
+    )
+    assert result.exit_code == 0, result.output
+    assert apps._set_app_files.call_args.kwargs == {
+        "replace": {
+            "appKind": "NODEJS",
+            "entrypointCommand": None,
+            "appPort": 8080,
+            "readinessProbePath": "/health",
+            **settings,
+        }
+    }
+    assert f"Changed app shop in place: {line}\n" in result.output
+
+
+class _Refused(Exception):
+    response = types.SimpleNamespace(status_code=403)
+
+
+@pytest.mark.parametrize(
+    "error, said",
+    [
+        (
+            _Refused("HTTP code: 403"),
+            "Hopsworks refused the new settings of app 'shop' (kind Streamlit to Node.js, "
+            "file app.py to server.mjs): HTTP code: 403. The app keeps its settings, and "
+            "Resources/apps/shop now holds the new files: deploy the app's earlier folder "
+            "again to put its files back.",
+        ),
+        (
+            TimeoutError("timed out"),
+            "The new settings of app 'shop' (kind Streamlit to Node.js, file app.py to "
+            "server.mjs) may not have been written: timed out. `hops app info shop` shows "
+            "what it runs, and Resources/apps/shop now holds the new files: run this deploy "
+            "again, or deploy the app's earlier folder to put its files back.",
+        ),
+    ],
+)
+def test_deploy_replace_says_what_a_failed_settings_write_left(
+    mock_project, tmp_path, error, said
+):
+    root = _node_dir(tmp_path, package=_NO_DEPENDENCIES, lockfile=None)
+    running = _app(3)
+    mock_project.get_app_api.return_value._set_app_files.side_effect = error
+    result, _, _ = _deploy(mock_project, root, "--replace", existing=running)
+    assert result.exit_code == 1
+    assert said in result.output.replace("\n", " ")
+    assert "Could not start app" not in result.output
+    running.redeploy.assert_not_called()
+
+
+def test_deploy_replace_refuses_an_app_that_runs_from_git(mock_project, tmp_path):
+    root = _node_dir(tmp_path, package=_NO_DEPENDENCIES, lockfile=None)
+    running = _app(3)
+    running.git_url = "https://github.com/acme/shop"
+    result, apps, dataset_api = _deploy(
+        mock_project, root, "--replace", existing=running
+    )
+    assert result.exit_code == 1
+    assert "It runs from a Git repository" in result.output
+    assert "pick another name" in result.output
+    assert "--replace" not in result.output
+    assert _DELETE_COSTS in result.output
+    dataset_api.upload.assert_not_called()
+    apps._set_app_files.assert_not_called()
 
 
 def test_deploy_clones_and_installs_the_requirements(mock_project, tmp_path):
@@ -1686,8 +1918,36 @@ def test_deploy_an_app_on_a_shared_environment_says_how_to_move_to_the_copy(
     assert "they are in your copy 'shop-app-env-scott'" in result.output
     assert "ask before doing either" in result.output
     assert "--env" not in result.output
+    assert (
+        "with --replace moves the app to 'shop-app-env-scott' in place" in result.output
+    )
+    assert "deleted and deployed again" not in result.output
     envs.envs["shop-app-env-scott"].install_requirements.assert_called_once()
     running.redeploy.assert_not_called()
+
+
+def test_deploy_replace_moves_an_app_on_a_shared_environment_to_the_copy(
+    mock_project, tmp_path
+):
+    root = _app_dir(tmp_path, requirements="polars==1.1\n")
+    envs = Environments(mock_project, "shop-app-env")
+    envs.envs["shop-app-env"].install_requirements.side_effect = environment_refused()
+    running = _app(3, env="shop-app-env")
+    running.app_kind = "CUSTOM"
+    moved = _app(4, env="shop-app-env-scott")
+    result, apps, _ = _deploy(
+        mock_project,
+        root,
+        "--replace",
+        existing=running,
+        polls=[moved],
+        installed="shop-app-env\npolars==1.0\n",
+    )
+    assert result.exit_code == 0, result.output
+    assert apps._set_app_files.call_args.kwargs == {
+        "replace": {"environmentName": "shop-app-env-scott"}
+    }
+    running.delete.assert_not_called()
 
 
 def test_deploy_records_the_install_and_the_next_deploy_skips_it(

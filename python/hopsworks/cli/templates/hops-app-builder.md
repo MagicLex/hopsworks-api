@@ -163,8 +163,8 @@ load(box, async () => {
   description implies (the proxy URL needs a browser session).
 - **edit:** first copy the skeleton's current `static/hops.js`, `static/chart-theme.js` and `static/vendor/` over the
   app's (they are the skeleton's files, never edited by hand), then change the source as `change` says, update the description (`app.py`'s docstring, or the comment at the top of `server.js`) so the next edit starts from
-  what the app now is, and with `deploy: yes` only, `hops app deploy <name> apps/<name>` (push, for
-  git) and rerun the smoke tests.
+  what the app now is, and with `deploy: yes` only, `hops app deploy <name> apps/<name>` (with `--replace` when
+  `change` moves the app between Python and Node.js; push, for git) and rerun the smoke tests.
 - **delete:** `hops app delete <name> --yes`, and remove the source directory. Hopsworks removes
   an app's cloned environment once nothing uses it.
 
