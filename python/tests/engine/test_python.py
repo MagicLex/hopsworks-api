@@ -19,6 +19,7 @@ import logging
 import os
 import types
 from datetime import date, datetime, timedelta, timezone
+from io import BytesIO
 
 import hopsworks_common
 import numpy as np
@@ -674,19 +675,19 @@ class TestPython:
     def test_read_pandas_parquet(self, mocker):
         # Arrange
         mock_pandas_read_csv = mocker.patch("pandas.read_csv")
-        mock_pandas_read_parquet = mocker.patch("pandas.read_parquet")
+        written = pd.DataFrame({"id": [1, 2], "name": ["a", "b"]})
+        file = BytesIO()
+        written.to_parquet(file)
+        file.seek(0)
 
         python_engine = python.Engine()
 
-        mock_obj = mocker.Mock()
-        mock_obj.read.return_value = b""
-
         # Act
-        python_engine._read_pandas(data_format="parquet", obj=mock_obj)
+        read = python_engine._read_pandas(data_format="parquet", obj=file)
 
         # Assert
         assert mock_pandas_read_csv.call_count == 0
-        assert mock_pandas_read_parquet.call_count == 1
+        pd.testing.assert_frame_equal(read, written)
 
     def test_read_pandas_other(self, mocker):
         # Arrange
@@ -2833,9 +2834,10 @@ class TestPython:
             assert first[name]["col"].tolist() == second[name]["col"].tolist()
 
     def test_random_split_reads_large_bigints_exactly(self, mocker):
-        # The Query Service read turns an integer column holding a null into
-        # float64, which rounds values above 2^53. The hash uses the stored
-        # values; the splits are what the plain read returns.
+        # The plain conversion turns an integer holding a null into float64,
+        # which rounds values above 2^53. The hash uses the stored values; the
+        # splits are what a read returns: `big` exact as Int64, the list column
+        # as the plain conversion gives it.
         # Arrange
         import pyarrow.flight as flight
         from hsfs.constructor.fs_query import FsQuery
@@ -2917,16 +2919,30 @@ class TestPython:
             split.name: {k for k in range(60) if indexes[k] == i}
             for i, split in enumerate(td.splits)
         }
-        plain = table.to_pandas()
+        from hsfs.engine import _pandas_integers
+
+        with pytest.warns(UserWarning, match=r"\['big'\]"):
+            read = _pandas_integers._table_to_pandas(table)
+        assert str(read["big"].dtype) == "Int64"
         for split_df in result.values():
             assert training_dataset_split.EXACT_COLUMNS_ATTR not in split_df.attrs
-            assert split_df.dtypes.equals(plain.dtypes)
-            expected = plain.loc[split_df.index]
+            assert split_df.dtypes.equals(read.dtypes)
+            expected = read.loc[split_df.index]
             assert split_df["big"].equals(expected["big"])
+            assert [int(v) for v in split_df["big"].dropna()] == [
+                big[k] for k in split_df["k"] if big[k] is not None
+            ]
             assert repr(split_df["arr"].tolist()) == repr(expected["arr"].tolist())
             features, labels = python_engine._split_labels(split_df, ["big"], "numpy")
-            assert labels.dtype == np.float64
-            np.testing.assert_array_equal(labels[:, 0], expected["big"].to_numpy())
+            # pandas gives a lone nullable column with a null as float64, as before
+            if expected["big"].isna().any():
+                assert labels.dtype == np.float64
+                np.testing.assert_array_equal(
+                    labels[:, 0], expected["big"].to_numpy(np.float64, na_value=np.nan)
+                )
+            else:
+                assert labels.dtype == np.int64
+                assert labels[:, 0].tolist() == expected["big"].tolist()
 
     @staticmethod
     def _hash_split_td(seed=42, version=1):
