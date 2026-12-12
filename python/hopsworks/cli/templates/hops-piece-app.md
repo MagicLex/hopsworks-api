@@ -37,8 +37,9 @@ You are running `/hops-piece-app` with arguments: `$ARGUMENTS`, reached from `/h
    (recommended; no repository needed).
 3. **Edit.** Ask what should change, in words, unless the instruction says it. An edit keeps the
    app's runtime (`hops app info <name>`: `Type` `NODEJS` is node). A move between
-   Python and Node.js is a new app under the same name: ask the user before
-   `hops app delete <name> --yes --force`, then create it.
+   Python and Node.js keeps the app: ask the user, then the builder deploys the new folder with
+   `hops app deploy <name> <dir> --replace`, which changes the app in place (its URL, its
+   tables and its public link stay; a delete would drop them).
 4. **Delete.** Ask the user to confirm the exact name.
 5. Spawn **hops-app-builder** with the Agent tool and this prompt, then print what it returns:
 
