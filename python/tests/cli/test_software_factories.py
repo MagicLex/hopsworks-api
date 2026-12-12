@@ -3334,8 +3334,26 @@ def test_the_builder_reads_before_its_first_write_in_one_step_under_the_clip():
     assert "The copy's files are not read before the first write." in flat
     # The helpers the playbook names are the skeleton's own exports.
     page = (APP / "static" / "app.js").read_text()
-    for helper in ("el(tag, className, text)", "format(value, spec", "figure(element, value, spec"):
+    for helper in (
+        "el(tag, className, text)",
+        "format(value, spec",
+        "figure(element, value, spec",
+        "rowsTable(tbody, rows, columns, {",
+        "store(key, fallback)",
+    ):
         assert "export function " + helper in page
+    # Twelve sim apps each hand-wrote a table loop with its empty state, a date with its time and a
+    # localStorage wrapper: the playbook names the skeleton's own, and forbids a second declaration
+    # (a `const store` under the export is a SyntaxError that leaves the page blank).
+    for named in ("`rowsTable(tbody, rows, columns, { empty })`", "`store(key, fallback)`", "`store.set(key, value)`", "`datetime`"):
+        assert named in flat
+    assert "never declare one of these names" in flat
+    assert "store.set = (key, value) =>" in page
+    assert 'kind === "datetime" && { timeStyle: "short" }' in page
+    # A stored value is under the page's path: apps behind one Hopsworks proxy share an origin.
+    assert page.count("`${location.pathname}:${key}`") == 2
+    look = (APP.parent / "look.md").read_text()
+    assert "`rowsTable(tbody, rows, columns, { empty })` from `app.js`" in look
     assert "export { getJSON, load, postJSON };" in page
     assert "renderMarkdown(element, text)" in flat and "export function renderMarkdown(element, text)" in page
     assert page.splitlines()[0] == 'import { getJSON, load, postJSON } from "./hops.js";'
