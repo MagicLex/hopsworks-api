@@ -50,6 +50,82 @@ export function postJSON(path, body) {
   }, 0);
 }
 
+// Follows a live path (server.js `live`) over one WebSocket. `start()` loads the view from its
+// route (the group's online() rows) and is awaited before any row: it runs at every connect, so a
+// page that was away starts over. Then onRows(rows) as rows are written, oldest first, and
+// onDeletes(keys) for deleted rows; the first rows repeat the last seconds, so apply them by key.
+// After three refused sockets in a row (the app's follower limit, a network that blocks them)
+// start() runs again every 2 s instead, slower after each further refusal, and a socket is tried
+// again every 30 s. A socket that says nothing for 45 s (the reader beats every 15 s) is closed and
+// opened again. A hidden tab lets go and starts over when shown. Returns a function that stops it.
+export function follow(path, { start, onRows, onDeletes = () => {} }) {
+  let on = true;
+  let socket = null;
+  let timer = null;
+  let failed = 0;
+  let asking = 0; // the poll in charge; a newer one or a socket ends it
+  const visible = () => document.visibilityState === "visible";
+  async function poll() {
+    const mine = (asking += 1);
+    const until = Date.now() + 30_000;
+    while (on && !socket && visible() && mine === asking) {
+      if (Date.now() > until) return connect(); // a socket may be free again; one more refusal comes back here
+      await start().catch(() => {});
+      await sleep(Math.min(2 * (failed - 2), 16)); // slower with every refusal: many refused pages ask less
+    }
+  }
+  function connect() {
+    clearTimeout(timer);
+    if (!on || socket || !visible()) return;
+    const url = new URL(path, location.href);
+    url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+    const mine = (socket = new WebSocket(url));
+    let reader = null;
+    let ready = Promise.resolve();
+    let quiet = null;
+    mine.onmessage = (event) => {
+      const message = JSON.parse(event.data);
+      clearTimeout(quiet);
+      quiet = setTimeout(() => mine.close(), 45_000);
+      if (message.start) {
+        reader = message.reader;
+        ready = start().catch(() => {});
+        return;
+      }
+      if (message.reader !== reader) return mine.close();
+      failed = 0; // a reader that lives: one that starts and ends at once still counts as a refusal
+      ready = ready.then(() => {
+        if (!on || socket !== mine) return;
+        if (message.deletes?.length) onDeletes(message.deletes);
+        if (message.rows?.length) onRows(message.rows);
+      });
+    };
+    mine.onclose = () => {
+      clearTimeout(quiet);
+      if (socket !== mine) return;
+      socket = null;
+      if (!on || !visible()) return;
+      failed += 1;
+      if (failed < 3) timer = setTimeout(connect, WAITS[failed - 1] * 1000);
+      else poll();
+    };
+  }
+  const shown = () => {
+    if (visible()) return connect();
+    clearTimeout(timer);
+    asking += 1;
+    socket?.close();
+  };
+  document.addEventListener("visibilitychange", shown);
+  connect();
+  return () => {
+    on = false;
+    clearTimeout(timer);
+    document.removeEventListener("visibilitychange", shown);
+    socket?.close();
+  };
+}
+
 // Loads one view: `render` fetches with getJSON and fills `target`. The first load shows
 // skeleton lines; a reload keeps the content, dimmed. After the retries, a short error and Retry.
 export async function load(target, render, lines = 3) {

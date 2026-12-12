@@ -22,10 +22,12 @@ when deployed.
 import { execFile, spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
+import { randomUUID } from "node:crypto";
 import { extname, join, normalize, sep } from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
 import pkg from "trino-client";
+import { WebSocketServer } from "ws";
 
 const { Trino, BasicAuth } = pkg;
 const run = promisify(execFile);
@@ -37,6 +39,12 @@ const LOGIN_TRIES = 3; // 1 s, then 2 s between tries; the page retries on top
 const SDK_TIMEOUT_MS = Number(process.env.SDK_TIMEOUT_MS) || 150_000; // an agent's chat may take its 120 s
 const SDK_IN_FLIGHT = 4; // sdk.py's threads: a fifth call would queue behind them
 const SDK_LOGIN_WAIT_MS = 20_000; // a call waits this long for the login, which retries on its own
+const LIVE_SOCKETS = Number(process.env.LIVE_SOCKETS) || 20; // pages following live groups at once; one more reads online() instead
+const LIVE_KEPT_MS = 10_000; // a page that connects gets the rows of the last 10 s, which online() may not show yet
+const LIVE_KEPT_ROWS = 2000; // and at most this many of them per group, so a bulk insert is not sent again to every page that joins
+const LIVE_IDLE_MS = 60_000; // a group no page follows for this long stops its reader
+const LIVE_BEHIND_BYTES = 1_000_000; // a page this far behind is closed and starts over
+const LIVE_PING_MS = 30_000; // a page that does not answer a ping is gone
 
 // A 503 the page retries, then shows: `what` in words for the user, the cause in the log only.
 class Unavailable extends Error {}
@@ -172,6 +180,7 @@ function sdkProcess() {
       return console.warn(`sdk.py wrote a line that is not an answer: ${line.slice(0, 200)}`);
     }
     if (message.id === null) return ready.resolve();
+    if (message.push) return pushed(message);
     const call = pending.get(message.id);
     if (!call) return;
     pending.delete(message.id);
@@ -190,7 +199,10 @@ function sdkProcess() {
   };
   child.on("error", fail);
   child.stdin.on("error", () => {}); // a write after the child died: its exit fails the call
-  child.on("exit", (code, signal) => fail(new Error(`sdk.py exited (${signal ?? code})`)));
+  child.on("exit", (code, signal) => {
+    fail(new Error(`sdk.py exited (${signal ?? code})`));
+    for (const live of lives.values()) end(live); // its readers went with it
+  });
   sdk = self;
   return sdk;
 }
@@ -241,6 +253,101 @@ export function online(group, version = 1, { columns, filters, group_by, metrics
   return sdkCall("online", { group, version, columns, filters, group_by, metrics, order_by, limit }, "The live data is not ready yet.");
 }
 
+/*
+The rows of a live group as they are written, for a page that moves (hops-fg references/live.md):
+  const live = { "/api/live": ["btc_ticks", 1, ["product_id", "price", "ticked_at"]] };
+The third part names the columns a follower gets, the primary key among them. Without it every
+column of the group goes to every browser that follows, whatever the app's routes show: name them
+for a group that holds more than its page. One path per group.
+The page opens a WebSocket on that path (follow() in static/hops.js) and gets JSON text frames:
+{ start, reader } once, then { rows, deletes, reader } as sdk.py's reader pushes them and { beat, reader }
+every 15 s. rows are the
+group's columns, a time as ISO 8601 with its offset; deletes are primary keys. A page first gets the
+rows of the last LIVE_KEPT_MS, since the online store shows a write a few seconds late.
+One reader per group in this process, whatever the pages; it stops LIVE_IDLE_MS after the last page
+left. At most LIVE_SOCKETS pages follow at once: the next is refused (503) and reads online() until
+one leaves. Hopsworks takes 100 WebSockets per instance pod for all apps, notebooks and terminals
+together, so LIVE_SOCKETS times the live apps on a pod stays under that. A reader that ends closes its pages, which connect again and start over.
+*/
+const lives = new Map();
+let following = 0;
+
+function pushed(message) {
+  const live = lives.get(`${message.group}\n${message.version}`);
+  if (!live || live.reader !== message.reader) return;
+  if (message.push === "end") return end(live);
+  const now = Date.now();
+  const beat = message.push === "beat";
+  const frame = JSON.stringify(beat ? { beat: true, reader: message.reader } : { rows: message.rows, deletes: message.deletes, reader: message.reader });
+  if (!beat) {
+    const rows = message.rows.length + message.deletes.length;
+    live.kept.push({ at: now, frame, rows });
+    live.keptRows += rows;
+    // The newest frame stays, whatever its size.
+    while (live.kept.length > 1 && (live.keptRows > LIVE_KEPT_ROWS || live.kept[0].at < now - LIVE_KEPT_MS)) live.keptRows -= live.kept.shift().rows;
+  }
+  for (const socket of live.sockets) {
+    if (!socket.started) continue; // it gets this frame with the kept ones, after its start
+    if (socket.bufferedAmount > LIVE_BEHIND_BYTES) socket.close(1013, "behind");
+    else socket.send(frame);
+  }
+}
+
+function end(live) {
+  live.reader = null;
+  live.kept = [];
+  live.keptRows = 0;
+  for (const socket of live.sockets) socket.close(1012, "the reader stopped");
+}
+
+async function joinLive(socket, group, version, columns) {
+  const key = `${group}\n${version}`;
+  let live = lives.get(key);
+  if (!live) lives.set(key, (live = { sockets: new Set(), kept: [], keptRows: 0, reader: null, starting: null, idle: null }));
+  clearTimeout(live.idle);
+  live.sockets.add(socket);
+  socket.on("close", () => {
+    live.sockets.delete(socket);
+    following -= 1;
+    if (live.sockets.size) return;
+    // A refused unfollow (four calls in flight, the child logging in) is tried again: no reader stays on the topic with no page.
+    const stop = () => {
+      if (live.sockets.size || !live.reader) return;
+      sdkCall("unfollow", { group, version }, "").catch(() => (live.idle = setTimeout(stop, LIVE_IDLE_MS)));
+    };
+    clearTimeout(live.idle);
+    live.idle = setTimeout(stop, LIVE_IDLE_MS);
+  });
+  socket.on("error", () => {});
+  if (!live.reader) {
+    // The id is set before the call: the reader pushes its first rows beside its answer, in either order.
+    const reader = (live.reader = randomUUID());
+    const starting = (live.starting = sdkCall("follow", { group, version, reader, columns }, "The live data is not ready yet.").catch((error) => {
+      if (live.reader === reader) live.reader = null; // the pages waiting on it close below, as not ready
+      throw error;
+    }));
+    const done = () => {
+      if (live.starting === starting) live.starting = null; // a later reader's start stays
+    };
+    starting.then(done, done);
+  }
+  const reader = live.reader;
+  try {
+    await live.starting;
+  } catch {
+    return socket.close(1013, "not ready");
+  }
+  // An end line that came before the answer has closed this socket already.
+  if (socket.readyState !== socket.OPEN || live.reader !== reader) return socket.close(1013, "not ready");
+  socket.started = true;
+  socket.send(JSON.stringify({ start: true, reader }));
+  const since = Date.now() - LIVE_KEPT_MS;
+  for (const kept of live.kept) if (kept.at >= since) socket.send(kept.frame);
+}
+
+// Path -> [group, version, columns] a page may follow, e.g. { "/api/live": ["btc_ticks", 1, ["product_id", "price", "ticked_at"]] }.
+const live = {};
+
 // One row of a feature view's online features, as an object: vector("customers", { customer_id: 7 }).
 export function vector(view, entry, version = 1) {
   return sdkCall("vector", { view, entry, version }, "The features are not ready yet.");
@@ -278,8 +385,13 @@ function send(response, status, type, body, headers = {}) {
   response.end(body);
 }
 
-createServer(async (request, response) => {
-  const url = new URL(request.url, "http://app");
+const server = createServer(async (request, response) => {
+  let url;
+  try {
+    url = new URL(request.url, "http://app");
+  } catch {
+    return send(response, 404, "text/plain", "not found"); // a target that is no path, such as //
+  }
   try {
     if (url.pathname === "/health") return send(response, 200, "application/json", '{"status":"ok"}');
     const route = routes[url.pathname];
@@ -303,7 +415,40 @@ createServer(async (request, response) => {
     console.error(error);
     return send(response, 500, "application/json", '{"detail":"Something went wrong."}');
   }
-}).listen(Number(process.env.PORT || 8080), process.env.HOST || "0.0.0.0", function () {
+});
+
+// No frame is read from a page: 1 KB is room for its pongs and its close.
+const sockets = new WebSocketServer({ noServer: true, maxPayload: 1024 });
+const pings = setInterval(() => {
+  for (const socket of sockets.clients) {
+    if (socket.alive === false) socket.terminate();
+    else {
+      socket.alive = false;
+      socket.ping();
+    }
+  }
+}, LIVE_PING_MS);
+sockets.on("close", () => clearInterval(pings));
+
+server.on("upgrade", (request, socket, head) => {
+  // Node leaves an upgraded socket with no error listener: a client that resets after asking would end the process.
+  socket.on("error", () => socket.destroy());
+  const refuse = (status) => socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+  let followed;
+  try {
+    followed = live[new URL(request.url, "http://app").pathname];
+  } catch {} // a target that is no path, such as //
+  if (!followed) return refuse("404 Not Found");
+  if (following >= LIVE_SOCKETS) return refuse("503 Service Unavailable");
+  sockets.handleUpgrade(request, socket, head, (page) => {
+    following += 1;
+    page.alive = true;
+    page.on("pong", () => (page.alive = true));
+    joinLive(page, followed[0], followed[1] ?? 1, followed[2]);
+  });
+});
+
+server.listen(Number(process.env.PORT || 8080), process.env.HOST || "0.0.0.0", function () {
   console.log(`Listening on ${this.address().port}`);
   // Log in while the page loads, so its first data request does not wait for it.
   connection().catch(() => {});

@@ -68,7 +68,7 @@ from websockets.sync.client import connect
 NAME, SOURCE, KEY = "btc_ticks", "coinbase", "product_id"
 STREAM_URL = "wss://ws-feed.exchange.coinbase.com"
 SUBSCRIBE = {"type": "subscribe", "product_ids": ["BTC-USD"], "channels": ["ticker"]}
-FLUSH_S, MAX_ROWS = 1, 50
+FLUSH_S, MAX_ROWS = 0.2, 10
 # Every column typed: an integer is Int64 (bigint), so a value missing in one message stays null, never a double.
 SCHEMA = {"product_id": pl.Utf8, "price": pl.Float64, "last_size": pl.Float64,
           "volume_24h": pl.Float64, "ticked_at": pl.Datetime("us")}
@@ -162,8 +162,8 @@ time.sleep(EVERY_S)
 
 Rules:
 
-- One write a second (`FLUSH_S` 1) of at most `MAX_ROWS` (50) rows, whatever the feed's rate: the
-  newest row per key since the last write. The online store keeps the newest per primary key.
+- Five writes a second (`FLUSH_S` 0.2) of at most `MAX_ROWS` (10) rows each, 50 rows a second at
+  most, whatever the feed's rate: the newest row per key since the last write. The online store keeps the newest per primary key.
 - `fg.multi_part_insert` with `fetch_expectation_suite: False`, never `fg.insert`, in the loop: it
   keeps one Kafka producer, so a write is a few milliseconds and makes no call to Hopsworks.
   `fg.insert` makes four calls a write.
@@ -228,13 +228,17 @@ stop it."
 
 ## Reading it
 
-An app reads the live group with `online()` of its Node start, the page asking again every
-second (hops-app `references/data.md`; the start reads the store at most once every 2 s, whatever
-the tabs), never through Trino: the offline table is up to an hour behind. The group holds the
-newest row per key, so a chart over time is the points the app's server has read, kept in its
-memory (the last 15 minutes), sent with the newest; older history is the offline table through
-Trino. A model input reads it by key through a feature view (`vector()`, **hops-fv**).
+An app's page follows the live group: `live` in its Node start's `server.js` and `follow()` in the
+page (hops-app `references/data.md`, "A page that moves"). The first view is `online()`, then each
+row arrives as the job writes it, over one WebSocket, with no poll in the page. Never through
+Trino: the offline table is up to an hour behind. The group holds the newest row per key, so a
+chart over time is the points the page has received (the last 15 minutes), on top of the first
+view, drawn with `hopsChart.draw` and `time` (hops-app `references/look.md`, Charts): each row one
+`{ x, y }` point at its own time, and the unit line names the span drawn, since a page open for one
+minute holds one minute. Older history is the offline table through Trino. A model input reads it by key through a feature view (`vector()`, **hops-fv**).
 
-The measured path (dev cluster, 2026-12-11): a WebSocket feed of 10 messages a second written once a
-second, each write 9 ms with no call to Hopsworks after the first, a row readable online within 2 s
-of its event time.
+The measured path: a write is 9 ms with no call to Hopsworks after the first (dev cluster,
+2026-12-11). A followed row reaches a reader in the cluster a median 0.11 s after its write, and the
+Draft's page about a third of a second after the feed's own time (dev cluster, 2026-12-11). The
+online store shows the same row 2 to 3 s after its event time, which is why the page follows and
+does not ask `online()` again.
