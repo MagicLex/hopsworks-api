@@ -1,8 +1,11 @@
 {
-  "name": "trino-js-app",
+  "name": "app",
   "private": true,
   "type": "module",
+  "main": "server.js",
+  "description": "App description.",
   "dependencies": {
-    "trino-client": "0.2.9"
+    "trino-client": "0.2.9",
+    "ws": "8.23.2"
   }
 }
