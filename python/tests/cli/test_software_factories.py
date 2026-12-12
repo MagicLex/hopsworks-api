@@ -3348,6 +3348,9 @@ def test_the_builder_reads_before_its_first_write_in_one_step_under_the_clip():
     for named in ("`rowsTable(tbody, rows, columns, { empty })`", "`store(key, fallback)`", "`store.set(key, value)`", "`datetime`"):
         assert named in flat
     assert "never declare one of these names" in flat
+    # A number is grouped, so a year would read 2,026; an app built before has no such helper.
+    assert "a year or an id goes in as text, `(r) => String(r.year)`" in flat
+    assert "In an app built earlier, look in its `app.js` for a name before calling it." in flat
     assert "store.set = (key, value) =>" in page
     assert 'kind === "datetime" && { timeStyle: "short" }' in page
     # A stored value is under the page's path: apps behind one Hopsworks proxy share an origin.

@@ -78,7 +78,9 @@ that file defines `el(tag, className, text)`, `format(value, spec)`, `figure(ele
 `rowsTable(tbody, rows, columns, { empty })` (a table's rows and its empty sentence; a column is a
 key, a function of the row, or `[that, spec]`), `store(key, fallback)` with `store.set(key, value)`
 (a value kept in the browser) and `renderMarkdown(element, text)`: use them, never write a table
-loop, a date format or a localStorage wrapper again, and never declare one of these names. Its first line imports `load(target, render)`, `getJSON(path)`
+loop, a date format or a localStorage wrapper again, and never declare one of these names.
+`rowsTable` groups a number (1,204): a year or an id goes in as text, `(r) => String(r.year)`. In an
+app built earlier, look in its `app.js` for a name before calling it. Its first line imports `load(target, render)`, `getJSON(path)`
 and `postJSON(path, body)` from `./hops.js`.
 `server.js` takes routes in its `routes` object: the line `const routes = {};` is replaced by the filled object (data.md, Reading Trino from a JavaScript app).
 look.md describes `app.css` and `chart-theme.js`. The copy's files are not read before the first
