@@ -16,18 +16,24 @@ The offline store is lakehouse tables (Hudi, Delta, or Iceberg), and these are q
 Offline feature groups are queried through Trino with this reference pattern:
 
 ```
-delta.<project_name>_featurestore.<fg_name>_<fg_version>
-hudi.<project_name>_featurestore.<fg_name>_<fg_version>
+delta."<backing name>_featurestore".<fg_name>_<fg_version>
+hudi."<backing name>_featurestore".<fg_name>_<fg_version>
 ```
 
 - Catalog is `delta` for Delta feature groups, `hudi` for Hudi ones.
-- Schema is `<project_name>_featurestore` (project name lowercase).
+- Schema is the project's feature store, `<backing name>_featurestore` (lowercase): the project's
+  backing name, which can differ from its display name and can start with a digit
+  (`17eb6uxl2o9f_featurestore`), so always write it in double quotes: unquoted, Trino fails with
+  `mismatched input '.17'`. Read it with
+  `project.get_feature_store().name`; `hops sql` and `hops trino query` use it by default, so
+  `<fg_name>_<version>` alone reads a feature group there.
 - Table is `<fg_name>_<version>` — the version suffix is required.
 
 ### Caveats
 
-- The CLI's default catalog is `iceberg`, so always **fully-qualify** with
-  `delta.`/`hudi.` (or pass `--catalog delta`) when reading feature groups.
+- The CLI's default catalog is `delta`. A Hudi or Iceberg feature group needs its catalog:
+  write `hudi.`/`iceberg.` in the statement or pass `--catalog hudi`.
+- An external feature group (a mounted data source) has no table in `delta`, `hudi`, `hive` or `iceberg`: `hops sql` fails with `TABLE_NOT_FOUND`. Read a mount with `hops fg preview <fg>` or `fg.read()`.
 - `--limit` caps rows (default soft cap; `--limit 0` = unlimited). `-f file.sql`
   runs a query from a file; `-i` reads from stdin.
 - **Do not query a Delta group before its first commit.** A stream feature group's
@@ -38,8 +44,8 @@ hudi.<project_name>_featurestore.<fg_name>_<fg_version>
   `CALL delta.system.flush_metadata_cache(...)` is denied to project users. The
   data is not missing: confirm it with `hops fg preview <fg>` and the
   materialization job's log (the Kafka offsets it read), then count with
-  `hops sql` again later. Count only after `hops job history
-  <fg>_<v>_offline_fg_materialization` shows a finished run.
+  `hops sql` again later. Count only after `hops job wait
+  <fg>_<v>_offline_fg_materialization --timeout 840` returns.
 
 ### Faster queries
 
@@ -53,12 +59,17 @@ hudi.<project_name>_featurestore.<fg_name>_<fg_version>
 ## Commands / API
 
 ```bash
-hops trino query "SELECT * FROM delta.<project>_featurestore.<fg>_1 LIMIT 5"
+hops trino query 'SELECT * FROM delta."<backing name>_featurestore".<fg>_1 LIMIT 5'
 hops trino catalogs                       # delta, hive, hudi, iceberg, ...
 hops trino schemas delta                  # schemas in a catalog
-hops trino tables delta.<project>_featurestore
-hops trino describe delta.<project>_featurestore.<fg>_1
+hops trino tables delta.<feature_store>
+hops trino columns delta.<feature_store>.<fg>_1
+hops trino catalog create <data_source>   # query a data source through Trino; waits until it answers
+hops trino catalog info <catalog>         # status SYNCED: Trino has it; FAILED: failureReason says why
+hops trino catalog delete <catalog> --yes # the data source stays
 ```
+
+A catalog made from a data source is queried as `"<catalog>".<schema>.<table>`, with the name `catalog create` prints, in double quotes: it can start with a digit.
 
 ## Related skills
 

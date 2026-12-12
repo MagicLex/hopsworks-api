@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import json
+import socket
+import time
 
 from click.testing import CliRunner
+from hopsworks.cli import config
 from hopsworks.cli.commands import skills as skills_mod
 from hopsworks.cli.main import cli
 
@@ -209,3 +212,30 @@ def test_hops_init_still_works_as_a_hidden_deprecated_alias(tmp_path):
     listed = CliRunner().invoke(cli, ["--help"]).output
     assert "skills" in listed
     assert "\n  init" not in listed
+
+
+def test_a_silent_host_holds_the_install_only_for_the_saved_skills_bound(
+    tmp_home, tmp_path
+):
+    """A host that accepts and never answers costs the bound, not the client's 600 s retry window."""
+    from hopsworks_common import client
+
+    with socket.socket() as silent:
+        silent.bind(("127.0.0.1", 0))
+        silent.listen(8)  # connections queue and are never accepted or answered
+        config.save(
+            config.HopsConfig(
+                host=f"https://127.0.0.1:{silent.getsockname()[1]}",
+                api_key="SAVED.KEY",
+                project="demo",
+            )
+        )
+        start = time.monotonic()
+        result = _run("--dir", str(tmp_path))
+        elapsed = time.monotonic() - start
+
+    assert result.exit_code == 0, result.output
+    assert elapsed < skills_mod.SAVED_SKILLS_READ_SECONDS + 10, elapsed
+    assert "Your saved skills are not installed" in result.output
+    assert (tmp_path / ".claude/skills/hops-fg/SKILL.md").is_file()
+    assert client._client is None

@@ -14,6 +14,8 @@
 #   limitations under the License.
 #
 
+import json
+
 import pytest
 from hopsworks_common.app import App
 from hopsworks_common.core.app_api import AppApi
@@ -126,7 +128,7 @@ class TestApp:
             app_url="pythonapp/proj/my_app/",
         )
 
-        assert app.app_url == "https://myhost:443/hopsworks-api/pythonapp/proj/my_app/"
+        assert app.app_url == "https://myhost/hopsworks-api/pythonapp/proj/my_app/"
 
     def test_app_url_when_serving_with_prefixed_path(self, mocker):
         mock_client = mocker.patch("hopsworks_common.client._get_instance")
@@ -139,7 +141,7 @@ class TestApp:
             app_url="/hopsworks-api/pythonapp/proj/my_app/",
         )
 
-        assert app.app_url == "https://myhost:443/hopsworks-api/pythonapp/proj/my_app/"
+        assert app.app_url == "https://myhost/hopsworks-api/pythonapp/proj/my_app/"
 
     def test_app_url_when_not_serving(self, mocker):
         mocker.patch("hopsworks_common.client._get_instance")
@@ -161,7 +163,9 @@ class TestApp:
         assert app.app_url is None
 
     def test_run_waits_for_serving(self, mocker):
-        mocker.patch("hopsworks_common.client._get_instance")
+        mocker.patch(
+            "hopsworks_common.client._get_instance"
+        ).return_value._base_url = "https://myhost:443"
         mocker.patch("hopsworks_common.app.time.sleep")
         mock_api = mocker.patch(
             "hopsworks_common.core.app_api.AppApi",
@@ -203,7 +207,9 @@ class TestApp:
         assert "App failed to start" in str(e_info.value)
 
     def test_redeploy_waits_for_serving(self, mocker):
-        mocker.patch("hopsworks_common.client._get_instance")
+        mocker.patch(
+            "hopsworks_common.client._get_instance"
+        ).return_value._base_url = "https://myhost:443"
         mocker.patch("hopsworks_common.app.time.sleep")
         mock_api = mocker.patch(
             "hopsworks_common.core.app_api.AppApi",
@@ -381,9 +387,8 @@ class TestApp:
 
     def test_wait_for_serving_timeout(self, mocker):
         mocker.patch("hopsworks_common.client._get_instance")
-        mocker.patch("hopsworks_common.app.time.sleep")
-        mocker.patch("hopsworks_common.app.SERVING_TIMEOUT", 6.0)
-        mocker.patch("hopsworks_common.app.SERVING_POLL_INTERVAL", 3.0)
+        mocker.patch("hopsworks_common.app.SERVING_TIMEOUT", 0.05)
+        mocker.patch("hopsworks_common.app.SERVING_POLL_INTERVAL", 0.01)
         mock_api = mocker.patch("hopsworks_common.core.app_api.AppApi")
 
         not_serving = App(name="my_app", state="RUNNING", serving=False)
@@ -444,13 +449,14 @@ class TestApp:
     def test_public_url_built_from_client_and_token(self, mocker):
         mock_client = mocker.patch("hopsworks_common.client._get_instance")
         mock_client.return_value._base_url = "https://myhost:443"
-        mock_client.return_value._project_name = "proj"
+        mock_client.return_value._project_name = "My Project"
+        mock_client.return_value._project_backing_name = "1rmmmbjza9ih"
 
         app = App(name="my app", public_access=True, public_token="tok en/+")
 
-        # base_url + project + app + token, with project/app/token URL-encoded.
+        # base_url + the project's backing name + app + token, app and token URL-encoded.
         assert app.public_url == (
-            "https://myhost:443/hopsworks-api/pythonapp/proj/my%20app"
+            "https://myhost/hopsworks-api/pythonapp/1rmmmbjza9ih/my%20app"
             "/__public?t=tok%20en%2F%2B"
         )
 
@@ -458,6 +464,7 @@ class TestApp:
         mock_client = mocker.patch("hopsworks_common.client._get_instance")
         mock_client.return_value._base_url = "https://myhost:443"
         mock_client.return_value._project_name = "proj"
+        mock_client.return_value._project_backing_name = None
         mock_api = mocker.patch("hopsworks_common.core.app_api.AppApi")
         mock_api.return_value._set_public.return_value = {"publicToken": "tok"}
 
@@ -469,8 +476,7 @@ class TestApp:
         mock_api.return_value._set_public.assert_called_once_with("my_app", True)
         assert app.public_access is True
         assert (
-            url
-            == "https://myhost:443/hopsworks-api/pythonapp/proj/my_app/__public?t=tok"
+            url == "https://myhost/hopsworks-api/pythonapp/proj/my_app/__public?t=tok"
         )
 
     def test_make_private_clears_state(self, mocker):
@@ -485,6 +491,57 @@ class TestApp:
         mock_api.return_value._set_public.assert_called_once_with("my_app", False)
         assert app.public_access is False
         assert app.public_url is None
+
+    def test_from_response_json_reads_the_draft(self, mocker):
+        mocker.patch("hopsworks_common.client._get_instance")
+        app = App.from_response_json(
+            {
+                "name": "my_app",
+                "appFilesSha256": "a" * 64,
+                "draftAt": 1764756000000,
+                "updateAvailable": True,
+            }
+        )
+        assert app.app_files_sha256 == "a" * 64
+        assert app.draft_at == 1764756000000
+        assert app.update_available is True
+
+    def test_set_draft_puts_the_hash_and_keeps_what_hopsworks_stored(self, mocker):
+        mock_client = mocker.patch("hopsworks_common.client._get_instance")
+        mock_client.return_value._project_id = 119
+        mock_client.return_value._send_request.return_value = {
+            "name": "my_app",
+            "appFilesSha256": "a" * 64,
+            "draftAt": 1764756000000,
+            "updateAvailable": True,
+        }
+        app = App(name="my_app")
+
+        assert app.set_draft("b" * 64) is app
+
+        mock_client.return_value._send_request.assert_called_once_with(
+            "PUT",
+            ["project", 119, "apps", "my_app", "draft"],
+            headers={"content-type": "application/json"},
+            data=json.dumps({"filesSha256": "b" * 64}),
+        )
+        assert app.app_files_sha256 == "a" * 64
+        assert app.draft_at == 1764756000000
+        assert app.update_available is True
+
+    def test_set_draft_none_clears(self, mocker):
+        mock_client = mocker.patch("hopsworks_common.client._get_instance")
+        mock_client.return_value._project_id = 119
+        mock_client.return_value._send_request.return_value = {"name": "my_app"}
+        app = App(name="my_app", draft_at=1, update_available=True)
+
+        app.set_draft(None)
+
+        assert mock_client.return_value._send_request.call_args.kwargs["data"] == (
+            json.dumps({"filesSha256": None})
+        )
+        assert app.draft_at is None
+        assert app.update_available is False
 
 
 class TestAppTables:
@@ -501,6 +558,10 @@ class TestAppTables:
         assert app.managed_db is True
         assert app.table_prefix == "app_reviews__"
         assert app.table_count == 2
+
+    def test_identity_signing_from_response(self, mocker):
+        assert self._app(mocker, signIdentity=True).sign_identity is True
+        assert self._app(mocker).sign_identity is False
 
     def test_older_app_is_not_managed(self, mocker):
         app = self._app(mocker)
