@@ -2865,3 +2865,65 @@ def test_deploy_copies_through_the_mount_only_the_files_that_differ(tmp_path):
     source.write_bytes(b"x" * (2 << 20) + b"z" + b"x" * ((1 << 20) - 1))
     assert app_commands._copy_if_changed(str(source), str(target))
     assert target.read_bytes() == source.read_bytes()
+
+
+def _app_folder(tmp_path, count):
+    local, remote = tmp_path / "local", tmp_path / "remote"
+    local.mkdir()
+    remote.mkdir()
+    files = [f"f{i:03}.js" for i in range(count)]
+    for name in files:
+        (local / name).write_bytes(name.encode() * 100)
+    return local, remote, files
+
+
+def test_deploy_copy_counts_the_unchanged_files(tmp_path):
+    local, remote, files = _app_folder(tmp_path, 23)
+
+    assert app_commands._copy_changed(files, str(local), str(remote)) == 0
+    assert all((remote / f).read_bytes() == (local / f).read_bytes() for f in files)
+    (local / files[5]).write_bytes(b"changed")
+    (remote / files[7]).write_bytes(b"cut short")
+    assert app_commands._copy_changed(files, str(local), str(remote)) == 21
+    assert all((remote / f).read_bytes() == (local / f).read_bytes() for f in files)
+
+
+def test_deploy_copies_several_files_at_once(tmp_path, monkeypatch):
+    import threading
+
+    local, remote, files = _app_folder(tmp_path, 2)
+    copy, both = app_commands._copy_if_changed, threading.Barrier(2, timeout=10)
+
+    def together(source, target):
+        both.wait()  # passes only while the other file's copy is running too
+        return copy(source, target)
+
+    monkeypatch.setattr(app_commands, "_copy_if_changed", together)
+
+    assert app_commands._copy_changed(files, str(local), str(remote)) == 0
+    assert all((remote / f).read_bytes() == (local / f).read_bytes() for f in files)
+
+
+def test_deploy_copy_stops_at_the_first_error(tmp_path, monkeypatch):
+    import threading
+    import time
+
+    local, remote, files = _app_folder(tmp_path, 60)
+    (local / files[0]).unlink()  # gone after the list was made: fails for root too
+    copy, before = app_commands._copy_if_changed, threading.active_count()
+
+    def slow(source, target):
+        if not source.endswith(files[0]):
+            time.sleep(0.5)  # still running when the first file's error is raised
+        return copy(source, target)
+
+    monkeypatch.setattr(app_commands, "_copy_if_changed", slow)
+
+    with pytest.raises(FileNotFoundError):
+        app_commands._copy_changed(files, str(local), str(remote))
+
+    assert threading.active_count() == before
+    copied = sorted(p.name for p in remote.iterdir())
+    # The worker that raised may take one more file before the queue is cancelled.
+    assert len(copied) <= app_commands.MOUNT_COPY_THREADS
+    assert all((remote / f).read_bytes() == (local / f).read_bytes() for f in copied)
