@@ -1,10 +1,12 @@
 """hops-app's Node start reads what Trino cannot through sdk.py, a Python child of server.js."""
 
 import importlib.util
+import io
 import json
 import os
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import time
@@ -132,8 +134,8 @@ def _children(pid):
     return found
 
 
-def _start(tmp_path):
-    """server.js with one rows route, its SDK login pointed at a closed port, so the child keeps logging in."""
+def _start(tmp_path, **more):
+    """server.js with one rows route and one live path, its SDK login pointed at a closed port, so the child keeps logging in."""
     app = tmp_path / "app"
     shutil.copytree(TRINO_JS, app)
     (app / "static").mkdir()
@@ -142,7 +144,7 @@ def _start(tmp_path):
         server.replace(
             "const routes = {};",
             'const routes = { "/api/rows": () => rows("missing_group", 1) };',
-        ),
+        ).replace("const live = {};", 'const live = { "/api/live": ["missing_group", 1] };'),
         encoding="utf-8",
     )
     subprocess.run(
@@ -163,6 +165,7 @@ def _start(tmp_path):
         "TRINO_CONNECTION": str(tmp_path / "trino.json"),
         "PORT": str(port),
         "HOST": "127.0.0.1",
+        **more,
     }
     node = subprocess.Popen(
         ["node", "server.js"],
@@ -284,3 +287,219 @@ def test_static_files_are_served_with_the_type_a_browser_needs(tmp_path, name, e
     finally:
         node.terminate()
         node.communicate(timeout=30)
+
+
+STREAM_SCHEMA = {
+    "type": "record",
+    "name": "ticks_1",
+    "fields": [
+        {"name": "symbol", "type": ["null", "string"]},
+        {"name": "price", "type": ["null", "double"]},
+    ],
+}
+
+
+def _record(row):
+    import fastavro
+
+    out = io.BytesIO()
+    fastavro.schemaless_writer(out, fastavro.parse_schema(STREAM_SCHEMA), row)
+    return out.getvalue()
+
+
+def _read(headers, value):
+    import fastavro
+
+    return _sdk().stream_record(
+        headers, value, fastavro.parse_schema(STREAM_SCHEMA), b"7", ["symbol"]
+    )
+
+
+def test_a_stream_record_of_the_group_is_a_row():
+    assert _read(
+        {"featureGroupId": b"7"}, _record({"symbol": "BTC", "price": 1.5})
+    ) == ("row", {"symbol": "BTC", "price": 1.5})
+
+
+def test_a_stream_record_of_another_group_is_dropped():
+    assert (
+        _read({"featureGroupId": b"8"}, _record({"symbol": "BTC", "price": 1.5}))
+        is None
+    )
+    assert _read({"featureGroupId": b"7"}, None) is None
+
+
+def test_a_stream_record_for_the_offline_store_only_is_dropped():
+    """kafka_engine._get_headers writes storage: 0 on a record OnlineFS must not ingest."""
+    assert (
+        _read(
+            {"featureGroupId": b"7", "storage": b"0"},
+            _record({"symbol": "BTC", "price": 1.5}),
+        )
+        is None
+    )
+
+
+def test_a_stream_delete_is_a_delete_of_its_key_not_a_row_of_nulls():
+    """A delete carries operation: delete and every field but the key null."""
+    assert _read(
+        {"featureGroupId": b"7", "operation": b"delete"},
+        _record({"symbol": "BTC", "price": None}),
+    ) == ("delete", {"symbol": "BTC"})
+
+
+def test_a_stream_record_that_does_not_fit_the_schema_is_skipped():
+    assert _read({"featureGroupId": b"7"}, b"\x02") == ("skip", None)
+
+
+def test_a_stream_row_with_a_missing_number_is_a_line_node_can_parse():
+    """A job that writes from pandas leaves a missing float as NaN: json.dumps would write the bare word NaN."""
+    found = _read(
+        {"featureGroupId": b"7"}, _record({"symbol": "BTC", "price": float("nan")})
+    )
+    assert found == ("row", {"symbol": "BTC", "price": None})
+    assert _sdk()._plain([float("inf"), {"a": float("-inf")}, 1.5]) == [None, {"a": None}, 1.5]
+
+    def refuse(word):
+        raise AssertionError(f"{word} in a pushed line")
+
+    json.loads(json.dumps({"rows": [found[1]]}), parse_constant=refuse)
+
+
+def test_a_stream_row_is_cut_to_the_columns_the_live_path_names():
+    """A follower gets only the named columns; a delete still carries its key."""
+    import fastavro
+
+    schema = fastavro.parse_schema(STREAM_SCHEMA)
+    read = _sdk().stream_record
+    row = _record({"symbol": "BTC", "price": 1.5})
+    assert read({"featureGroupId": b"7"}, row, schema, b"7", ["symbol"], ["symbol"]) == (
+        "row",
+        {"symbol": "BTC"},
+    )
+    assert read(
+        {"featureGroupId": b"7", "operation": b"delete"},
+        _record({"symbol": "BTC", "price": None}),
+        schema,
+        b"7",
+        ["symbol"],
+        ["price"],
+    ) == ("delete", {"symbol": "BTC"})
+
+
+def _upgrade(port, path):
+    """A WebSocket handshake on `path`: the status line, and the socket while it stays open."""
+    s = socket.create_connection(("127.0.0.1", port), timeout=40)
+    s.sendall(
+        (
+            f"GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\n"
+            "Connection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+            "Sec-WebSocket-Version: 13\r\n\r\n"
+        ).encode()
+    )
+    head = b""
+    while b"\r\n\r\n" not in head:
+        got = s.recv(4096)
+        if not got:
+            break
+        head += got
+    return head.split(b"\r\n", 1)[0].decode(), s, head.split(b"\r\n\r\n", 1)[-1]
+
+
+def test_a_live_path_takes_followers_up_to_its_limit_and_closes_them_while_the_reader_cannot_start(
+    tmp_path,
+):
+    """One past LIVE_SOCKETS is refused with 503 before any upgrade; a follower whose reader does not start is closed with 1013."""
+    node, port = _start(tmp_path, LIVE_SOCKETS="2")
+    held = []
+    try:
+        status, s, _ = _upgrade(port, "/api/other")
+        s.close()
+        assert status == "HTTP/1.1 404 Not Found"
+        for _ in range(2):
+            status, s, rest = _upgrade(port, "/api/live")
+            held.append((s, rest))
+            assert status == "HTTP/1.1 101 Switching Protocols"
+        status, s, _ = _upgrade(port, "/api/live")
+        s.close()
+        assert status == "HTTP/1.1 503 Service Unavailable"
+        # The login never ends: follow fails after its bounded wait and each follower gets a close frame, code 1013.
+        for s, rest in held:
+            frame = rest
+            while len(frame) < 4:
+                got = s.recv(4096)
+                assert got, "closed without a close frame"
+                frame += got
+            assert frame[0] == 0x88 and int.from_bytes(frame[2:4], "big") == 1013
+        for s, _ in held:
+            s.close()
+        held.clear()
+        # Their places are free again.
+        for _ in range(50):
+            status, s, _ = _upgrade(port, "/api/live")
+            s.close()
+            if status.startswith("HTTP/1.1 101"):
+                break
+            time.sleep(0.1)
+        assert status == "HTTP/1.1 101 Switching Protocols"
+        assert node.poll() is None
+    finally:
+        for s, _ in held:
+            s.close()
+        node.terminate()
+        node.communicate(timeout=30)
+
+
+def _ask_and_reset(port, target, upgrade):
+    """One request line for `target`, then a reset instead of a close: what a proxy does when its client leaves."""
+    s = socket.create_connection(("127.0.0.1", port), timeout=10)
+    more = (
+        "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n"
+        "Sec-WebSocket-Version: 13\r\n"
+        if upgrade
+        else ""
+    )
+    s.sendall(f"GET {target} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n{more}\r\n".encode())
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+    s.close()
+
+
+def test_a_refused_follower_that_resets_and_a_target_that_is_no_path_leave_the_app_running(
+    tmp_path,
+):
+    """Node gives an upgraded socket no error listener, and new URL("//", base) throws: either ended the process."""
+    node, port = _start(tmp_path, LIVE_SOCKETS="1")
+    held = None
+    try:
+        status, held, _ = _upgrade(port, "/api/live")
+        assert status == "HTTP/1.1 101 Switching Protocols"
+        for _ in range(20):
+            _ask_and_reset(port, "/api/other", True)  # refused 404
+            _ask_and_reset(port, "/api/live", True)  # refused 503: the one place is held
+        status, s, _ = _upgrade(port, "//")
+        s.close()
+        assert status == "HTTP/1.1 404 Not Found"
+        s = socket.create_connection(("127.0.0.1", port), timeout=10)
+        s.sendall(f"GET // HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n".encode())
+        assert s.recv(4096).split(b"\r\n", 1)[0] == b"HTTP/1.1 404 Not Found"
+        s.close()
+        time.sleep(1)
+        assert _get(f"http://127.0.0.1:{port}/health")[0] == 200
+        assert node.poll() is None
+    finally:
+        if held:
+            held.close()
+        node.terminate()
+        node.communicate(timeout=30)
+
+
+def test_online_times_are_marked_utc_and_still_filter_by_a_date():
+    """The online store returns UTC times with no offset: a page would read them as local time."""
+    sdk = _sdk()
+    rows = sdk.utc(ROWS.copy())
+    out = sdk.query_rows(
+        rows,
+        columns=["day"],
+        filters=[{"column": "day", "op": ">=", "value": "2026-11-02"}],
+    )
+    assert out == [{"day": "2026-11-02T00:00:00.000Z"}, {"day": "2026-11-03T00:00:00.000Z"}]
