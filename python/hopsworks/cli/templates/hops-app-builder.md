@@ -65,12 +65,14 @@ APP
 cd static && T=<the theme the request fits, else $(shuf -n1 -e warm-stone plex-instrument manrope-soft editorial-serif warm-terminal)> &&
 sed -i "s|themes/warm-stone.css|themes/$T.css|" index.html &&
 sed -i "s|#1eb182|$(grep -o -m1 -- '--accent: #[0-9a-fA-F]*' themes/$T.css | cut -d' ' -f2)|; s|>A<|><the app name's first letter or digit, else A><|" icon.svg &&
-echo "theme: $T"
+echo "theme: $T" && cd ../../..
 ```
+
+The command ends in the directory it started in, so every later path is `apps/<name>/...`.
 
 The page is written for this app from the tokens and components of `app.css` (look.md), never from
 a copied page. `index.html` keeps the skeleton's head (the read above) with the theme the command
-printed. The page's code is appended at the end of `static/app.js` in one command (`cat >> static/app.js <<'JS'`), with no import of its own:
+printed. The page's code is appended at the end of `static/app.js` in one command (`cat >> apps/<name>/static/app.js <<'JS'`), with no import of its own:
 that file defines `el(tag, className, text)`, `format(value, spec)`, `figure(element, value, spec)`
 (spec `number`, `percent` for a fraction, `decimal:<n>`, `currency:<ISO>`, `date`) and
 `renderMarkdown(element, text)`, and its first line imports `load(target, render)`, `getJSON(path)`
@@ -91,7 +93,20 @@ yet throws. A page never asks for a route that does not answer yet. The first wr
 layout, so decide the routes and the code after it is saved. Library installs, vendored files,
 server code and test inputs all come after it. Write the whole app in one shot after the theme and
 icon command: the whole `index.html` in one write, then every route in one write, then the page's
-code under the skeleton's code in `app.js` in one write; never build a file up in small edits.
+code under the skeleton's code in `app.js`; never build a file up in small edits.
+The app's own CSS is appended to `static/app.css` in the step that writes `index.html`
+(`cat >> apps/<name>/static/app.css <<'CSS'`), so the first page the user sees is styled.
+
+**Long page code lands in parts.** Before the first append to `app.js`, count what the page's code
+holds. Under about 300 lines: one append, since a part costs a model step. More (a large game, an
+editor, a tool with several views or states): two or three appends of about the same size, one
+model step each, so the Preview grows while you write; calls sent in one step all land when that
+step ends, so three appends in one step show nothing sooner.
+The first append draws the lead view as the user first sees it, the second makes it work (the
+controls, the loop, the loads), the third holds the rest (other views, extras). Each append ends
+on whole statements and leaves a page that runs with no script error: it calls nothing a later
+append defines.
+
 `load(target, render)`
 replaces the target's children with skeleton lines until `render` fills them: call it on the
 element `render` writes into, never on one whose markup is fixed in `index.html`. A chart loads
