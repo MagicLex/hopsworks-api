@@ -3130,6 +3130,14 @@ def test_a_new_app_is_written_route_first_with_no_template_and_its_own_icon_colo
     assert "Library installs, vendored files, server code and test inputs all come after it." in order
     assert "A page never asks for a route that does not answer yet." in order
     assert "Write the whole app in one shot" in order
+    # Prod turn 824 (2026-12-10): one response of 124 s wrote the page's 19.1k characters, and
+    # nothing of it reached the Preview until it ended. Long page code lands in parts, a step each.
+    assert "two or three appends of about the same size, one model step each" in order
+    assert "Under about 300 lines: one append, since a part costs a model step." in order
+    assert "calls sent in one step all land when that step ends" in order
+    assert "it calls nothing a later append defines" in order
+    assert "appended to `static/app.css` in the step that writes `index.html`" in order
+    assert "cat >> apps/<name>/static/app.css <<'CSS'" in order
     assert "Look checks that the app does not break, not how it looks" in playbook
     page = (APP / "static" / "index.html").read_text()
     assert '<meta property="og:title"' in page and '<meta property="og:description"' in page
@@ -3155,7 +3163,9 @@ def test_the_setup_command_names_and_describes_a_new_app(tmp_path):
     assert command[3] == "python3 \"$R/set_name.py\" '<name>' <<'APP' &&"
     assert command[4:7] == ["<the app's title, as the user would name it>", "<the description in one sentence>", "APP"]
     assert command[7].startswith("cd static && T=")
-    assert command[-1] == 'echo "theme: $T"'
+    # The command ends where it started: a sim run's first append failed on a path relative to the
+    # workspace while the shell still stood in the app's static/ (2026-12-12, 2 of 3 runs).
+    assert command[-1] == 'echo "theme: $T" && cd ../../..'
     flat = " ".join(text.split())
     assert "node -e" not in flat
     assert "neither takes an edit of its own" in flat
@@ -3329,7 +3339,7 @@ def test_the_builder_reads_before_its_first_write_in_one_step_under_the_clip():
     assert "with no import of its own" in flat
     assert "imports from `./app.js`" not in flat
     # A sim builder spent a step on `wc -l` to find app.js's end, and guessed the routes anchor.
-    assert "in one command (`cat >> static/app.js <<'JS'`)" in flat
+    assert "in one command (`cat >> apps/<name>/static/app.js <<'JS'`)" in flat
     assert "the line `const routes = {};` is replaced by the filled object" in flat
     assert (APP.parent / "trino_js" / "server.js").read_text().count("\nconst routes = {};\n") == 1
 
