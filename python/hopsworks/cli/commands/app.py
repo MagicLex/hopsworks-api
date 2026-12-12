@@ -736,10 +736,9 @@ def app_deploy(
                 os.makedirs(
                     os.path.join(mountpoint, remote_dir, relative), exist_ok=True
                 )
-            for relative in files:
-                target = os.path.join(mountpoint, remote_dir, relative)
-                if not _copy_if_changed(os.path.join(local_dir, relative), target):
-                    unchanged += 1
+            unchanged = _copy_changed(
+                files, local_dir, os.path.join(mountpoint, remote_dir)
+            )
             # Create or redeploy must read every file on HopsFS, not still staged in the mount.
             _drain_mount()
         else:
@@ -1593,6 +1592,36 @@ def _project_mount(project: Any) -> str | None:
     ):
         return mountpoint
     return None
+
+
+# The sandbox's mount holds 8 namenode connections, one call at a time each: more threads would only queue there.
+MOUNT_COPY_THREADS = 8
+
+
+def _copy_changed(files: list[str], local_dir: str, target_dir: str) -> int:
+    """Copy each of `files` from `local_dir` to `target_dir` unless it holds the same bytes; the number left unchanged.
+
+    A file through the mount costs namenode round trips, not bytes (1 for a new file, about 5 for the
+    compare of an unchanged one), so the files go on threads. The first error ends the copy: files not
+    yet started are skipped, the ones running finish, and the error is raised.
+    """
+    import os
+    from concurrent.futures import ThreadPoolExecutor
+
+    pool = ThreadPoolExecutor(MOUNT_COPY_THREADS)
+    try:
+        copies = [
+            pool.submit(
+                _copy_if_changed,
+                os.path.join(local_dir, relative),
+                os.path.join(target_dir, relative),
+            )
+            for relative in files
+        ]
+        return sum(not copied.result() for copied in copies)
+    finally:
+        # Also on Ctrl-C: a `with` block would copy the whole queue first.
+        pool.shutdown(cancel_futures=True)
 
 
 def _copy_if_changed(source: str, target: str) -> bool:
