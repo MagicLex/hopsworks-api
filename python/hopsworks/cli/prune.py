@@ -429,10 +429,16 @@ def plan(project: Any, caller: Any, asked: list[Named]) -> Plan:
                 if on:
                     block(kind, item, "runs in", on)
 
+        # Hopsworks keeps an app as a job of the app's name, and deletes that job with the app.
+        apps = {n.name for n in found if n.kind == "app"}
         try:
             runs_in(
                 "job",
-                project.get_job_api().get_jobs(),
+                [
+                    j
+                    for j in project.get_job_api().get_jobs() or []
+                    if getattr(j, "name", None) not in apps
+                ],
                 lambda j: (getattr(j, "config", None) or {}).get("environmentName"),
             )
             runs_in(
@@ -488,6 +494,14 @@ def gone(
         sleep(POLL_SECONDS)
 
 
+def _unlisted(reader: Reader, named: Named, known: Any) -> bool:
+    """Whether one read shows that Hopsworks does not list `named`; a read that fails does not."""
+    try:
+        return reader.get(named, known) is None
+    except Exception:  # noqa: BLE001 - the delete's own failure is the one reported
+        return False
+
+
 def run(project: Any, planned: Plan, report) -> list[str]:
     """Delete the planned assets in order, up to the first failure, then read each one again.
 
@@ -503,6 +517,8 @@ def run(project: Any, planned: Plan, report) -> list[str]:
     reader = Reader(project)
     why: dict[Named, str] = {}
     failed = False
+    # What Hopsworks deletes with an app deleted in this run: the app's job, and the environment cloned for it.
+    taken: set[Named] = set()
     for named, obj, _ in planned.delete:
         if failed:
             why[named] = "not reached: an earlier delete failed"
@@ -514,10 +530,20 @@ def run(project: Any, planned: Plan, report) -> list[str]:
                 deleter.delete_one(named.kind, obj)
             if gone(reader, named, obj):
                 report(named, "deleted: Hopsworks no longer lists it")
+                if named.kind == "app":
+                    taken.add(Named("job", named.name))
+                    taken.add(Named("environment", f"{named.name}-app-env"))
                 continue
             bound = GONE_SECONDS.get(named.kind, GONE_SECONDS_DEFAULT)
             why[named] = f"deleted, but Hopsworks still lists it after {bound} s"
         except Exception as exc:  # noqa: BLE001 - reported, and the run stops here
+            if (
+                named in taken
+                and teardown._missing(exc)
+                and _unlisted(reader, named, obj)
+            ):
+                report(named, "already gone: Hopsworks no longer lists it")
+                continue
             why[named] = f"failed: {exc}"
         report(named, why[named])
         failed = True
