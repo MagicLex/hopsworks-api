@@ -638,6 +638,13 @@ def _app_is_running(a: Any) -> bool:
     default=None,
     help="App description, set when the app is created; an existing app keeps its own.",
 )
+@click.option(
+    "--replace",
+    is_flag=True,
+    help="Change an existing app's kind (Python or Node.js), entry file or environment to LOCAL_DIR's "
+    "in place: the app, its URL, its tables and its public link stay. Without it such a deploy is refused. "
+    "A name with no app is created as without it.",
+)
 @click.pass_context
 def app_deploy(
     ctx: click.Context,
@@ -647,6 +654,7 @@ def app_deploy(
     timeout: int,
     check_path: str | None,
     description: str | None,
+    replace: bool,
 ) -> None:
     """Create or update an app from a local directory.
 
@@ -668,6 +676,7 @@ def app_deploy(
         timeout: Seconds to wait for serving.
         check_path: A route to fetch through the proxy after serving.
         description: App description for a new app.
+        replace: Change an existing app's kind, entry file or environment in place.
     """
     import hashlib
     import os
@@ -713,7 +722,9 @@ def app_deploy(
         installed,
         apps,
         existing,
-    ) = _deploy_target(project, name, environment, has_requirements, kind, entry, chat)
+    ) = _deploy_target(
+        project, name, environment, has_requirements, kind, entry, chat, replace
+    )
 
     mountpoint = _project_mount(project)
     unchanged = 0
@@ -722,7 +733,9 @@ def app_deploy(
             from hopsworks_common.client.base import _drain_mount
 
             for relative in sorted({os.path.dirname(f) for f in files}):
-                os.makedirs(os.path.join(mountpoint, remote_dir, relative), exist_ok=True)
+                os.makedirs(
+                    os.path.join(mountpoint, remote_dir, relative), exist_ok=True
+                )
             for relative in files:
                 target = os.path.join(mountpoint, remote_dir, relative)
                 if not _copy_if_changed(os.path.join(local_dir, relative), target):
@@ -766,7 +779,7 @@ def app_deploy(
         )
         # Always written: it is part of what the app's files hash covers.
         _write_installed(dataset_api, remote_dir, f"{used}\n{wanted}", node)
-        if existing is not None and existing.environment_name != used:
+        if existing is not None and existing.environment_name != used and not replace:
             raise click.ClickException(
                 _shared_env_message(name, existing.environment_name, used, node)
             )
@@ -800,8 +813,46 @@ def app_deploy(
     previous = None
     try:
         if existing is not None:
-            apps._set_app_files(name, app_path, files_sha256)
-            if moving:
+            replaced = (
+                _replaced(existing, kind, env_name) if replace and not chat else {}
+            )
+            # Another entry file in the same folder is a change of the app, not a move.
+            changes = _changes(existing, replaced, env_name) + (
+                [f"file {existing.app_path.rsplit('/', 1)[-1]} to {entry}"]
+                if replace and moving and f"{remote_dir}/" in existing.app_path
+                else []
+            )
+            try:
+                apps._set_app_files(
+                    name,
+                    app_path,
+                    files_sha256,
+                    **({"replace": replaced} if replaced else {}),
+                )
+            except Exception as exc:  # noqa: BLE001
+                if not changes:
+                    raise
+                said = ", ".join(changes)
+                # Only an answer from Hopsworks shows the write did not land.
+                if getattr(exc, "response", None) is not None:
+                    outcome = (
+                        f"Hopsworks refused the new settings of app '{name}' ({said}): {exc}. "
+                        f"The app keeps its settings, and {remote_dir} now holds the new files: "
+                        "deploy the app's earlier folder again to put its files back."
+                    )
+                else:
+                    outcome = (
+                        f"The new settings of app '{name}' ({said}) may not have been written: {exc}. "
+                        f"`hops app info {name}` shows what it runs, and {remote_dir} now holds "
+                        "the new files: run this deploy again, or deploy the app's earlier folder "
+                        "to put its files back."
+                    )
+                raise click.ClickException(outcome) from exc
+            if changes:
+                output.success(
+                    "✓ Changed app %s in place: %s", name, ", ".join(changes)
+                )
+            elif moving:
                 output.success("✓ Moved app %s to %s", name, remote_dir)
         if existing is None:
             a = apps.create_app(
@@ -831,6 +882,8 @@ def app_deploy(
             previous = getattr(existing, "execution_id", None)
             with output.sdk_quiet():
                 existing.run(await_serving=False)
+    except click.ClickException:
+        raise
     except Exception as exc:  # noqa: BLE001
         raise click.ClickException(f"Could not start app '{name}': {exc}") from exc
 
@@ -993,6 +1046,7 @@ def _deploy_target(
     kind: str,
     entry: str,
     chat: bool = False,
+    replace: bool = False,
 ) -> tuple[str, str, str, bool, str, Any, tuple[str, str] | None, Any, Any]:
     """Where `hops app deploy` puts the app and the environment it runs in; prepare-env resolves through here too."""
     username = env_commands.current_username()
@@ -1065,30 +1119,56 @@ def _deploy_target(
     ):
         env_name = copy
     if existing is not None:
-        # The SDK cannot change an app's kind, file or environment, so a mismatch
-        # would keep serving something else than what was uploaded.
+        # A deploy changes an app's kind, file or environment only when asked to (--replace):
+        # without it a mismatch would replace what the name serves.
         existing_kind = (getattr(existing, "app_kind", None) or "CUSTOM").upper()
-        if (existing_kind == "NODEJS") != (kind == "NODEJS") or not (
+        label = AppApi.APP_KIND_LABELS.get(existing_kind, existing_kind)
+        current_env = getattr(existing, "environment_name", None)
+        other_file = (existing_kind == "NODEJS") != (kind == "NODEJS") or not (
             moving
             or (getattr(existing, "app_path", None) or "").endswith(
                 f"{remote_dir}/{entry}"
             )
-        ):
-            label = AppApi.APP_KIND_LABELS.get(existing_kind, existing_kind)
-            raise click.ClickException(
-                f"App '{name}' is a {label} app running {existing.app_path}, not {app_path}. "
-                f"Pick another name, or delete it with `hops app delete {name} --yes --force` "
-                "(ask the user) and deploy again."
-            )
-        # An app on the shared environment is told where its requirements went, below.
-        if getattr(existing, "environment_name", None) not in (
+        )
+        # An app on the shared environment is told where its requirements went, by the deploy.
+        other_env = current_env not in (
             env_name,
             f"{name}-app-env" if own_env else env_name,
-        ):
+        )
+        differs = " and ".join(
+            (
+                [f"is a {label} app running {existing.app_path}, not {app_path}"]
+                if other_file
+                else []
+            )
+            + (
+                [f"runs in environment '{current_env}', not '{env_name}'"]
+                if other_env
+                else []
+            )
+        )
+        if other_file and getattr(existing, "git_url", None):
             raise click.ClickException(
-                f"App '{name}' runs in environment '{existing.environment_name}', "
-                f"not '{env_name}'. Pass --env {existing.environment_name}, or "
-                f"`hops app delete {name} --yes --force` first."
+                f"App '{name}' {differs}. It runs from a Git repository, which a deploy "
+                f"from a folder does not replace: pick another name. {_DELETE_COSTS}"
+            )
+        # --replace changes every difference named here, so the refusal names them all.
+        if other_file and not replace:
+            raise click.ClickException(
+                f"App '{name}' {differs}. To change it in place, run this deploy again with "
+                "--replace (ask the user first): the app, its URL, its tables and its public link stay"
+                + (
+                    f"; add --env {current_env} to keep its environment"
+                    if other_env
+                    else ""
+                )
+                + f". Or pick another name. {_DELETE_COSTS}"
+            )
+        if other_env and not replace:
+            raise click.ClickException(
+                f"App '{name}' {differs}. Pass --env {current_env} to keep it, or "
+                f"--replace to move the app to '{env_name}' in place (ask the user first). "
+                f"{_DELETE_COSTS}"
             )
     return (
         remote_dir,
@@ -1101,6 +1181,45 @@ def _deploy_target(
         apps,
         existing,
     )
+
+
+# Said wherever a deploy is refused, so a delete is not taken for the way to change an app.
+_DELETE_COSTS = "Deleting the app instead stops it, drops the tables it created and turns its public link off."
+
+
+def _replaced(existing: Any, kind: str, env_name: str) -> dict:
+    """The settings `hops app deploy --replace` changes on an existing app beside its file.
+
+    The kind changes only between Node.js and the others, with what the new kind runs on: a Streamlit app deployed from a Python folder stays one, as without the flag.
+    """
+    changed: dict = {}
+    existing_kind = (getattr(existing, "app_kind", None) or "CUSTOM").upper()
+    if (existing_kind == "NODEJS") != (kind == "NODEJS"):
+        changed.update(
+            {
+                "appKind": kind,
+                "entrypointCommand": None if kind == "NODEJS" else "python app.py",
+                "appPort": _DEPLOY_PORT,
+                "readinessProbePath": "/health",
+            }
+        )
+    if getattr(existing, "environment_name", None) != env_name:
+        changed["environmentName"] = env_name
+    return changed
+
+
+def _changes(existing: Any, replaced: dict, env_name: str) -> list[str]:
+    """Each setting in `replaced` as old and new, for the deploy's output."""
+    said = []
+    if "appKind" in replaced:
+        old = (getattr(existing, "app_kind", None) or "CUSTOM").upper()
+        labels = AppApi.APP_KIND_LABELS
+        said.append(
+            f"kind {labels.get(old, old)} to {labels.get(replaced['appKind'], replaced['appKind'])}"
+        )
+    if "environmentName" in replaced:
+        said.append(f"environment {existing.environment_name} to {env_name}")
+    return said
 
 
 # How long a deploy waits for a running `hops app prepare-env` of the same app.
@@ -1609,10 +1728,9 @@ def _shared_env_message(name: str, shared: str, copy: str, node: bool = False) -
     return (
         f"App '{name}' runs in environment '{shared}', which only its creator or a "
         f"Data owner can change, so it does not get {_what(node)}; they are "
-        f"in your copy '{copy}'. The SDK cannot move an app to another environment: "
-        f"a Data owner installs them into '{shared}', or the app is deleted and "
-        "deployed again, which runs it on the copy. Both change what others use: "
-        "ask before doing either."
+        f"in your copy '{copy}'. A Data owner installs them into '{shared}', or "
+        f"this deploy run again with --replace moves the app to '{copy}' in place. "
+        f"Both change what others use: ask before doing either. {_DELETE_COSTS}"
     )
 
 
