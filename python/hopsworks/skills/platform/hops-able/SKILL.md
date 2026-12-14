@@ -1,6 +1,6 @@
 ---
 name: hops-able
-description: Use when listing or forking Hopsable systems from the hops CLI, or signing the CLI in to Hopsable. Input a Hopsable system id; output the user's systems or a new forked system.
+description: Use when listing, forking or setting the spend budget of Hopsable systems from the hops CLI, or signing the CLI in to Hopsable. Input a Hopsable system id; output the user's systems, a new forked system or a system's spend and budget.
 ---
 
 # hops able: Hopsable systems
@@ -22,8 +22,13 @@ The CLI reads the Hopsworks variable `hopsable_url`. When the variable is unset 
 hops able login                       # sign in through the browser on this computer
 hops able system list                 # ID, NAME, PROJECT, STATUS, UPDATED
 hops able system fork <system id>     # prints: Forked <id> into <new id>.
+hops able system budget <system id>   # prints: Spent $3.42 of $10. (or "of no budget")
+hops able system budget <system id> --usd 10   # sets the budget, whole USD from 1 to 1,000,000
+hops able system budget <system id> --clear    # removes it
 hops able logout                      # revokes and removes this computer's token
 ```
+
+A system's budget caps its lifetime model and sandbox spend. At the cap the system stops until the budget is raised; the account's credit and other systems are unchanged. Gateway calls the system's own code makes, and turns on the user's own model key, are not counted. `budget` runs on a laptop login only: in a sandbox Hopsable answers 403, for any system.
 
 A fork works on an idle system. Each `fork` invocation sends one new fork id. The new system is named after its source with " (fork)" and shows in `system list` at once.
 

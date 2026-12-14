@@ -62,7 +62,7 @@ class Server:
                 self.end_headers()
                 self.wfile.write(data)
 
-            do_GET = do_POST = _serve  # noqa: N815
+            do_GET = do_POST = do_PUT = _serve  # noqa: N815
 
             def log_message(self, *args):
                 return
@@ -92,6 +92,7 @@ class Hopsable(Server):
 
     def __init__(self, token="tok-A"):
         self.token = token
+        self.budget = None
         self.challenges = {}
         self.iss = None
         super().__init__(self._route)
@@ -148,6 +149,10 @@ class Hopsable(Server):
             )
         if path.endswith("/fork"):
             return 201, {}, {"id": "sys-2"}
+        if path.endswith("/budget"):
+            if request["method"] == "PUT":
+                self.budget = request["body"]["usd"]
+            return 200, {}, {"budget_usd": self.budget, "spent_usd": 3.42}
         if path == "/api/cli/v1/logout":
             return 200, {}, {}
         return 404, {}, {"error": "Not found."}
@@ -674,6 +679,64 @@ def test_fork_error_prints_hopsable_error(hopsable, env):
 
     assert result.exit_code == 1
     assert "The system is busy." in result.output
+
+
+def test_budget_reads_sets_and_clears(hopsable, env):
+    store(hopsable.origin, "tok-A")
+    env.setenv("HOPSABLE_URL", hopsable.origin)
+
+    read = hops("able", "system", "budget", "sys-1")
+    assert read.exit_code == 0, read.output
+    assert "Spent $3.42 of no budget." in read.output
+
+    put = hops("able", "system", "budget", "sys-1", "--usd", "10")
+    assert put.exit_code == 0, put.output
+    assert "Spent $3.42 of $10." in put.output
+    as_json = hops("able", "system", "budget", "sys-1", "--json")
+    assert json.loads(as_json.stdout) == {"budget_usd": 10, "spent_usd": 3.42}
+
+    cleared = hops("able", "system", "budget", "sys-1", "--clear")
+    assert cleared.exit_code == 0, cleared.output
+    assert "Spent $3.42 of no budget." in cleared.output
+
+    calls = hopsable.calls("/api/cli/v1/systems/sys-1/budget")
+    assert [(c["method"], c["body"]) for c in calls] == [
+        ("GET", None),
+        ("PUT", {"usd": 10}),
+        ("GET", None),
+        ("PUT", {"usd": None}),
+    ]
+
+
+def test_budget_refuses_usd_with_clear_and_a_bad_amount(hopsable, env):
+    store(hopsable.origin, "tok-A")
+    env.setenv("HOPSABLE_URL", hopsable.origin)
+
+    both = hops("able", "system", "budget", "sys-1", "--usd", "5", "--clear")
+    zero = hops("able", "system", "budget", "sys-1", "--usd", "0")
+
+    assert both.exit_code != 0
+    assert "Give --usd or --clear, not both." in both.output
+    assert zero.exit_code != 0
+    assert hopsable.calls("/api/cli/v1/systems/sys-1/budget") == []
+
+
+def test_budget_in_a_sandbox_prints_hopsable_refusal(hopsable, hopsworks, env):
+    env.setenv("HOPSABLE_URL", hopsable.origin)
+    env.setenv("HOPSABLE_SANDBOX", "1")
+    original = hopsable.route
+
+    def refuse(request):
+        if request["path"].endswith("/budget"):
+            return 403, {}, {"error": "A sandbox cannot read or change a system budget. Run it on a laptop."}
+        return original(request)
+
+    hopsable.route = refuse
+
+    result = hops("able", "system", "budget", "sys-1")
+
+    assert result.exit_code == 1
+    assert "A sandbox cannot read or change a system budget. Run it on a laptop." in result.output
 
 
 # endregion

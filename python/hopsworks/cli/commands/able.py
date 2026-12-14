@@ -380,7 +380,7 @@ def _wait_for_code(listener: _Listener, seconds: float) -> str | None:
 def able_group() -> None:
     """Hopsable systems (fork, share, budget).
 
-    Hopsable's own objects: sign in to Hopsable, list its systems and fork one.
+    Hopsable's own objects: sign in to Hopsable, list its systems, fork one and set its budget.
 
     The Hopsable address is the Hopsworks variable hopsable_url, else the env HOPSABLE_URL.
     In a Hopsable sandbox (HOPSABLE_SANDBOX=1) no login is needed.
@@ -474,7 +474,7 @@ def able_logout(ctx: click.Context) -> None:
 
 @able_group.group("system")
 def system_group() -> None:
-    """Hopsable systems: list and fork."""
+    """Hopsable systems: list, fork and budget."""
 
 
 @system_group.command("list")
@@ -545,3 +545,56 @@ def system_fork(ctx: click.Context, system_id: str) -> None:
         output.print_json({"id": new_id, "forked_from": system_id})
         return
     output.success("Forked %s into %s.", system_id, new_id)
+
+
+def _budget_line(body: dict[str, Any]) -> str:
+    spent = body.get("spent_usd")
+    budget = body.get("budget_usd")
+    if not isinstance(spent, (int, float)):
+        raise click.ClickException("Hopsable answered the budget without a spend.")
+    of = f"${budget}" if isinstance(budget, int) else "no budget"
+    return f"Spent ${spent:,.2f} of {of}."
+
+
+@system_group.command("budget")
+@click.argument("system_id")
+@click.option(
+    "--usd",
+    type=click.IntRange(1, 1_000_000),
+    default=None,
+    help="Set the budget, in whole USD.",
+)
+@click.option("--clear", is_flag=True, help="Remove the budget.")
+@click.pass_context
+def system_budget(
+    ctx: click.Context, system_id: str, usd: int | None, clear: bool
+) -> None:
+    r"""Show, set or clear a Hopsable system's spend budget.
+
+    The budget caps the system's lifetime model and sandbox spend: at the cap
+    the system stops until the budget is raised. A laptop login only: a
+    sandbox cannot read or change it.
+
+    \f
+    Args:
+        ctx: Click context.
+        system_id: The id of the system.
+        usd: The new budget in whole USD.
+        clear: Remove the budget.
+    """
+    if usd is not None and clear:
+        raise click.UsageError("Give --usd or --clear, not both.")
+    origin = _origin(ctx)
+    authorization = _credential(ctx, origin)
+    path = f"/api/cli/v1/systems/{urllib.parse.quote(system_id, safe='')}/budget"
+    if usd is None and not clear:
+        response = _call(origin, "GET", path, authorization)
+    else:
+        response = _call(origin, "PUT", path, authorization, {"usd": usd})
+    body = _answer(response, 200)
+    if output.JSON_MODE:
+        output.print_json(
+            {"budget_usd": body.get("budget_usd"), "spent_usd": body.get("spent_usd")}
+        )
+        return
+    output.info(_budget_line(body))
