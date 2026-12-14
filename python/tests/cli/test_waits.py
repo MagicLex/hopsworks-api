@@ -73,3 +73,53 @@ def test_the_jupyter_wait_names_the_pending_reason_and_hides_the_token(clock):
     assert "token=<hidden>" in lines[1]
     assert "connect: connection refused (2 s)" in lines[1]
     assert not any("token=" in line and "<hidden>" not in line for line in lines)
+
+
+def _slept(watch, clock, times):
+    slept = []
+
+    def sleep(seconds):
+        slept.append(round(seconds, 3))
+        clock[0] += seconds
+
+    with (
+        mock.patch.object(waits.time, "monotonic", side_effect=lambda: clock[0]),
+        mock.patch.object(waits.time, "sleep", side_effect=sleep),
+    ):
+        for _ in range(times):
+            watch.sleep()
+    return slept
+
+
+def test_a_watch_with_a_shortest_sleep_sleeps_a_tenth_of_the_time_waited():
+    """What ends in seconds is seen within half a second; a long wait is read every interval."""
+    clock = [100.0]
+    with mock.patch.object(waits.time, "monotonic", side_effect=lambda: clock[0]):
+        watch = waits.Watch("job: execution #1", 600, 3.0, 0.5)
+    slept = _slept(watch, clock, 40)
+    assert slept[:11] == [0.5] * 11  # until 5 s have passed
+    assert slept[11] == 0.55
+    assert slept == sorted(slept)
+    assert slept[-1] == 3.0
+    assert max(slept) == 3.0
+
+
+def test_a_watch_without_a_shortest_sleep_keeps_its_interval():
+    clock = [0.0]
+    with mock.patch.object(waits.time, "monotonic", side_effect=lambda: clock[0]):
+        watch = waits.Watch("App echo", 600, 3.0)
+    assert _slept(watch, clock, 5) == [3.0] * 5
+
+
+def test_a_job_wait_has_a_shortest_sleep():
+    from hopsworks.cli.commands import job as job_cmd
+
+    seen = {}
+
+    def follow(job, name, ident, watch, timeout):
+        seen["watch"] = watch
+        return mock.MagicMock(success=True)
+
+    with mock.patch.object(job_cmd, "_follow", side_effect=follow):
+        job_cmd._await(mock.MagicMock(), "j", mock.MagicMock(id=1), None)
+    assert (seen["watch"].shortest_s, seen["watch"].interval_s) == (0.5, 3.0)

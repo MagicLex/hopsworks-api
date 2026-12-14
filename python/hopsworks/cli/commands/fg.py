@@ -11,11 +11,13 @@ no subprocess hop.
 
 from __future__ import annotations
 
+import copy
 import json
 import math
 import random
 import re
 import sys
+import threading
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from functools import cache
@@ -1229,10 +1231,6 @@ def fg_ingest(
         pagination: The endpoint's pagination type.
         pagination_options: Settings of the pagination type, KEY=VALUE.
     """
-    from hopsworks.cli.commands import (
-        datasource as ds_cmd,  # noqa: PLC0415 - it imports fg
-    )
-
     if table is None:
         if endpoint is None:
             raise click.UsageError("Pass --table, or --endpoint for a REST source.")
@@ -1252,9 +1250,9 @@ def fg_ingest(
     data_source = rest_endpoint.with_endpoint(
         data_source, endpoint, params, pagination, pagination_options
     )
-    data_source = ds_cmd._resolve_table(data_source, table, database)
+    data_source, source_data = _resolve_and_read(data_source, table, database)
     if strategy.startswith("incremental-"):
-        _require_source_cursor(data_source, cursor)
+        _require_source_cursor(data_source, cursor, source_data)
     # The SDK prints banners on save and run; --json keeps stdout for the payload.
     with output.sdk_quiet():
         fg = _ingest(
@@ -1268,6 +1266,7 @@ def fg_ingest(
             data_source,
             sink_job_conf,
             statistics,
+            source_data,
         )
         if strategy == "append":
             _require_saved_append(ctx, fg.sink_job.name)
@@ -1305,19 +1304,81 @@ def _require_saved_append(ctx: click.Context, job_name: str) -> None:
         )
 
 
-def _require_source_cursor(data_source, cursor: str) -> None:
+def _resolve_and_read(data_source, table: str, database: str | None):
+    """The data source of ``table`` as the source lists it, and its schema read when that ran beside the listing.
+
+    A SQL source's table named as schema.table needs the listing only to confirm the name, so
+    its schema is read while the listing runs, in the database the listing reads. The read is
+    kept when the listing names that same table and is not waited for otherwise. Any other
+    name needs the listing first: it is resolved as before, and the save reads its schema.
+    """
+    from hopsworks.cli.commands import (
+        datasource as ds_cmd,  # noqa: PLC0415 - it imports fg
+    )
+
+    schema, _, bare = table.rpartition(".")
+    connector = getattr(data_source, "storage_connector", None)
+    named = copy.copy(data_source)
+    named.group, named.table = schema, bare
+    if getattr(connector, "type", None) == "SQL" and not named.database:
+        # The database a listing without one reads; Oracle lists by owner, so it lists first.
+        oracle = getattr(connector, "database_type", None) == "ORACLE"
+        named.database = None if oracle else getattr(connector, "database", None)
+    if not schema or getattr(connector, "type", None) != "SQL" or not named.database:
+        return ds_cmd._resolve_table(data_source, table, database), None
+    read: dict = {}
+
+    def run():
+        try:
+            with output.sdk_quiet():
+                read["data"] = named.get_data()
+        except Exception:  # noqa: BLE001 - the save reads it again and names the failure
+            read["data"] = None
+
+    # A daemon thread: a refused name or Ctrl-C during the listing ends the command without waiting for the source.
+    reading = threading.Thread(target=run, daemon=True, name="fg-ingest-schema-read")
+    reading.start()
+    resolved = ds_cmd._resolve_table(data_source, table, database)
+    same = resolved is not data_source and (
+        resolved.database,
+        resolved.group,
+        resolved.table,
+        resolved.path,
+    ) == (named.database, schema, bare, None)
+    if not same:
+        return resolved, None
+    reading.join()
+    return resolved, read.get("data")
+
+
+def _source_features(source_data) -> list | None:
+    """The features of a schema read that the save would accept; None leaves the read, and its refusal, to the save."""
+    features = getattr(source_data, "features", None)
+    if not features or getattr(source_data, "sampled_rows", None) == 0:
+        return None
+    from hsfs import feature  # noqa: PLC0415 - SDK loaded on use
+
+    return [
+        feature.Feature.from_response_json(f) if isinstance(f, dict) else f
+        for f in features
+    ]
+
+
+def _require_source_cursor(data_source, cursor: str, source_data=None) -> None:
     """Refuse an incremental cursor the source does not return: the worker reads it before any transform runs.
 
-    This is the preview the group's save reads anyway (schema_from_data_source), so the save
-    that follows gets it from the cache. A failed or empty preview is left to the save, which
-    refuses it with its own message. Names compare as dlt normalizes them (updatedAt is
-    updated_at), and a nested REST path matches on its first segment.
+    ``source_data`` is the schema read made beside the listing; without it the source is read
+    here. A failed or empty read is left to the save, which refuses it with its own message.
+    Names compare as dlt normalizes them (updatedAt is updated_at), and a nested REST path
+    matches on its first segment.
     """
-    try:
-        with output.sdk_quiet():
-            data = data_source.get_data()
-    except Exception:  # noqa: BLE001 - the save reads it again and names the failure
-        return
+    data = source_data
+    if data is None:
+        try:
+            with output.sdk_quiet():
+                data = data_source.get_data()
+        except Exception:  # noqa: BLE001 - the save reads it again and names the failure
+            return
     names = [f.name for f in (getattr(data, "features", None) or [])]
     if not names:
         return
@@ -1375,8 +1436,10 @@ def _ingest(
     data_source,
     sink_job_conf=None,
     statistics=None,
+    source_data=None,
 ):
-    """The sink feature group on ``data_source``, saved: its schema read from the source."""
+    """The sink feature group on ``data_source``, saved: its schema is ``source_data``'s, else read from the source by the save."""
+    features = _source_features(source_data)
     try:
         with output.sdk_quiet():
             fg = fs.create_feature_group(
@@ -1390,6 +1453,7 @@ def _ingest(
                 sink_enabled=True,
                 sink_job_conf=sink_job_conf,
                 statistics_config=False if statistics is False else None,
+                **({"features": features} if features else {}),
             )
             fg.save()
     except Exception as exc:  # noqa: BLE001

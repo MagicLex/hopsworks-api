@@ -13,6 +13,7 @@ from typing import Any
 
 import click
 from hopsworks.cli import output
+from hopsworks_common.waiting import poll_interval
 
 
 _AGE_PART = re.compile(r"(\d+)([dhms])")
@@ -81,10 +82,18 @@ def _age(age: Any) -> float:
 class Watch:
     """A bounded wait that prints a line each time the state or its reason changes; silent in JSON mode."""
 
-    def __init__(self, label: str, timeout_s: float, interval_s: float):
+    def __init__(
+        self,
+        label: str,
+        timeout_s: float,
+        interval_s: float,
+        shortest_s: float | None = None,
+    ):
         self.label = label
         self.timeout_s = timeout_s
         self.interval_s = interval_s
+        # With a shortest sleep, the wait sleeps a tenth of the time it has waited, between it and interval_s.
+        self.shortest_s = shortest_s
         self.started = time.monotonic()
         self.state: str | None = None
         self.reason: str | None = None
@@ -114,7 +123,10 @@ class Watch:
         self.last_reason = None
 
     def sleep(self) -> None:
-        time.sleep(self.interval_s)
+        if self.shortest_s is None:
+            time.sleep(self.interval_s)
+            return
+        time.sleep(poll_interval(self.elapsed(), self.shortest_s, self.interval_s))
 
     def expired(self) -> bool:
         return self.elapsed() >= self.timeout_s

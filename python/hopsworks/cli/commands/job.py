@@ -664,7 +664,10 @@ def _await(
     the whole wait by `timeout` (unbounded when None).
     """
     watch = waits.Watch(
-        f"{name}{window}: execution #{execution.id}", start_timeout, _POLL_SECONDS
+        f"{name}{window}: execution #{execution.id}",
+        start_timeout,
+        _POLL_SECONDS,
+        _POLL_SHORTEST_SECONDS,
     )
     final = _follow(job, name, execution.id, watch, timeout)
     # The SDK waits for the logs of the types that write them after the final state.
@@ -696,7 +699,10 @@ def _await(
 # States of an execution waiting for its pod: scheduling (QUEUED) or pulling the image (DEPLOYING).
 _STARTING = ("INITIALIZING", "QUEUED", "DEPLOYING")
 _STARTED = ("RUNNING", "AGGREGATING_LOGS")
+# A wait sleeps a tenth of the time it has waited, between the two: a job of seconds is seen
+# to start and to end within half a second, a job of minutes is read every _POLL_SECONDS.
 _POLL_SECONDS = 3.0
+_POLL_SHORTEST_SECONDS = 0.5
 # A Spark execution's success comes from its final status, which YARN may write after its state.
 _SETTLE_SECONDS = 30.0
 
