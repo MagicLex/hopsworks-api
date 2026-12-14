@@ -170,6 +170,8 @@ class Hopsable(Server):
                 email = urllib.parse.parse_qs(
                     urllib.parse.urlsplit(request["path"]).query
                 )["email"][0]
+                if not any(s["email"] == email for s in self.shares):
+                    return 404, {}, {"error": f"{email} does not read this system."}
                 self.shares = [s for s in self.shares if s["email"] != email]
             return 200, {}, {"shares": self.shares}
         if path == "/api/cli/v1/logout":
@@ -825,18 +827,22 @@ def test_share_lists_grants_and_unshares(hopsable, env):
     assert "ana@example.com" in granted.output
     as_json = hops("able", "system", "share", "sys-1", "--json")
     assert json.loads(as_json.stdout) == [
-        {"email": "ana@example.com", "role": "read", "since": "2026-12-14T20:00:00Z"}
+        {"reader": "ana@example.com", "role": "read", "since": "2026-12-14T20:00:00Z"}
     ]
 
     gone = hops("able", "system", "unshare", "sys-1", "ana@example.com")
     assert gone.exit_code == 0, gone.output
     assert "Shared with no one." in gone.output
+    again = hops("able", "system", "unshare", "sys-1", "ana@example.com")
+    assert again.exit_code == 1, again.output
+    assert "ana@example.com does not read this system." in again.output
 
     calls = hopsable.calls("/api/cli/v1/systems/sys-1/shares")
     assert [(c["method"], c["body"]) for c in calls] == [
         ("GET", None),
         ("POST", {"email": "ana@example.com", "role": "read"}),
         ("GET", None),
+        ("DELETE", None),
         ("DELETE", None),
     ]
 

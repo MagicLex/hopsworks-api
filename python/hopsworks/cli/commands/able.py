@@ -606,7 +606,7 @@ def _shares_lines(body: dict[str, Any]) -> list[dict[str, str]]:
         raise click.ClickException("Hopsable answered the shares without a list.")
     return [
         {
-            "email": str(s.get("email", "")),
+            "reader": str(s.get("email", "")),
             "role": str(s.get("role", "")),
             "since": str(s.get("since", "")),
         }
@@ -624,7 +624,8 @@ def _print_shares(body: dict[str, Any]) -> None:
         output.info("Shared with no one.")
         return
     output.print_table(
-        ["EMAIL", "ROLE", "SINCE"], [[r["email"], r["role"], r["since"]] for r in rows]
+        ["READER", "ROLE", "SINCE"],
+        [[r["reader"], r["role"], r["since"]] for r in rows],
     )
 
 
