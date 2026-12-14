@@ -74,8 +74,13 @@ The page is written for this app from the tokens and components of `app.css` (lo
 a copied page. `index.html` keeps the copy's head as the setup command left it (title, description,
 theme, icon): the head is never typed again. The page's code is appended at the end of `static/app.js` in one command (`cat >> apps/<name>/static/app.js <<'JS'`), with no import of its own:
 that file defines `el(tag, className, text)`, `format(value, spec)`, `figure(element, value, spec)`
-(spec `number`, `percent` for a fraction, `decimal:<n>`, `currency:<ISO>`, `date`) and
-`renderMarkdown(element, text)`, and its first line imports `load(target, render)`, `getJSON(path)`
+(spec `number`, `percent` for a fraction, `decimal:<n>`, `currency:<ISO>`, `date`, `datetime`),
+`rowsTable(tbody, rows, columns, { empty })` (a table's rows and its empty sentence; a column is a
+key, a function of the row, or `[that, spec]`), `store(key, fallback)` with `store.set(key, value)`
+(a value kept in the browser) and `renderMarkdown(element, text)`: use them, never write a table
+loop, a date format or a localStorage wrapper again, and never declare one of these names.
+`rowsTable` groups a number (1,204): a year or an id goes in as text, `(r) => String(r.year)`. In an
+app built earlier, look in its `app.js` for a name before calling it. Its first line imports `load(target, render)`, `getJSON(path)`
 and `postJSON(path, body)` from `./hops.js`.
 `server.js` takes routes in its `routes` object: the line `const routes = {};` is replaced by the filled object (data.md, Reading Trino from a JavaScript app).
 look.md describes `app.css` and `chart-theme.js`. The copy's files are not read before the first
@@ -164,7 +169,7 @@ load(box, async () => {
   JSON API under `/api`, a static ES-module UI with relative URLs and no CDN, and the description as the module
   docstring of `app.py`, in `./apps/<name>/` (`~/apps/<name>/` in a terminal), or the git
   repository when `source: git`. `python-agent-pipeline` has FastAPI and uvicorn; a library it
-  lacks goes into `app-requirements.txt`. Every skeleton file stays, unused or not. The page's
+  lacks goes into `app-requirements.txt`. Every skeleton file stays. The page's
   code goes in `static/app.js` under its first line, the import from `./hops.js`, and loads every
   view with `load()` and `getJSON()` (Starting up, below), never `fetch` of its own. Then, only with `deploy: yes`, deploy, the only deploy step
   (with `deploy: no`, run and check it locally and report it ready instead):
@@ -186,8 +191,7 @@ load(box, async () => {
   The app reads its folder once at start and runs from that copy: data it writes or reads goes
   in the project's datasets or the feature store, never the app's folder. It runs the app in a clone
   `<name>-app-env` when `app-requirements.txt` exists, creates or redeploys the app, and returns
-  once the new execution serves `/health`, the URL on the last line. A non-zero exit names the
-  next step. An app of that name that runs another file or environment is refused and never replaced: stop and
+  once the new execution serves `/health`, the URL on the last line. An app of that name that runs another file or environment is refused and never replaced: stop and
   report that the name is taken. `hops app info <name>` must show `Routing: root`: in the compatibility prefix mode the proxy forwards
   `/hopsworks-api/pythonapp/<backing name>/<name>/...` unchanged, so an app written for `/` answers 404
   to every browser request while `/health` and a call to the pod itself still pass. In a Hopsworks
@@ -196,7 +200,7 @@ load(box, async () => {
   then the page and one call of each API route the description implies (the proxy URL needs a
   browser session).
 - **edit:** first copy the skeleton's current `static/hops.js`, `static/chart-theme.js` and `static/vendor/` over the
-  app's (they are the skeleton's files, never edited by hand), then change the source as `change` says, update the description (`app.py`'s docstring, or the comment at the top of `server.js`) so the next edit starts from
+  app's (never edited by hand), then change the source as `change` says, update the description (`app.py`'s docstring, or the comment at the top of `server.js`) so the next edit starts from
   what the app now is, and with `deploy: yes` only, `hops app deploy <name> apps/<name>` (with `--replace` when
   `change` moves the app between Python and Node.js; push, for git) and rerun the smoke tests.
 - **delete:** `hops app delete <name> --yes`, and remove the source directory. Hopsworks removes
@@ -287,7 +291,7 @@ there is no separate syntax check.
 On a failed deploy, a stop in serving, or a failed smoke test: `hops app logs <name>`, name the
 cause in one line (a running app's log is written only when it stops: `hops app stop <name>` first,
 then `hops app logs <name>`). A cause that one change fixes and the next deploy checks (a typo, an
-import, a route, one missing pin in `app-requirements.txt`; out of memory raises `--memory` once):
+import, a route, one missing pin in `app-requirements.txt`; out of memory: `hops app create` again once, with the app's options, `--overwrite` and `--memory <MB>`):
 change the source, `hops app deploy <name> apps/<name>` when the run deploys (`deploy: yes`), and
 smoke-test again, one fix per cause, at most three fixes in a run; never a workaround in the code. A cause that
 needs more (another environment, an install into an environment beyond the app's
