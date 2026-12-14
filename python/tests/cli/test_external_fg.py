@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import inspect
 import json
+import threading
+import time
 import types
 from decimal import Decimal
 from unittest import mock
@@ -16,6 +18,7 @@ from hopsworks.cli.commands.datasource import _preview_rows, _read_target
 from hopsworks.cli.main import cli
 from hopsworks_common.client.exceptions import FeatureStoreException
 from hsfs.core.data_source import DataSource
+from hsfs.feature import Feature
 from hsfs.feature_group import ExternalFeatureGroup, FeatureGroup, SpineGroup
 from hsfs.feature_store import FeatureStore
 from hsfs.storage_connector import CRMSource
@@ -507,6 +510,218 @@ def test_ingest_keeps_the_schema_of_a_listed_table(mock_project):
     assert result.exit_code == 0, result.output
     picked = fs.create_feature_group.call_args.kwargs["data_source"]
     assert (picked.group, picked.table) == ("sales", "orders")
+
+
+def _sql_listing(read, *schemas, database=None):
+    """A SQL source that lists `orders` in each schema and counts its listings and schema reads."""
+    connector = mock.MagicMock()
+    connector.type, connector.database_type, connector.database = (
+        "SQL",
+        "POSTGRESQL",
+        "shop",
+    )
+    calls = {"tables": 0, "data": []}
+
+    def get_tables(database=None):
+        calls["tables"] += 1
+        return [
+            DataSource(
+                storage_connector=connector, database="shop", group=g, table="orders"
+            )
+            for g in schemas
+        ]
+
+    def get_data(data_source, **kwargs):
+        calls["data"].append((data_source.group, data_source.table))
+        if isinstance(read, Exception):
+            raise read
+        return read
+
+    connector.get_tables.side_effect = get_tables
+    connector.get_data.side_effect = get_data
+    return DataSource(storage_connector=connector, database=database), calls
+
+
+def _sql_ingest(mock_project, source, table, *extra):
+    fs = mock_project.get_feature_store.return_value
+    fs.get_data_source.return_value = source
+    fg = fs.create_feature_group.return_value
+    fg.name, fg.version = "orders", 1
+    fg.sink_job.name = "pg_to_orders_1"
+    args = ["fg", "ingest", "orders", "--connector", "pg", "--table", table]
+    args += ["--primary-key", "id", "--no-wait", *extra]
+    return fs, CliRunner().invoke(cli, args)
+
+
+def _read(*names, sampled_rows=3):
+    return types.SimpleNamespace(
+        features=[Feature(n, "bigint") for n in names],
+        sampled_rows=sampled_rows,
+    )
+
+
+def test_ingest_reads_the_schema_of_a_sql_table_beside_its_listing(mock_project):
+    source, calls = _sql_listing(_read("id", "total"), "sales", "archive")
+    fs, result = _sql_ingest(mock_project, source, "sales.orders")
+    assert result.exit_code == 0, result.output
+    assert calls == {"tables": 1, "data": [("sales", "orders")]}
+    kwargs = fs.create_feature_group.call_args.kwargs
+    assert [f.name for f in kwargs["features"]] == ["id", "total"]
+    picked = kwargs["data_source"]
+    assert (picked.database, picked.group, picked.table) == ("shop", "sales", "orders")
+
+
+def test_ingest_drops_a_schema_read_of_a_table_the_listing_does_not_name(
+    mock_project,
+):
+    """A dotted name the source does not list is read as given, by the save."""
+    source, calls = _sql_listing(_read("id"), "sales")
+    fs, result = _sql_ingest(mock_project, source, "my.orders")
+    assert result.exit_code == 0, result.output
+    kwargs = fs.create_feature_group.call_args.kwargs
+    assert "features" not in kwargs
+    assert (kwargs["data_source"].group, kwargs["data_source"].table) == (
+        None,
+        "my.orders",
+    )
+
+
+def test_ingest_drops_a_schema_read_of_another_database(mock_project):
+    source, _ = _sql_listing(_read("id"), "sales", database="other")
+    fs, result = _sql_ingest(
+        mock_project, source, "sales.orders", "--database", "other"
+    )
+    assert result.exit_code == 0, result.output
+    assert "features" not in fs.create_feature_group.call_args.kwargs
+
+
+@pytest.mark.parametrize(
+    "read",
+    [RuntimeError("refused"), None, _read(), _read("id", sampled_rows=0)],
+)
+def test_ingest_leaves_a_failed_or_empty_schema_read_to_the_save(mock_project, read):
+    source, calls = _sql_listing(read, "sales")
+    fs, result = _sql_ingest(mock_project, source, "sales.orders")
+    assert result.exit_code == 0, result.output
+    assert "features" not in fs.create_feature_group.call_args.kwargs
+    assert fs.create_feature_group.call_args.kwargs["data_source"].group == "sales"
+
+
+def test_ingest_reads_a_sql_schema_once_for_an_incremental_cursor(mock_project):
+    source, calls = _sql_listing(_read("id", "updated_at"), "sales")
+    fs, result = _sql_ingest(
+        mock_project,
+        source,
+        "sales.orders",
+        "--strategy",
+        "incremental-timestamp",
+        "--cursor",
+        "updated_at",
+    )
+    assert result.exit_code == 0, result.output
+    assert calls["data"] == [("sales", "orders")]
+    # The save reads the source only when it gets no features (FeatureGroup.save).
+    kwargs = fs.create_feature_group.call_args.kwargs
+    assert [f.name for f in kwargs["features"]] == ["id", "updated_at"]
+    source, calls = _sql_listing(_read("id"), "sales")
+    fs, result = _sql_ingest(
+        mock_project,
+        source,
+        "sales.orders",
+        "--strategy",
+        "incremental-timestamp",
+        "--cursor",
+        "updated_at",
+    )
+    assert result.exit_code != 0
+    assert "--cursor updated_at is not a field the source returns" in result.output
+    assert calls["data"] == [("sales", "orders")]
+
+
+def test_ingest_reads_the_schema_while_the_listing_runs(mock_project):
+    source, calls = _sql_listing(_read("id"), "sales")
+    connector = source.storage_connector
+    reading = threading.Event()
+    list_tables, read_data = (
+        connector.get_tables.side_effect,
+        connector.get_data.side_effect,
+    )
+
+    def get_tables(database=None):
+        # The listing returns only once the schema read has started.
+        calls["beside"] = reading.wait(10)
+        return list_tables(database)
+
+    def get_data(data_source, **kwargs):
+        reading.set()
+        return read_data(data_source, **kwargs)
+
+    connector.get_tables.side_effect = get_tables
+    connector.get_data.side_effect = get_data
+    fs, result = _sql_ingest(mock_project, source, "sales.orders")
+    assert result.exit_code == 0, result.output
+    assert calls["beside"] is True
+
+
+def test_ingest_does_not_wait_for_the_schema_read_when_the_listing_refuses(
+    mock_project,
+):
+    """A source that does not answer the schema read: a refused name ends the command at once."""
+    source, calls = _sql_listing(_read("id"), "sales", "sales")
+    connector = source.storage_connector
+    release = threading.Event()
+    started = threading.Event()
+
+    def get_data(data_source, **kwargs):
+        started.set()
+        release.wait(60)
+
+    connector.get_data.side_effect = get_data
+    try:
+        began = time.monotonic()
+        fs, result = _sql_ingest(mock_project, source, "sales.orders")
+        took = time.monotonic() - began
+        assert result.exit_code != 0
+        assert "several schemas" in result.output
+        assert started.wait(5)
+        assert took < 5
+        fs.create_feature_group.assert_not_called()
+    finally:
+        release.set()
+
+
+def test_ingest_does_not_wait_for_a_schema_read_it_drops(mock_project):
+    source, calls = _sql_listing(_read("id"), "sales")
+    connector = source.storage_connector
+    release = threading.Event()
+    connector.get_data.side_effect = lambda data_source, **kwargs: release.wait(60)
+    try:
+        began = time.monotonic()
+        fs, result = _sql_ingest(mock_project, source, "my.orders")
+        assert result.exit_code == 0, result.output
+        assert time.monotonic() - began < 5
+        assert "features" not in fs.create_feature_group.call_args.kwargs
+    finally:
+        release.set()
+
+
+def test_ingest_lists_an_oracle_table_before_any_read(mock_project):
+    """Oracle lists by owner, not by the connector's database: the listing says which database the read takes."""
+    source, calls = _sql_listing(_read("id"), "sales")
+    source.storage_connector.database_type = "ORACLE"
+    fs, result = _sql_ingest(mock_project, source, "sales.orders")
+    assert result.exit_code == 0, result.output
+    assert calls == {"tables": 1, "data": []}
+    assert "features" not in fs.create_feature_group.call_args.kwargs
+
+
+def test_ingest_lists_before_any_read_of_a_bare_sql_name(mock_project):
+    source, calls = _sql_listing(_read("id"), "sales")
+    fs, result = _sql_ingest(mock_project, source, "orders")
+    assert result.exit_code == 0, result.output
+    assert calls == {"tables": 1, "data": []}
+    assert "features" not in fs.create_feature_group.call_args.kwargs
+    assert fs.create_feature_group.call_args.kwargs["data_source"].group == "sales"
 
 
 def test_ingest_refuses_a_bare_name_listed_in_several_schemas(mock_project):
