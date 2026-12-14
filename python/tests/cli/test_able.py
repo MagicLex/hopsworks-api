@@ -858,3 +858,22 @@ def test_share_edit_prints_hopsable_refusal(hopsable, env):
     assert result.exit_code == 1
     assert "Edit sharing is not available yet." in result.output
     assert hopsable.shares == []
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["login"],
+        ["logout"],
+        ["system", "list"],
+        ["system", "fork"],
+        ["system", "budget"],
+        ["system", "share"],
+        ["system", "unshare"],
+    ],
+)
+def test_help_shows_no_developer_docstring(command):
+    result = hops("able", *command, "--help")
+    assert result.exit_code == 0, result.output
+    assert "Args:" not in result.output
+    assert "\\f" not in result.output

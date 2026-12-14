@@ -390,7 +390,7 @@ def able_group() -> None:
 @able_group.command("login")
 @click.pass_context
 def able_login(ctx: click.Context) -> None:
-    r"""Sign in to Hopsable in the browser on this computer.
+    """Sign in to Hopsable in the browser on this computer.
 
     Opens Hopsable in the browser; after "Allow the hops CLI" the browser sends the CLI a code,
     which it exchanges for a token stored in ~/.hops-able.json for this Hopsable only.
@@ -398,7 +398,7 @@ def able_login(ctx: click.Context) -> None:
     \f
     Args:
         ctx: Click context.
-    """
+    """  # noqa: D301
     if _in_sandbox():
         raise click.ClickException("A sandbox needs no login.")
     origin = _origin(ctx)
@@ -450,12 +450,12 @@ def able_login(ctx: click.Context) -> None:
 @able_group.command("logout")
 @click.pass_context
 def able_logout(ctx: click.Context) -> None:
-    r"""Revoke this computer's Hopsable token and remove it.
+    """Revoke this computer's Hopsable token and remove it.
 
     \f
     Args:
         ctx: Click context.
-    """
+    """  # noqa: D301
     if _in_sandbox():
         raise click.ClickException("A sandbox needs no login.")
     origin = _origin(ctx)
@@ -480,12 +480,12 @@ def system_group() -> None:
 @system_group.command("list")
 @click.pass_context
 def system_list(ctx: click.Context) -> None:
-    r"""List your Hopsable systems.
+    """List your Hopsable systems.
 
     \f
     Args:
         ctx: Click context.
-    """
+    """  # noqa: D301
     origin = _origin(ctx)
     body = _answer(
         _call(origin, "GET", "/api/cli/v1/systems", _credential(ctx, origin)), 200
@@ -516,13 +516,13 @@ def system_list(ctx: click.Context) -> None:
 @click.argument("system_id")
 @click.pass_context
 def system_fork(ctx: click.Context, system_id: str) -> None:
-    r"""Fork an idle Hopsable system into a new one.
+    """Fork an idle Hopsable system into a new one.
 
     \f
     Args:
         ctx: Click context.
         system_id: The id of the system to fork.
-    """
+    """  # noqa: D301
     origin = _origin(ctx)
     authorization = _credential(ctx, origin)
     # One id per invocation, so Hopsable makes one fork when a request is sent again.
@@ -569,7 +569,7 @@ def _budget_line(body: dict[str, Any]) -> str:
 def system_budget(
     ctx: click.Context, system_id: str, usd: int | None, clear: bool
 ) -> None:
-    r"""Show, set or clear a Hopsable system's spend budget.
+    """Show, set or clear a Hopsable system's spend budget.
 
     The budget caps the system's lifetime model and sandbox spend: at the cap
     the system stops until the budget is raised. A laptop login only: a
@@ -581,7 +581,7 @@ def system_budget(
         system_id: The id of the system.
         usd: The new budget in whole USD.
         clear: Remove the budget.
-    """
+    """  # noqa: D301
     if usd is not None and clear:
         raise click.UsageError("Give --usd or --clear, not both.")
     origin = _origin(ctx)
@@ -643,7 +643,7 @@ def _print_shares(body: dict[str, Any]) -> None:
 def system_share(
     ctx: click.Context, system_id: str, email: str | None, role: str
 ) -> None:
-    r"""List who reads a Hopsable system, or let a member of its project read it.
+    """List who reads a Hopsable system, or share it with a member.
 
     A reader sees the chat with its tool calls, the files and the assets, and
     cannot send messages, run anything or open the preview. A laptop login
@@ -655,7 +655,7 @@ def system_share(
         system_id: The id of the system.
         email: The member to share with; none lists the shares.
         role: read; edit is not available yet.
-    """
+    """  # noqa: D301
     origin = _origin(ctx)
     authorization = _credential(ctx, origin)
     path = f"/api/cli/v1/systems/{urllib.parse.quote(system_id, safe='')}/shares"
@@ -673,14 +673,14 @@ def system_share(
 @click.argument("email")
 @click.pass_context
 def system_unshare(ctx: click.Context, system_id: str, email: str) -> None:
-    r"""Stop a member reading a Hopsable system.
+    """Stop a member reading a Hopsable system.
 
     \f
     Args:
         ctx: Click context.
         system_id: The id of the system.
         email: The member who reads it.
-    """
+    """  # noqa: D301
     origin = _origin(ctx)
     authorization = _credential(ctx, origin)
     path = f"/api/cli/v1/systems/{urllib.parse.quote(system_id, safe='')}/shares?email={urllib.parse.quote(email, safe='')}"
