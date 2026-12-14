@@ -1909,12 +1909,16 @@ class VectorServer:
         elif return_type.lower() == "pandas":
             if _logger.isEnabledFor(logging.DEBUG):
                 _logger.debug("Returning feature vector as pandas dataframe")
+            from hsfs.engine import _pandas_integers
+
             if batch and inference_helper:
-                feature_vector = pd.DataFrame(feature_vectorz)
+                feature_vector = _pandas_integers._frame_from_rows(feature_vectorz)
             elif inference_helper:
-                feature_vector = pd.DataFrame([feature_vectorz])
+                feature_vector = _pandas_integers._frame_from_rows([feature_vectorz])
             elif batch:
-                feature_vector = pd.DataFrame(feature_vectorz, columns=column_names)
+                feature_vector = _pandas_integers._frame_from_rows(
+                    feature_vectorz, column_names
+                )
             else:
                 # An empty online lookup makes _assemble_feature_vector return None
                 # (the batch path filters those out before this point, the single

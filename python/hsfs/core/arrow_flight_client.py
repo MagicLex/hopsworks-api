@@ -79,11 +79,13 @@ def _to_pandas_with_exact_integers(table: pyarrow.Table, types_mapper=None):
 
     The plain conversion turns an integer holding a null into float64, also inside lists and
     structs, which rounds values above 2^53. Those columns are kept exactly in `frame.attrs`
-    for the split hash; the frame itself is what a plain read returns.
+    for the split hash; the frame itself is what a read returns: exact for a top-level integer
+    column, rounded inside lists and structs.
     """
     import pyarrow
+    from hsfs.engine import _pandas_integers
 
-    frame = table.to_pandas(types_mapper=types_mapper)
+    frame = _pandas_integers._table_to_pandas(table, types_mapper=types_mapper)
     rounded = [
         field.name
         for field, column in zip(table.schema, table.columns, strict=True)
@@ -743,9 +745,14 @@ class ArrowFlightClient:
                 reader.read_all(),
                 _pandas_export._map_dtype if _pandas_export._enabled.get() else None,
             )
-        if _pandas_export._enabled.get():
-            return reader.read_pandas(types_mapper=_pandas_export._map_dtype)
-        return reader.read_pandas()
+        from hsfs.engine import _pandas_integers
+
+        return _pandas_integers._table_to_pandas(
+            reader.read_all(),
+            types_mapper=(
+                _pandas_export._map_dtype if _pandas_export._enabled.get() else None
+            ),
+        )
 
     @_handle_afs_exception(user_message=READ_ERROR)
     def _stream_dataset(
