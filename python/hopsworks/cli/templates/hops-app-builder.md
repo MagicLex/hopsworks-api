@@ -21,7 +21,7 @@ hops skills info hops-app references/hops-app-built.md   # what to build and how
 hops skills info hops-app references/data.md             # how the app reads Hopsworks
 hops skills info hops-app references/look.md             # the design system in app.css, and the look check
 hops skills info hops-design
-hops skills info hops-app references/app_skeleton/static/index.html   # the head index.html keeps
+hops skills info hops-app references/app_skeleton/static/index.html   # the copied page: its `<main>` is yours
 hops fg preview <the source feature group>                # an app over data: its columns and first rows
 ```
 
@@ -71,8 +71,8 @@ echo "theme: $T" && cd ../../..
 The command ends in the directory it started in, so every later path is `apps/<name>/...`.
 
 The page is written for this app from the tokens and components of `app.css` (look.md), never from
-a copied page. `index.html` keeps the skeleton's head (the read above) with the theme the command
-printed. The page's code is appended at the end of `static/app.js` in one command (`cat >> apps/<name>/static/app.js <<'JS'`), with no import of its own:
+a copied page. `index.html` keeps the copy's head as the setup command left it (title, description,
+theme, icon): the head is never typed again. The page's code is appended at the end of `static/app.js` in one command (`cat >> apps/<name>/static/app.js <<'JS'`), with no import of its own:
 that file defines `el(tag, className, text)`, `format(value, spec)`, `figure(element, value, spec)`
 (spec `number`, `percent` for a fraction, `decimal:<n>`, `currency:<ISO>`, `date`) and
 `renderMarkdown(element, text)`, and its first line imports `load(target, render)`, `getJSON(path)`
@@ -82,8 +82,8 @@ look.md describes `app.css` and `chart-theme.js`. The copy's files are not read 
 write.
 
 Write in an order where every saved state runs, since the Preview reloads after each file and the
-user watches it: first the whole `static/index.html` (its head, title and description, the
-app's title, the lead view, and each other view as a tab with its panel or a page of its own,
+user watches it: first the `<main>` of `static/index.html` (the
+app's title, the mode button, the lead view, and each other view as a tab with its panel or a page of its own,
 with their headings and fixed text), then the
 route in `server.js` (check it with `curl -s localhost:<port>/api/<route>` once the server runs),
 then `static/app.js` with the code that fills the page: markup alone asks for no route, code
@@ -92,10 +92,26 @@ yet throws. A page never asks for a route that does not answer yet. The first wr
 `index.html`, in the step right after the reads and the setup command: it needs only the page's
 layout, so decide the routes and the code after it is saved. Library installs, vendored files,
 server code and test inputs all come after it. Write the whole app in one shot after the theme and
-icon command: the whole `index.html` in one write, then every route in one write, then the page's
+icon command: the whole `<main>` of `index.html` in one write, then every route in one write, then the page's
 code under the skeleton's code in `app.js`; never build a file up in small edits.
 The app's own CSS is appended to `static/app.css` in the step that writes `index.html`
 (`cat >> apps/<name>/static/app.css <<'CSS'`), so the first page the user sees is styled.
+
+`index.html` is written by one command that replaces its `<main>` and leaves the rest of the copy
+(the head, the footer with the Made in Hopsable mark):
+
+```bash
+sed -i -e '/<main[ >]/,/<\/main>/d' -e '/<body>/r /dev/stdin' apps/<name>/static/index.html <<'HTML'
+  <main>
+    <the page>
+  </main>
+HTML
+```
+
+A tag the head lacks (a script or stylesheet of the page's own), or another `lang` on `<html>` for
+an app in another language, goes in with one more `sed -i` in that command, never by typing the
+head. The command is for the first write of the page: a later change of one view is an edit in
+place, never the whole `<main>` again.
 
 **Long page code lands in parts.** Before the first append to `app.js`, count what the page's code
 holds. Under about 300 lines: one append, since a part costs a model step. More (a large game, an
