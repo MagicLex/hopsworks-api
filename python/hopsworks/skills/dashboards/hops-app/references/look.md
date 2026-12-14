@@ -125,7 +125,7 @@ layout needs it.
 | `tr.clickable`, `aria-selected` | a row that opens something: it gives on a click, the chosen one is a tinted band |
 | `.stats` of `.stat` (`.label`, `.value`) | key figures in one divided row; `.value.accent`, `.value.danger` |
 | `.charts` of `figure` (`figcaption` with `.finding` and `.unit`, `.chart > canvas`, `.numbers`, `.source`) | charts side by side, stacked when narrow, height reserved |
-| `.table-wrap > table`, `td.num`, `td.id` | records; numbers right-aligned, tabular; a slight zebra and a row hover; a shade on the side that scrolls |
+| `.table-wrap > table`, `td.num`, `td.id` | records; numbers right-aligned, tabular; a slight zebra and a row hover; a shade on the side that scrolls. `rowsTable(tbody, rows, columns, { empty })` from `app.js` writes the rows, `td.num` for a number, and the empty sentence |
 | `.bar` (`.track`, `.fill`, `.fill.mid`, `.fill.high`, `.num`) | a score in a row |
 | `.status`, `.status.high` | a dot and a word |
 | `form`, `label`, `input`, `select`, `textarea`, `button`, `button.secondary` | one primary `button` per view, every other action `button.secondary`; each labelled with what it does |

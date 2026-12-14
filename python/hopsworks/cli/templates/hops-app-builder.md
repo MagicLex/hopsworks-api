@@ -74,8 +74,13 @@ The page is written for this app from the tokens and components of `app.css` (lo
 a copied page. `index.html` keeps the copy's head as the setup command left it (title, description,
 theme, icon): the head is never typed again. The page's code is appended at the end of `static/app.js` in one command (`cat >> apps/<name>/static/app.js <<'JS'`), with no import of its own:
 that file defines `el(tag, className, text)`, `format(value, spec)`, `figure(element, value, spec)`
-(spec `number`, `percent` for a fraction, `decimal:<n>`, `currency:<ISO>`, `date`) and
-`renderMarkdown(element, text)`, and its first line imports `load(target, render)`, `getJSON(path)`
+(spec `number`, `percent` for a fraction, `decimal:<n>`, `currency:<ISO>`, `date`, `datetime`),
+`rowsTable(tbody, rows, columns, { empty })` (a table's rows and its empty sentence; a column is a
+key, a function of the row, or `[that, spec]`), `store(key, fallback)` with `store.set(key, value)`
+(a value kept in the browser) and `renderMarkdown(element, text)`: use them, never write a table
+loop, a date format or a localStorage wrapper again, and never declare one of these names.
+`rowsTable` groups a number (1,204): a year or an id goes in as text, `(r) => String(r.year)`. In an
+app built earlier, look in its `app.js` for a name before calling it. Its first line imports `load(target, render)`, `getJSON(path)`
 and `postJSON(path, body)` from `./hops.js`.
 `server.js` takes routes in its `routes` object: the line `const routes = {};` is replaced by the filled object (data.md, Reading Trino from a JavaScript app).
 look.md describes `app.css` and `chart-theme.js`. The copy's files are not read before the first
