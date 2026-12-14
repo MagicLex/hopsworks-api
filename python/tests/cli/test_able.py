@@ -728,7 +728,13 @@ def test_budget_in_a_sandbox_prints_hopsable_refusal(hopsable, hopsworks, env):
 
     def refuse(request):
         if request["path"].endswith("/budget"):
-            return 403, {}, {"error": "A sandbox cannot read or change a system budget. Run it on a laptop."}
+            return (
+                403,
+                {},
+                {
+                    "error": "A sandbox cannot read or change a system budget. Run it on a laptop."
+                },
+            )
         return original(request)
 
     hopsable.route = refuse
@@ -736,7 +742,10 @@ def test_budget_in_a_sandbox_prints_hopsable_refusal(hopsable, hopsworks, env):
     result = hops("able", "system", "budget", "sys-1")
 
     assert result.exit_code == 1
-    assert "A sandbox cannot read or change a system budget. Run it on a laptop." in result.output
+    assert (
+        "A sandbox cannot read or change a system budget. Run it on a laptop."
+        in result.output
+    )
 
 
 # endregion
