@@ -405,6 +405,12 @@ def _body(state):
     return body()
 
 
+@pytest.fixture(autouse=True)
+def fixed_poll_interval(monkeypatch):
+    """The waits below count their seconds at the fixed interval; the interval rule and the job wait's use of it are in test_waits.py."""
+    monkeypatch.setattr(job_cmd, "_POLL_SHORTEST_SECONDS", None)
+
+
 def _wait(
     mock_project,
     states,
@@ -467,6 +473,16 @@ def test_a_wait_prints_each_state_once_with_the_pod_reason(
     ]
     # The pod's reasons are asked for only while the execution waits for its pod.
     assert expands == [*["kube_monitor"] * 4, None, None]
+
+
+def test_a_wait_sees_a_short_job_end_within_half_a_second(
+    mock_project, hopsfs, clock, monkeypatch
+):
+    monkeypatch.setattr(job_cmd, "_POLL_SHORTEST_SECONDS", 0.5)
+    result, expands, _ = _wait(mock_project, ["RUNNING", "FAILED"])
+    assert result.exit_code == 1
+    assert len(expands) == 2
+    assert clock.now == 0.5
 
 
 def test_a_wait_stuck_before_running_names_the_state_and_leaves_it(

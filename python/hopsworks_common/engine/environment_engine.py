@@ -21,7 +21,7 @@ import time
 
 import requests
 from hopsworks_apigen import also_available_as
-from hopsworks_common import client, command, environment, library
+from hopsworks_common import client, command, environment, library, waiting
 from hopsworks_common.client.exceptions import EnvironmentException, RestAPIError
 
 
@@ -109,12 +109,11 @@ class EnvironmentEngine:
                 )
             if not commands or self._is_final_status(commands[0]):
                 return
-            interval = min(
+            interval = waiting.poll_interval(
+                timeout - remaining,
+                self.POLL_INTERVAL_MIN,
                 self.POLL_INTERVAL,
-                max(
-                    self.POLL_INTERVAL_MIN,
-                    (timeout - remaining) * self.POLL_ELAPSED_SHARE,
-                ),
+                self.POLL_ELAPSED_SHARE,
             )
             time.sleep(min(interval, remaining))
             remaining = deadline - time.monotonic()
