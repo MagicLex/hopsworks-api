@@ -89,12 +89,17 @@ matchMedia("(prefers-color-scheme: dark)").addEventListener("change", paintMode)
 paintMode();
 
 // A value in words, by its format: "number" (grouped), "percent" (a fraction: 0.42 is 42%),
-// "decimal:<n>", "currency:<ISO code>", "date", or none (the value as it is, a number grouped).
+// "decimal:<n>", "currency:<ISO code>", "date", "datetime" (a date with hours and minutes), or
+// none (the value as it is, a number grouped). A value that is no date stays as it is.
 export function format(value, spec = "") {
   if (value === null || value === undefined || value === "") return "";
   const [kind, arg] = String(spec).split(":");
   const n = Number(value);
-  if (kind === "date") return new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(new Date(value));
+  if (kind === "date" || kind === "datetime") {
+    const at = new Date(value);
+    if (Number.isNaN(at.getTime())) return String(value);
+    return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", ...(kind === "datetime" && { timeStyle: "short" }) }).format(at);
+  }
   if (!Number.isFinite(n) || typeof value === "boolean") return String(value);
   if (kind === "percent") return new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 1 }).format(n);
   if (kind === "currency") return new Intl.NumberFormat(undefined, { style: "currency", currency: arg || "USD" }).format(n);
@@ -120,6 +125,48 @@ export function figure(element, value, spec = "") {
   element.replaceChildren(...new Intl.NumberFormat(undefined, options).formatToParts(n).map((p) =>
     unit.has(p.type) ? el("span", "unit", p.value) : document.createTextNode(p.value)));
 }
+
+// Rows into a table body. A column is a key of the row or a function of it, or [that, a format
+// spec]. A number is right-aligned (td.num); a function may return a node (a .badge, a .bar).
+// With no rows the body holds `empty`, a sentence, across the table.
+export function rowsTable(tbody, rows, columns, { empty = "Nothing yet" } = {}) {
+  if (!rows.length) {
+    const cell = el("td");
+    cell.colSpan = columns.length;
+    cell.append(el("p", "empty", empty));
+    const row = el("tr");
+    row.append(cell);
+    tbody.replaceChildren(row);
+    return;
+  }
+  tbody.replaceChildren(...rows.map((item) => {
+    const row = el("tr");
+    for (const column of columns) {
+      const [pick, spec] = Array.isArray(column) ? column : [column];
+      const value = typeof pick === "function" ? pick(item) : item[pick];
+      const numeric = typeof value === "number" || ["number", "percent", "decimal", "currency"].includes(String(spec).split(":")[0]);
+      const cell = el("td", numeric ? "num" : "");
+      cell.append(value instanceof Node ? value : format(value, spec));
+      row.append(cell);
+    }
+    return row;
+  }));
+}
+
+// A value kept in this browser as JSON: store(key, fallback) reads it, store.set(key, value)
+// writes it. The key carries the page's path, since every app behind one Hopsworks proxy shares
+// an origin. With storage off or a value that is no JSON, a read gives the fallback.
+export function store(key, fallback) {
+  try {
+    const kept = localStorage.getItem(`${location.pathname}:${key}`);
+    return kept === null ? fallback : JSON.parse(kept);
+  } catch {
+    return fallback;
+  }
+}
+store.set = (key, value) => {
+  try { localStorage.setItem(`${location.pathname}:${key}`, JSON.stringify(value)); } catch {}
+};
 
 // A page published through Hopsable carries the host's "Made in Hopsable" mark; the page's own
 // mark in its foot then goes, so there is one.

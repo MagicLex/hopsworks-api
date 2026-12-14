@@ -346,6 +346,10 @@ def test_every_skill_and_agent_the_templates_name_is_shipped():
             template
         )
         assert named <= shipped, f"{template} names missing skills: {named - shipped}"
+        # A layer's one runner is run_layer.py: the playbooks name no program the layer lacks.
+        layer = SKILLS / "data" / "hops-analytics" / "references" / "dbt_layer"
+        for script in set(re.findall(r"\b(run_[a-z_]+\.py)\b", text)):
+            assert (layer / script).is_file(), f"{template} names {script}"
 
 
 def test_the_repository_dev_copies_match_the_templates():
@@ -3448,8 +3452,29 @@ def test_the_builder_reads_before_its_first_write_in_one_step_under_the_clip():
     assert "The copy's files are not read before the first write." in flat
     # The helpers the playbook names are the skeleton's own exports.
     page = (APP / "static" / "app.js").read_text()
-    for helper in ("el(tag, className, text)", "format(value, spec", "figure(element, value, spec"):
+    for helper in (
+        "el(tag, className, text)",
+        "format(value, spec",
+        "figure(element, value, spec",
+        "rowsTable(tbody, rows, columns, {",
+        "store(key, fallback)",
+    ):
         assert "export function " + helper in page
+    # Twelve sim apps each hand-wrote a table loop with its empty state, a date with its time and a
+    # localStorage wrapper: the playbook names the skeleton's own, and forbids a second declaration
+    # (a `const store` under the export is a SyntaxError that leaves the page blank).
+    for named in ("`rowsTable(tbody, rows, columns, { empty })`", "`store(key, fallback)`", "`store.set(key, value)`", "`datetime`"):
+        assert named in flat
+    assert "never declare one of these names" in flat
+    # A number is grouped, so a year would read 2,026; an app built before has no such helper.
+    assert "a year or an id goes in as text, `(r) => String(r.year)`" in flat
+    assert "In an app built earlier, look in its `app.js` for a name before calling it." in flat
+    assert "store.set = (key, value) =>" in page
+    assert 'kind === "datetime" && { timeStyle: "short" }' in page
+    # A stored value is under the page's path: apps behind one Hopsworks proxy share an origin.
+    assert page.count("`${location.pathname}:${key}`") == 2
+    look = (APP.parent / "look.md").read_text()
+    assert "`rowsTable(tbody, rows, columns, { empty })` from `app.js`" in look
     assert "export { getJSON, load, postJSON };" in page
     assert "renderMarkdown(element, text)" in flat and "export function renderMarkdown(element, text)" in page
     assert page.splitlines()[0] == 'import { getJSON, load, postJSON } from "./hops.js";'
