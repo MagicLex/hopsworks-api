@@ -28,7 +28,7 @@ hops able system budget <system id> --clear    # removes it
 hops able logout                      # revokes and removes this computer's token
 ```
 
-A system's budget caps its lifetime model and sandbox spend. At the cap the system stops until the budget is raised; the account's credit and other systems are unchanged. Gateway calls the system's own code makes, and turns on the user's own model key, are not counted. `budget` runs on a laptop login only: in a sandbox Hopsable answers 403, for any system.
+A system's budget caps its lifetime model and sandbox spend. At the cap the system stops until the budget is raised; the account's credit and other systems are unchanged. Gateway calls the system's own code makes, and the tokens of turns on the user's own model key, are not counted. `budget` runs on a laptop login only: in a sandbox Hopsable answers 403, for any system.
 
 A fork works on an idle system. Each `fork` invocation sends one new fork id. The new system is named after its source with " (fork)" and shows in `system list` at once.
 
