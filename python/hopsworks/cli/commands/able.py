@@ -380,7 +380,7 @@ def _wait_for_code(listener: _Listener, seconds: float) -> str | None:
 def able_group() -> None:
     """Hopsable systems (fork, share, budget).
 
-    Hopsable's own objects: sign in to Hopsable, list its systems, fork one and set its budget.
+    Hopsable's own objects: sign in to Hopsable, list its systems, fork one, share it and set its budget.
 
     The Hopsable address is the Hopsworks variable hopsable_url, else the env HOPSABLE_URL.
     In a Hopsable sandbox (HOPSABLE_SANDBOX=1) no login is needed.
@@ -474,7 +474,7 @@ def able_logout(ctx: click.Context) -> None:
 
 @able_group.group("system")
 def system_group() -> None:
-    """Hopsable systems: list, fork and budget."""
+    """Hopsable systems: list, fork, share and budget."""
 
 
 @system_group.command("list")
@@ -598,3 +598,89 @@ def system_budget(
         )
         return
     output.info(_budget_line(body))
+
+
+def _shares_lines(body: dict[str, Any]) -> list[dict[str, str]]:
+    shares = body.get("shares")
+    if not isinstance(shares, list):
+        raise click.ClickException("Hopsable answered the shares without a list.")
+    return [
+        {
+            "email": str(s.get("email", "")),
+            "role": str(s.get("role", "")),
+            "since": str(s.get("since", "")),
+        }
+        for s in shares
+        if isinstance(s, dict)
+    ]
+
+
+def _print_shares(body: dict[str, Any]) -> None:
+    rows = _shares_lines(body)
+    if output.JSON_MODE:
+        output.print_json(rows)
+        return
+    if not rows:
+        output.info("Shared with no one.")
+        return
+    output.print_table(
+        ["EMAIL", "ROLE", "SINCE"], [[r["email"], r["role"], r["since"]] for r in rows]
+    )
+
+
+@system_group.command("share")
+@click.argument("system_id")
+@click.argument("email", required=False)
+@click.option(
+    "--role",
+    type=click.Choice(["read", "edit"]),
+    default="read",
+    show_default=True,
+    help="What the member may do. Only read is available.",
+)
+@click.pass_context
+def system_share(
+    ctx: click.Context, system_id: str, email: str | None, role: str
+) -> None:
+    r"""List who reads a Hopsable system, or let a member of its project read it.
+
+    A reader sees the chat with its tool calls, the files and the assets, and
+    cannot send messages, run anything or open the preview. A laptop login
+    only: a sandbox cannot share.
+
+    \f
+    Args:
+        ctx: Click context.
+        system_id: The id of the system.
+        email: The member to share with; none lists the shares.
+        role: read; edit is not available yet.
+    """
+    origin = _origin(ctx)
+    authorization = _credential(ctx, origin)
+    path = f"/api/cli/v1/systems/{urllib.parse.quote(system_id, safe='')}/shares"
+    if email is None:
+        response = _call(origin, "GET", path, authorization)
+    else:
+        response = _call(
+            origin, "POST", path, authorization, {"email": email, "role": role}
+        )
+    _print_shares(_answer(response, 200))
+
+
+@system_group.command("unshare")
+@click.argument("system_id")
+@click.argument("email")
+@click.pass_context
+def system_unshare(ctx: click.Context, system_id: str, email: str) -> None:
+    r"""Stop a member reading a Hopsable system.
+
+    \f
+    Args:
+        ctx: Click context.
+        system_id: The id of the system.
+        email: The member who reads it.
+    """
+    origin = _origin(ctx)
+    authorization = _credential(ctx, origin)
+    path = f"/api/cli/v1/systems/{urllib.parse.quote(system_id, safe='')}/shares?email={urllib.parse.quote(email, safe='')}"
+    _print_shares(_answer(_call(origin, "DELETE", path, authorization), 200))

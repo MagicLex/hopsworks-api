@@ -62,7 +62,7 @@ class Server:
                 self.end_headers()
                 self.wfile.write(data)
 
-            do_GET = do_POST = do_PUT = _serve  # noqa: N815
+            do_GET = do_POST = do_PUT = do_DELETE = _serve  # noqa: N815
 
             def log_message(self, *args):
                 return
@@ -93,6 +93,7 @@ class Hopsable(Server):
     def __init__(self, token="tok-A"):
         self.token = token
         self.budget = None
+        self.shares = []
         self.challenges = {}
         self.iss = None
         super().__init__(self._route)
@@ -153,6 +154,24 @@ class Hopsable(Server):
             if request["method"] == "PUT":
                 self.budget = request["body"]["usd"]
             return 200, {}, {"budget_usd": self.budget, "spent_usd": 3.42}
+        if path.endswith("/shares"):
+            if request["method"] == "POST":
+                body = request["body"]
+                if body["role"] == "edit":
+                    return 400, {}, {"error": "Edit sharing is not available yet."}
+                self.shares = [
+                    {
+                        "email": body["email"],
+                        "role": "read",
+                        "since": "2026-12-14T20:00:00Z",
+                    }
+                ]
+            if request["method"] == "DELETE":
+                email = urllib.parse.parse_qs(
+                    urllib.parse.urlsplit(request["path"]).query
+                )["email"][0]
+                self.shares = [s for s in self.shares if s["email"] != email]
+            return 200, {}, {"shares": self.shares}
         if path == "/api/cli/v1/logout":
             return 200, {}, {}
         return 404, {}, {"error": "Not found."}
@@ -791,3 +810,45 @@ def test_token_file_mode_is_600_even_over_a_wider_file():
 
 
 # endregion
+
+
+def test_share_lists_grants_and_unshares(hopsable, env):
+    store(hopsable.origin, "tok-A")
+    env.setenv("HOPSABLE_URL", hopsable.origin)
+
+    empty = hops("able", "system", "share", "sys-1")
+    assert empty.exit_code == 0, empty.output
+    assert "Shared with no one." in empty.output
+
+    granted = hops("able", "system", "share", "sys-1", "ana@example.com")
+    assert granted.exit_code == 0, granted.output
+    assert "ana@example.com" in granted.output
+    as_json = hops("able", "system", "share", "sys-1", "--json")
+    assert json.loads(as_json.stdout) == [
+        {"email": "ana@example.com", "role": "read", "since": "2026-12-14T20:00:00Z"}
+    ]
+
+    gone = hops("able", "system", "unshare", "sys-1", "ana@example.com")
+    assert gone.exit_code == 0, gone.output
+    assert "Shared with no one." in gone.output
+
+    calls = hopsable.calls("/api/cli/v1/systems/sys-1/shares")
+    assert [(c["method"], c["body"]) for c in calls] == [
+        ("GET", None),
+        ("POST", {"email": "ana@example.com", "role": "read"}),
+        ("GET", None),
+        ("DELETE", None),
+    ]
+
+
+def test_share_edit_prints_hopsable_refusal(hopsable, env):
+    store(hopsable.origin, "tok-A")
+    env.setenv("HOPSABLE_URL", hopsable.origin)
+
+    result = hops(
+        "able", "system", "share", "sys-1", "ana@example.com", "--role", "edit"
+    )
+
+    assert result.exit_code == 1
+    assert "Edit sharing is not available yet." in result.output
+    assert hopsable.shares == []

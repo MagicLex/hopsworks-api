@@ -1,6 +1,6 @@
 ---
 name: hops-able
-description: Use when listing, forking or setting the spend budget of Hopsable systems from the hops CLI, or signing the CLI in to Hopsable. Input a Hopsable system id; output the user's systems, a new forked system or a system's spend and budget.
+description: Use when listing, forking, sharing or setting the spend budget of Hopsable systems from the hops CLI, or signing the CLI in to Hopsable. Input a Hopsable system id; output the user's systems, a new forked system, who reads a system, or a system's spend and budget.
 ---
 
 # hops able: Hopsable systems
@@ -25,10 +25,15 @@ hops able system fork <system id>     # prints: Forked <id> into <new id>.
 hops able system budget <system id>   # prints: Spent $3.42 of $10. (or "of no budget")
 hops able system budget <system id> --usd 10   # sets the budget, whole USD from 1 to 1,000,000
 hops able system budget <system id> --clear    # removes it
+hops able system share <system id>    # EMAIL, ROLE, SINCE of each reader
+hops able system share <system id> <email>     # lets that member of the project read it
+hops able system unshare <system id> <email>   # stops that member reading it
 hops able logout                      # revokes and removes this computer's token
 ```
 
 A system's budget caps its lifetime model and sandbox spend. At the cap the system stops until the budget is raised; the account's credit and other systems are unchanged. Gateway calls the system's own code makes, and the tokens of turns on the user's own model key, are not counted. `budget` runs on a laptop login only: in a sandbox Hopsable answers 403, for any system.
+
+A share lets a member of the system's project, who has a Hopsable account, read it: the chat with its tool calls, the files and the assets. A reader cannot send messages, run anything or open the preview. A file that may hold a secret is listed as hidden, and a secret the owner saved in Hopsworks shows as `[token hidden]`. The share holds only while the reader is a member of the project. Hopsable scrubs the system's stored history before the first read, and refuses the share while the agent works (409). `--role edit` answers "Edit sharing is not available yet." `share` and `unshare` run on a laptop login only: in a sandbox Hopsable answers 403.
 
 A fork works on an idle system. Each `fork` invocation sends one new fork id. The new system is named after its source with " (fork)" and shows in `system list` at once.
 
