@@ -19,6 +19,7 @@ import hsfs.feature_store
 import humps
 from hopsworks_common import client, util
 from hopsworks_common.client import session_cache
+from hopsworks_common.client.exceptions import FeatureStoreException
 
 
 _COUNTS = {
@@ -59,6 +60,44 @@ class FeatureStoreApi:
                         if humps.decamelize(k) not in _COUNTS
                     },
                 )
+        return hsfs.feature_store.FeatureStore.from_response_json(store_json)
+
+    def _get_own(self) -> hsfs.feature_store.FeatureStore:
+        """Get the current project's own feature store.
+
+        The backend names the store; it is not always `<project name>_featurestore`,
+        since a project's display name can differ from the name its storage is created under.
+
+        Returns:
+            the featurestore metadata
+        """
+        _client = client._get_instance()
+        project_id = int(_client._project_id)
+        # The session cache is bound to the project id, so this key names one store.
+        store_json = session_cache.get("feature_store:own")
+        if store_json is None:
+            path_params = ["project", _client._project_id, "featurestores"]
+            store_json = next(
+                (
+                    fs
+                    for fs in _client._send_request("GET", path_params)
+                    if fs.get("projectId") == project_id
+                ),
+                None,
+            )
+            if store_json is None:
+                raise FeatureStoreException(
+                    f"The backend lists no feature store of project {project_id}."
+                )
+            # Counts change with every write; the cached store has none rather than old ones.
+            session_cache.put(
+                "feature_store:own",
+                {
+                    k: v
+                    for k, v in store_json.items()
+                    if humps.decamelize(k) not in _COUNTS
+                },
+            )
         return hsfs.feature_store.FeatureStore.from_response_json(store_json)
 
     def _get_all(self) -> list[hsfs.feature_store.FeatureStore]:
