@@ -36,6 +36,8 @@ hops project use <name>    # Switch active project
 
 Inside a Hopsworks terminal pod, authentication is automatic via JWT.
 
+Python meant to run outside the sandbox, such as a laptop script, uses the `hopsworks` package from PyPI, whose `get_feature_store()` with no name looks for `<display name>_featurestore`. Such code names the store: `project.get_feature_store(os.environ.get("HOPSWORKS_FEATURE_STORE", "<backing name>_featurestore"))`, with the name `hops project info` shows.
+
 ## Projects
 
 ```bash
