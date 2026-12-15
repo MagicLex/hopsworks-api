@@ -1,0 +1,7 @@
+
+FG_@@FN@@ = fs.get_feature_group(@@FG@@, version=@@VERSION@@)
+
+
+def aggregate_@@FN@@(**query):
+    return query_rows(load_rows(FG_@@FN@@, @@TABLE@@, @@INGEST@@), **query)
+@@LOOKUP@@

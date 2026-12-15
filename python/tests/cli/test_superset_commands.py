@@ -193,29 +193,33 @@ def test_dashboard_create_sends_title_slug_and_published(api):
         (
             ["dataset", "create", "--database-id", "1", "--table-name", "t"],
             "create_dataset",
-            "Create dataset failed: denied",
+            "Could not create Superset dataset 't': denied",
         ),
         (
             ["chart", "create", "--name", "c", "--viz-type", "bar"]
             + ["--datasource-id", "3", "--params", "{}"],
             "create_chart",
-            "Create chart failed: denied",
+            "Could not create Superset chart 'c': denied",
         ),
         (
             ["dashboard", "create", "KPIs"],
             "create_dashboard",
-            "Create dashboard failed: denied",
+            "Could not create Superset dashboard 'KPIs': denied",
         ),
         (
             ["dataset", "delete", "1", "--yes"],
             "delete_dataset",
-            "Delete failed: denied",
+            "Could not delete Superset dataset 1: denied",
         ),
-        (["chart", "delete", "1", "--yes"], "delete_chart", "Delete failed: denied"),
+        (
+            ["chart", "delete", "1", "--yes"],
+            "delete_chart",
+            "Could not delete Superset chart 1: denied",
+        ),
         (
             ["dashboard", "delete", "1", "--yes"],
             "delete_dashboard",
-            "Delete failed: denied",
+            "Could not delete Superset dashboard 1: denied",
         ),
     ],
 )
@@ -238,12 +242,12 @@ def test_write_failures_are_reported(api, args, method, message):
     ("args", "stdin", "deleted"),
     [
         (["--yes"], None, True),
-        (["--json"], None, True),
+        (["--json", "--yes"], None, True),
         ([], "y\n", True),
         ([], "n\n", False),
     ],
 )
-def test_delete_asks_unless_yes_or_json(api, group, method, args, stdin, deleted):
+def test_delete_asks_unless_yes_or_json(api, tty, group, method, args, stdin, deleted):
     result = CliRunner().invoke(
         cli, ["superset", group, "delete", "8", *args], input=stdin
     )
@@ -253,12 +257,28 @@ def test_delete_asks_unless_yes_or_json(api, group, method, args, stdin, deleted
         getattr(api, method).assert_called_once_with(8)
 
 
-def test_commands_refuse_to_run_outside_the_cluster(api):
-    with mock.patch("hopsworks_common.client._is_external", return_value=True):
+def test_commands_run_outside_the_cluster_through_the_hopsworks_url(mock_project):
+    client_mock = mock.Mock()
+    client_mock._base_url = "https://hopsworks.example:443"
+    client_mock._verify = True
+    client_mock._send_request.return_value = {"accessToken": "sess-tok"}
+    with (
+        mock.patch("hopsworks_common.client._is_external", return_value=True),
+        mock.patch("hopsworks_common.client._get_instance", return_value=client_mock),
+        mock.patch("hopsworks_common.core.superset_api.VariableApi"),
+    ):
+        api = SupersetApi(project=mock_project)
+        response = mock.Mock(status_code=200, content=b"{}")
+        response.json.return_value = {"result": [{"id": 1, "table_name": "sales_1"}]}
+        api._http.request = mock.Mock(return_value=response)
+        mock_project.get_superset_api.return_value = api
         result = CliRunner().invoke(cli, ["superset", "dataset", "list"])
-    assert result.exit_code == 1
-    assert "reachable only inside the cluster" in result.output
-    api.list_datasets.assert_not_called()
+    assert result.exit_code == 0, result.output
+    assert "sales_1" in result.output
+    method, url = api._http.request.call_args.args
+    assert method == "GET"
+    assert url.startswith("https://hopsworks.example:443/hopsworks-api/superset/")
+    assert url.endswith("/api/v1/dataset/")
 
 
 def test_generate_json_prints_the_result_with_the_link(api):

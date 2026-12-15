@@ -15,7 +15,7 @@ Basic shell commands and `hops` may locate the table and check that `duckdb` is 
 ## Find the table
 
 1. `hops datasource list` shows Confluence data sources (type `CONFLUENCE`); `hops datasource sync-jobs <data source>` shows the feature group each sync job fills.
-2. The table is `/hopsfs/featurestore/<project>_featurestore.db/<feature group>_1`, with the project name in lower case.
+2. The table is `/hopsfs/featurestore/<backing name>_featurestore.db/<feature group>_1`, with the backing name in lower case.
    Ask for the data source or feature group if it cannot be found; never invent a path.
 3. Check `duckdb --version` (2.0) and that the directory holds `_delta_log/`.
 
@@ -24,7 +24,7 @@ It needs no network.
 `T` stands for the table path:
 
 ```bash
-T=/hopsfs/featurestore/<project>_featurestore.db/<feature group>_1
+T=/hopsfs/featurestore/<backing name>_featurestore.db/<feature group>_1
 ```
 
 ## Columns
@@ -43,7 +43,7 @@ T=/hopsfs/featurestore/<project>_featurestore.db/<feature group>_1
 | `web_url` | Link to the page in Confluence; cite it |
 | `body` | The page as Markdown, large |
 | `body_storage` | The page in Confluence's storage format (XHTML with `ac:` macros), larger; only for tables or macros the Markdown lost |
-| `attachments` | Full paths, `/Projects/<project>/<path>/<page_id>/<attachment_id>/<version>/<file>` |
+| `attachments` | Full paths, `/Projects/<backing name>/<path>/<page_id>/<attachment_id>/<version>/<file>` |
 | `attachments_skipped` | Attachments over 512 MiB, not copied |
 
 ## Search workflow

@@ -7,7 +7,6 @@ import os
 from unittest import mock
 
 import pytest
-from hopsworks.cli.commands import datasource as ds
 from hopsworks_common.core.dataset_api import DatasetApi
 from hsfs.storage_connector import SqlConnector
 
@@ -68,9 +67,9 @@ def _set(command, *extra):
 
 def test_an_unknown_data_source_is_reported(fs):
     fs.get_data_source.side_effect = RuntimeError("404")
-    result = _run("show", "nope")
+    result = _run("info", "nope")
     assert result.exit_code == 1
-    assert "Data source 'nope' not found: 404" in result.output
+    assert "Could not find data source 'nope': 404" in result.output
 
 
 def test_a_data_source_without_member_credentials_is_refused(connector):
@@ -80,8 +79,7 @@ def test_a_data_source_without_member_credentials_is_refused(connector):
     assert "does not take member credentials" in result.output
 
 
-def test_a_missing_password_is_prompted_for_on_a_terminal(connector, monkeypatch):
-    monkeypatch.setattr(ds, "_interactive", lambda: True)
+def test_a_missing_password_is_prompted_for_on_a_terminal(connector, tty):
     result = _run("set", "oracle-sales", "--user", "SCOTT", input="tiger\n")
     assert result.exit_code == 0, result.output
     assert connector.set_credentials.call_args.kwargs["password"] == "tiger"
@@ -126,7 +124,7 @@ def test_a_failed_wallet_upload_saves_nothing(connector, datasets, users, wallet
     datasets.upload.side_effect = RuntimeError("quota")
     result = _set("set", "--wallet", str(wallet))
     assert result.exit_code == 1
-    assert "Wallet upload failed: quota" in result.output
+    assert "Could not upload the wallet: quota" in result.output
     connector.set_credentials.assert_not_called()
 
 
@@ -142,7 +140,10 @@ def test_a_wallet_that_cannot_be_removed_is_named(connector, datasets, users, wa
 @pytest.mark.parametrize(
     ("verdict", "message"),
     [
-        (RuntimeError("timeout"), "Validation failed: timeout"),
+        (
+            RuntimeError("timeout"),
+            "Could not validate credentials for data source 'oracle-sales': timeout",
+        ),
         (
             {"valid": False, "errorCode": "ORA-01017", "message": "logon denied"},
             "rejected the credentials (ORA-01017): logon denied",
@@ -181,9 +182,9 @@ def test_show_json_prints_the_binding(connector):
     assert json.loads(result.stdout) == _BINDING
 
 
-@pytest.mark.parametrize("flag", ["--yes", "--json"])
-def test_delete_without_asking(connector, flag):
-    result = _run("delete", "oracle-sales", flag)
+@pytest.mark.parametrize("flags", [["--yes"], ["--json", "--yes"]])
+def test_delete_without_asking(connector, flags):
+    result = _run("delete", "oracle-sales", *flags)
     assert result.exit_code == 0, result.output
     connector.delete_credentials.assert_called_once_with()
 

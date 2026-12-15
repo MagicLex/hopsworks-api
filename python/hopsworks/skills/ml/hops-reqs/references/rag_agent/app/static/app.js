@@ -88,7 +88,7 @@ const state = { userId: null, threadId: null, busy: false };
 function showSources(sources) {
   const list = $("#sources");
   if (sources === null) {
-    list.replaceChildren(el("li", "muted", "The passages an answer drew on appear here."));
+    list.replaceChildren(el("li", "muted", "No answer yet."));
     return;
   }
   if (!sources.length) {
@@ -118,7 +118,7 @@ function showSources(sources) {
 function showEvents(events) {
   const body = $("#events tbody");
   if (events === null) {
-    const cell = el("td", "muted", "The customer's events the agent read appear here.");
+    const cell = el("td", "muted", "No question asked yet.");
     cell.colSpan = 3;
     const tr = el("tr");
     tr.append(cell);

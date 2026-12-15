@@ -93,7 +93,7 @@ LOOKUPS = [
     ["labels", "nope"],
     ["sync-jobs", "nope"],
     ["files-jobs", "nope"],
-    ["credentials", "show", "nope"],
+    ["credentials", "info", "nope"],
 ]
 
 
@@ -112,7 +112,7 @@ def test_a_failed_lookup_names_the_data_source(fs, send, args):
     fs.get_data_source.side_effect = RuntimeError("no such connector")
     result = invoke("datasource", *args)
     assert result.exit_code == 1
-    assert "Data source 'nope' not found: no such connector" in result.output
+    assert "Could not find data source 'nope': no such connector" in result.output
     send.assert_not_called()
 
 
@@ -136,19 +136,25 @@ def test_info_json_of_a_connector_without_to_dict_shows_its_basic_fields(fs):
 @pytest.fixture
 def stored(monkeypatch):
     """The backend's connector of the name, as it sends it; a test sets its return value or side effect."""
-    get = mock.Mock(return_value={"name": "s3_src", "storageConnectorType": "S3"})
+    get = mock.Mock(
+        return_value={"id": 3, "name": "s3_src", "storageConnectorType": "S3"}
+    )
     monkeypatch.setattr(storage_connector_api.StorageConnectorApi, "_get_response", get)
+    # No feature group is made from it.
+    monkeypatch.setattr(ds, "_groups_on", lambda *args: [])
     return get
 
 
 @pytest.mark.parametrize(
-    ("args", "stdin"), [(["--yes"], None), ([], "y\n"), (["--json"], None)]
+    ("args", "stdin"), [(["--yes"], None), ([], "y\n"), (["--json", "--yes"], None)]
 )
-def test_delete_sends_the_delete_request(fs, send, stored, args, stdin):
+def test_delete_sends_the_delete_request(fs, send, stored, tty, args, stdin):
     result = invoke("datasource", "delete", "s3_src", *args, input=stdin)
     assert result.exit_code == 0, result.output
     send.assert_called_once_with(
-        "DELETE", ["featurestores", 67, "storageconnectors", "s3_src"]
+        "DELETE",
+        ["featurestores", 67, "storageconnectors", "s3_src"],
+        query_params={"expectedId": 3},
     )
 
 
@@ -159,7 +165,7 @@ def test_delete_looks_the_source_up_without_its_credentials(fs, send, stored):
     stored.assert_called_once_with(67, "s3_src", temporary_credentials=False)
 
 
-def test_delete_declined_sends_nothing(fs, send, stored):
+def test_delete_declined_sends_nothing(fs, send, stored, tty):
     result = invoke("datasource", "delete", "s3_src", input="n\n")
     assert result.exit_code == 1
     send.assert_not_called()
@@ -169,7 +175,7 @@ def test_delete_reports_a_failed_request(fs, send, stored):
     send.side_effect = RuntimeError("in use")
     result = invoke("datasource", "delete", "s3_src", "--yes")
     assert result.exit_code == 1
-    assert "Delete failed: in use" in result.output
+    assert "Could not delete data source 's3_src': in use" in result.output
 
 
 def test_delete_of_an_unknown_name_sends_nothing(fs, send, stored):
@@ -184,11 +190,17 @@ def test_delete_of_an_unknown_name_sends_nothing(fs, send, stored):
 def test_delete_of_a_connector_type_this_client_cannot_read_goes_ahead(
     fs, send, stored
 ):
-    stored.return_value = {"name": "newconn", "storageConnectorType": "NEW_TYPE"}
+    stored.return_value = {
+        "id": 4,
+        "name": "newconn",
+        "storageConnectorType": "NEW_TYPE",
+    }
     result = invoke("datasource", "delete", "newconn", "--yes")
     assert result.exit_code == 0, result.output
     send.assert_called_once_with(
-        "DELETE", ["featurestores", 67, "storageconnectors", "newconn"]
+        "DELETE",
+        ["featurestores", 67, "storageconnectors", "newconn"],
+        query_params={"expectedId": 4},
     )
 
 
@@ -252,7 +264,7 @@ def test_tables_without_a_database_show_a_dash(data_source):
     data_source.get_tables.return_value = [DataSource(table="users")]
     result = invoke("datasource", "tables", "sf")
     assert result.exit_code == 0, result.output
-    assert result.output.splitlines()[2].split() == ["users", "-"]
+    assert result.output.splitlines()[2].split() == ["users", "-", "-"]
 
 
 def _listed(data_source, *tables):
@@ -307,7 +319,7 @@ def test_preview_reads_the_named_table(data_source):
             {"name": "id", "type": "bigint"},
             {"name": "city", "type": "string"},
         ],
-        "rows": [{"id": "1", "city": "Oslo"}, {"id": "2", "city": ""}],
+        "preview": [{"id": "1", "city": "Oslo"}, {"id": "2", "city": ""}],
     }
 
 
@@ -334,7 +346,7 @@ def test_preview_json_rows_use_the_feature_names(data_source):
     assert result.exit_code == 0, result.output
     shown = json.loads(result.stdout)
     assert [f["name"] for f in shown["features"]] == ["customer_id", "order_date"]
-    assert shown["rows"] == [{"customer_id": "7", "order_date": "2024-01-02"}]
+    assert shown["preview"] == [{"customer_id": "7", "order_date": "2024-01-02"}]
 
 
 def test_preview_shows_the_rows_as_a_table(data_source):
@@ -413,7 +425,7 @@ def test_preview_of_an_empty_reply_has_no_rows(data_source):
     _listed(data_source, ("users", None))
     result = invoke("--json", "datasource", "preview", "sf", "users")
     assert result.exit_code == 0, result.output
-    assert json.loads(result.stdout) == {"features": [], "rows": []}
+    assert json.loads(result.stdout) == {"features": [], "preview": []}
 
 
 @pytest.mark.parametrize(
@@ -470,7 +482,7 @@ def test_preview_reads_the_table_of_the_named_schema(data_source):
         "--json", "datasource", "preview", "sf", "orders", "--schema", "archive"
     )
     assert result.exit_code == 0, result.output
-    assert json.loads(result.stdout)["rows"] == [{"v": "archive"}]
+    assert json.loads(result.stdout)["preview"] == [{"v": "archive"}]
 
 
 @pytest.fixture
@@ -531,7 +543,7 @@ def test_qualified_bigquery_table_overrides_the_saved_selection(
     reply = json.loads(result.stdout)
     endpoints = [call.args[1][-1] for call in bigquery_orders.call_args_list]
     if command == "preview":
-        assert reply["rows"] == [{"source": "billing.archive.orders"}]
+        assert reply["preview"] == [{"source": "billing.archive.orders"}]
         assert endpoints == ["data"]
     else:
         assert reply["suggestedDescription"] == "billing.archive.orders"
@@ -612,7 +624,7 @@ def test_preview_and_infer_metadata_read_the_file_at_the_path_given(data_source)
     north, south = _files(data_source, "north/orders.csv", "south/orders.csv")
     result = invoke("--json", "datasource", "preview", "s3", "south/orders.csv")
     assert result.exit_code == 0, result.output
-    assert json.loads(result.stdout)["rows"] == [{"v": "south/orders.csv"}]
+    assert json.loads(result.stdout)["preview"] == [{"v": "south/orders.csv"}]
     invoke("datasource", "infer-metadata", "s3", "south/orders.csv")
     # The SDK takes the rows the backend nests, each with a cell per feature.
     preview = south.infer_metadata.call_args.kwargs["preview_data"]
@@ -733,7 +745,7 @@ def test_preview_table_shows_no_cell_it_cannot_place_under_its_column(data_sourc
     ("failing", "message"),
     [
         ("get_tables", "Could not list tables: denied"),
-        ("get_data", "Preview failed: denied"),
+        ("get_data", "Could not preview data source 'sf': denied"),
     ],
 )
 def test_preview_reports_failures(data_source, failing, message):
@@ -776,7 +788,7 @@ def test_infer_metadata_reports_a_failed_inference(data_source):
     data_source.get_tables.return_value = [_table_with(error=RuntimeError("llm down"))]
     result = invoke("datasource", "infer-metadata", "sf", "users")
     assert result.exit_code == 1
-    assert "Infer metadata failed: llm down" in result.output
+    assert "Could not infer metadata of table 'users': llm down" in result.output
 
 
 def test_infer_metadata_json_prints_the_suggestion(data_source):
@@ -950,7 +962,7 @@ def test_sync_jobs_lists_the_jobs_as_json(data_source):
 @pytest.mark.parametrize(
     ("found", "message"),
     [
-        (RuntimeError("gone"), "Data source 's' not found: gone"),
+        (RuntimeError("gone"), "Could not find data source 's': gone"),
         (None, "Data source 's' not found."),
     ],
 )
@@ -1079,7 +1091,7 @@ def test_a_click_error_inside_an_sdk_call_is_shown_as_it_is(sharepoint):
 
 
 @pytest.mark.parametrize(("stdin", "reset"), [("y\n", True), ("n\n", False)])
-def test_reset_script_asks_first(sharepoint, stdin, reset):
+def test_reset_script_asks_first(sharepoint, tty, stdin, reset):
     result = invoke("datasource", "sharepoint", "reset-script", "n", input=stdin)
     assert "Overwrite the sync script, discarding its edits?" in result.output
     assert sharepoint.reset_script.called is reset
@@ -1093,7 +1105,7 @@ def test_create_reports_a_failed_request(fs, send):
     send.side_effect = RuntimeError("name taken")
     result = invoke("datasource", "create", "s3", "src", "--bucket", "b")
     assert result.exit_code == 1
-    assert "Create failed: name taken" in result.output
+    assert "Could not create data source 'src': name taken" in result.output
 
 
 def test_create_posts_the_body(fs, send):
@@ -1109,9 +1121,17 @@ def test_create_posts_the_body(fs, send):
 @pytest.mark.parametrize(
     ("response", "exit_code", "message"),
     [
-        (RuntimeError("unreachable"), 1, "Connection test failed: unreachable"),
-        ("not a dict", 1, "Connection test failed: no output"),
-        ({"statusCode": 200}, 0, "Connection to src works\n"),
+        (
+            RuntimeError("unreachable"),
+            1,
+            "Could not connect to data source 'src': unreachable",
+        ),
+        ("not a dict", 1, "Could not connect to data source 'src': no output"),
+        (
+            {"statusCode": 200},
+            0,
+            "Connection to src works. Nothing was created: run the same command without --test to create it.\n",
+        ),
     ],
 )
 def test_test_connection_outcomes(fs, send, response, exit_code, message):
@@ -1262,7 +1282,7 @@ def test_snowflake_creation_failure_hides_the_key_pair(fs, send, monkeypatch, fl
     )
     result = invoke(*flags, *SNOWFLAKE_CREATE)
     assert result.exit_code == 1
-    assert "Snowflake connector creation failed" in result.output
+    assert "Could not create the Snowflake connector" in result.output
     assert "sensitive" not in result.stdout
     assert "sensitive" not in result.stderr
 
@@ -1314,7 +1334,10 @@ def test_a_failed_key_upload_removes_what_it_created(mock_project, fs, send, tmp
         "abc",
     )
     assert result.exit_code == 1
-    assert "Key upload failed: quota" in result.output
+    assert (
+        "Could not upload the key file 'Resources/datasources/gd/sa.json': quota"
+        in result.output
+    )
     datasets.remove.assert_called_once_with("Resources/datasources/gd")
     assert (
         "Could not remove the uploaded Resources/datasources/gd: busy" in result.output
@@ -1323,16 +1346,49 @@ def test_a_failed_key_upload_removes_what_it_created(mock_project, fs, send, tmp
 
 
 def test_preview_uses_the_connectors_saved_selection(data_source):
-    preview = mock.Mock()
-    preview.to_dict.return_value = PREVIEW
-    data_source.get_data.return_value = preview
+    # As the feature store returns a data source: the saved selection stays on its connector.
+    data_source.table = data_source.query = data_source.path = None
+    data_source.get_data.return_value = DataSourceData.from_response_json(PREVIEW)
     result = invoke("--json", "datasource", "preview", "sf")
     assert result.exit_code == 0, result.output
-    assert json.loads(result.stdout) == PREVIEW
-    assert str(preview) in invoke("datasource", "preview", "sf").stdout
+    assert json.loads(result.stdout) == {
+        "features": PREVIEW["features"],
+        "preview": [{"id": "1", "city": "Oslo"}, {"id": "2", "city": ""}],
+    }
+    assert "Oslo" in invoke("datasource", "preview", "sf").stdout
     data_source.get_tables.assert_not_called()
 
     data_source.get_data.side_effect = ValueError("no table configured")
     result = invoke("datasource", "preview", "sf")
     assert result.exit_code == 1
     assert "no table configured" in result.output
+
+
+@pytest.mark.parametrize("kind", ["REST", "CRM", "GOOGLE_SHEETS"])
+def test_preview_without_a_table_is_refused_where_the_sdk_needs_one(data_source, kind):
+    data_source.storage_connector.type = kind
+    data_source.table = data_source.query = data_source.path = None
+    result = invoke("datasource", "preview", "src")
+    assert result.exit_code == 2
+    assert (
+        "Connector 'src' needs a table to preview: pass --table (and --database where the type "
+        "needs it). List them with `hops datasource tables src`."
+    ) in result.output
+    data_source.get_data.assert_not_called()
+
+
+def test_a_failed_preview_without_a_table_says_how_to_name_one(data_source):
+    data_source.table = data_source.query = data_source.path = None
+    data_source.get_data.side_effect = RuntimeError("no table configured")
+    message = (
+        "Could not preview data source 'sf': no table configured. To preview one table, "
+        "pass --table (and --database where the type needs it). "
+        "List them with `hops datasource tables sf`."
+    )
+    result = invoke("datasource", "preview", "sf")
+    assert result.exit_code == 1
+    assert message in result.output
+
+    result = invoke("--json", "datasource", "preview", "sf")
+    assert result.exit_code == 1
+    assert json.loads(result.stdout) == {"error": message, "cause": None}

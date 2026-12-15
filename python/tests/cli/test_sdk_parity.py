@@ -60,6 +60,7 @@ def test_flight_map_timestamps_survive_feature_view_parquet_export(
     flight = Mock()
     flight._get_flight_info.return_value.endpoints = [SimpleNamespace(ticket=b"test")]
     flight._connection.do_get.return_value = table.to_reader()
+    flight._connection_for_read.return_value = flight._connection
 
     def batch(**kwargs):
         return arrow_flight_client.ArrowFlightClient._get_dataset(

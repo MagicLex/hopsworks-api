@@ -30,6 +30,7 @@ from hopsworks.cli.factory_spec import repo_record, repository_problems
 
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from typing import Protocol
 
     class _OwnershipCheck(Protocol):
@@ -664,9 +665,11 @@ def _launch(target: Path, launch: bool, request: str | None = None) -> None:
         )
     command = agents.argv(agent, request)
     if not launch or not shutil.which(command[0]):
-        click.echo(
-            f"\nBuild it with:  cd {shlex.quote(str(target))} && hops factory launch -- {shlex.quote(request)}"
-        )
+        build = f"cd {shlex.quote(str(target))} && hops factory launch -- {shlex.quote(request)}"
+        if output.JSON_MODE:
+            output.print_json({"path": str(target), "build": build})
+        else:
+            click.echo(f"\nBuild it with:  {build}")
         return
     agents.start(target, agent, request, lease=True, here=bool(meta.get(agents.HERE)))
     meta[agents.HANDED] = True
@@ -1194,6 +1197,7 @@ def delete_assets(
     job_names: list[str],
     tables: list[tuple[str, int | None]],
     check: _OwnershipCheck | None = None,
+    confirm: Callable[[list[str]], None] | None = None,
     *,
     whole_layer: bool = False,
 ) -> None:
@@ -1211,6 +1215,8 @@ def delete_assets(
         tables: Feature group names and versions.
             An omitted version must resolve uniquely.
         check: Checks service and job names, and feature group names, versions and descriptions, before deletion.
+        confirm: Called with what is left to delete, after every check and before anything
+            is deleted; raises to stop. Not called when nothing is left.
         whole_layer: Delete the entire layer, including its recorded services and owned tables shared between its marts.
     """
     project = session.get_project(ctx)
@@ -1260,15 +1266,28 @@ def delete_assets(
                 version=int(fg.version),
                 description=getattr(fg, "description", None),
             )
-    if services:
-        _delete_semantic_outputs(project, services)
+    jobs = []
     for job_name in job_names:
         job = project.get_job_api().get_job(job_name)
         if job is None:
             output.info(f"job {job_name}: gone")
         else:
-            job.delete()
-            output.success(f"✓ Deleted job {job_name}")
+            jobs.append((job_name, job))
+    if not services and not jobs and not found:
+        return
+    if confirm is not None:
+        confirm(
+            [
+                *(f"{service_kind} {name}" for service_kind, name in services),
+                *(f"job {job_name}" for job_name, _ in jobs),
+                *(f"feature group {fg.name} v{fg.version}" for fg in found),
+            ]
+        )
+    if services:
+        _delete_semantic_outputs(project, services)
+    for job_name, job in jobs:
+        job.delete()
+        output.success(f"✓ Deleted job {job_name}")
     for fg in found:
         fg.delete()
         output.success(f"✓ Deleted feature group {fg.name} v{fg.version}")

@@ -92,13 +92,13 @@ def test_list_names_the_kind_and_counts_systems(monkeypatch, logged_in):
 
 
 def test_get_prints_the_definition_as_written(logged_in, stored):
-    result = CliRunner().invoke(cli, ["factory", "get", "my-batch"])
+    result = CliRunner().invoke(cli, ["factory", "info", "my-batch"])
     assert result.exit_code == 0, result.output
     assert result.output == DEFINITION
 
 
 def test_get_as_json_carries_the_version(logged_in, stored):
-    result = CliRunner().invoke(cli, ["--json", "factory", "get", "my-batch"])
+    result = CliRunner().invoke(cli, ["--json", "factory", "info", "my-batch"])
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout)["version"] == 3
 
@@ -150,7 +150,7 @@ def test_import_with_update_saves_a_new_version_without_review(
 
 
 def test_the_review_of_a_built_in_clone_names_its_build(
-    tmp_path, monkeypatch, logged_in
+    tmp_path, monkeypatch, logged_in, tty
 ):
     monkeypatch.setattr(
         factory_api,
@@ -196,7 +196,7 @@ def test_enable_and_disable_set_the_flag(monkeypatch, logged_in, command, enable
 
 
 @pytest.mark.parametrize(("typed", "deleted"), [("y\n", True), ("n\n", False)])
-def test_delete_asks_first(monkeypatch, logged_in, typed, deleted):
+def test_delete_asks_first(monkeypatch, logged_in, typed, deleted, tty):
     delete = mock.Mock()
     monkeypatch.setattr(factory_api, "_delete", delete)
     result = CliRunner().invoke(cli, ["factory", "delete", "my-batch"], input=typed)

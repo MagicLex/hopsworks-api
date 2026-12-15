@@ -172,8 +172,8 @@ def test_answers_are_checked_as_the_form_checks_them():
         "What should it answer? is required.",
         "Cadence must be one of daily, weekly.",
         "Weeks is out of range.",
-        "Tables 1: Table is required.",
-        "Tables 1: Refresh must be one of daily, weekly.",
+        "Tables 1: Table (`table`) is required.",
+        "Tables 1: Refresh (`cadence`) must be one of daily, weekly.",
     ]
 
 
@@ -212,6 +212,19 @@ def test_a_new_repository_needs_no_url_and_an_existing_one_a_clean_url():
         ("yes", "must say whether"),
     ):
         assert problem in factory_spec.repository_problems(answer, "Repo")[0]
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {"url": "local"},
+        {"create": False, "url": "local"},
+        {"create": True, "url": " Local "},
+    ],
+)
+def test_a_local_url_keeps_code_in_hopsworks(answer):
+    assert factory_spec.repository_problems(answer, "Repo") == []
+    assert factory_spec.repo_record(answer) == {"url": "local", "provider": "local"}
 
 
 def test_code_kept_in_hopsworks_needs_no_url_and_creates_no_repository():
@@ -694,7 +707,9 @@ def test_validate_runs_without_a_cluster(tmp_path):
     assert refused.exit_code != 0 and "kind must be Factory" in refused.output
 
 
-def test_import_reviews_the_instructions_then_creates(tmp_path, monkeypatch, logged_in):
+def test_import_reviews_the_instructions_then_creates(
+    tmp_path, monkeypatch, logged_in, tty
+):
     path = tmp_path / "review.yaml"
     path.write_text(REVIEW)
     created = []
@@ -779,7 +794,7 @@ def _recording(monkeypatch, tmp_path):
 
 
 def test_run_asks_each_question_then_resumes_from_system_yaml(
-    tmp_path, monkeypatch, logged_in
+    tmp_path, monkeypatch, logged_in, tty
 ):
     registered, launched = _recording(monkeypatch, tmp_path)
     typed = [
@@ -820,7 +835,7 @@ def test_run_asks_each_question_then_resumes_from_system_yaml(
     assert refused.exit_code != 0
     assert "hops factory run churn-review q3-review" in refused.output
     unknown = CliRunner().invoke(cli, ["factory", "run", "churn-review", "nope"])
-    assert unknown.exit_code != 0 and "no system 'nope'" in unknown.output
+    assert unknown.exit_code != 0 and "No system 'nope'" in unknown.output
     preset = CliRunner().invoke(
         cli, ["factory", "run", "churn-review", "--preset", "q4"]
     )
@@ -888,7 +903,7 @@ build:
 
 
 def test_run_leaves_a_file_without_a_kind_for_the_system_to_classify(
-    tmp_path, monkeypatch, logged_in
+    tmp_path, monkeypatch, logged_in, tty
 ):
     _recording(monkeypatch, tmp_path)
     monkeypatch.setattr(
@@ -920,7 +935,9 @@ def test_run_leaves_a_file_without_a_kind_for_the_system_to_classify(
     ]
 
 
-def test_run_asks_for_files_and_a_semantic_project(tmp_path, monkeypatch, logged_in):
+def test_run_asks_for_files_and_a_semantic_project(
+    tmp_path, monkeypatch, logged_in, tty
+):
     _recording(monkeypatch, tmp_path)
     monkeypatch.setattr(
         factory_api, "_get", lambda name, version=None: _definition(PICKER)
@@ -1092,7 +1109,7 @@ def _refusing(monkeypatch, status, code, message):
 
 @pytest.mark.parametrize("existing", [False, True])
 def test_hopsworks_refusing_the_registration_is_said_in_plain_words(
-    tmp_path, monkeypatch, logged_in, existing
+    tmp_path, monkeypatch, logged_in, existing, tty
 ):
     _, launched = _recording(monkeypatch, tmp_path)
     monkeypatch.setattr(
@@ -1126,7 +1143,7 @@ def test_hopsworks_refusing_the_registration_is_said_in_plain_words(
     assert (tmp_path / "wwi-docs" / "notes").is_dir() is existing
     again = CliRunner().invoke(cli, ["factory", "run", "doc-picker", "wwi-docs"])
     assert again.exit_code != 0
-    assert "no system 'wwi-docs'" in again.output
+    assert "No system 'wwi-docs'" in again.output
 
 
 def test_any_refusal_of_the_registration_leaves_nothing_recorded(
@@ -1289,7 +1306,7 @@ def test_reopening_older_answers_keeps_what_is_not_asked(
     ids=["defaults", "the-projects-own", "new"],
 )
 def test_an_older_semantic_project_name_stays_unresolved_when_the_lookup_fails(
-    tmp_path, monkeypatch, typed, expected
+    tmp_path, monkeypatch, typed, expected, tty
 ):
     from hopsworks_common.client.exceptions import RestAPIError
 
@@ -1349,7 +1366,7 @@ def test_an_item_without_dir_is_a_directory_unless_a_read_format_ends_its_name(
 
 
 def test_a_preset_directory_made_a_file_loses_its_directory_settings_only(
-    tmp_path, monkeypatch, logged_in
+    tmp_path, monkeypatch, logged_in, tty
 ):
     _recording(monkeypatch, tmp_path)
     shared = {"scan": True, "language": "sv", "role_addresses": ["lager"]}

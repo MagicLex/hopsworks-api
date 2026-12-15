@@ -49,7 +49,10 @@ SYSTEMS = [
 def logged_in(monkeypatch):
     from hopsworks.cli import teardown
 
-    monkeypatch.setattr(session, "get_project", lambda ctx: mock.Mock(name="churndemo"))
+    project = mock.Mock(name="churndemo")
+    # A project with no copies of the system's environments.
+    project.get_environment_api.return_value.get_environments.return_value = []
+    monkeypatch.setattr(session, "get_project", lambda ctx: project)
     monkeypatch.setattr(teardown, "require_data_owner", lambda project: None)
 
 
@@ -67,12 +70,18 @@ def test_remove_finds_a_system_by_name_or_id(monkeypatch, logged_in):
     monkeypatch.setattr(ml_system_api, "_list", lambda factory=None: SYSTEMS)
     monkeypatch.setattr(ml_system_api, "_remove", removed.append)
     assert (
-        CliRunner().invoke(cli, ["factory", "system", "remove", "Recs"]).exit_code == 0
+        CliRunner()
+        .invoke(cli, ["factory", "system", "remove", "Recs", "--yes"])
+        .exit_code
+        == 0
     )
-    assert CliRunner().invoke(cli, ["factory", "system", "remove", "7"]).exit_code == 0
+    assert (
+        CliRunner().invoke(cli, ["factory", "system", "remove", "7", "--yes"]).exit_code
+        == 0
+    )
     assert removed == [8, 7]
-    missing = CliRunner().invoke(cli, ["factory", "system", "remove", "nope"])
-    assert missing.exit_code != 0 and "no system" in missing.output
+    missing = CliRunner().invoke(cli, ["factory", "system", "remove", "nope", "--yes"])
+    assert missing.exit_code != 0 and "No system" in missing.output
 
 
 def test_register_sends_the_path_and_the_name(monkeypatch):
@@ -157,6 +166,8 @@ def test_the_inventory_takes_what_the_system_created_downstream_first():
         "feature group billing (every other version churn-example made)",
         "data source acme_snowflake",
         "environment churn-example-train-env",
+        "environments churn-example-app-app-env-* (each user's copy)",
+        "environments churn-example-train-env-app-env-* (each user's copy)",
         "directory Resources/churn-example",
     ]
     # Read, shared or pre-existing: never deleted.
@@ -863,6 +874,48 @@ def test_a_feature_groups_monitoring_job_goes_with_its_configuration():
     assert deleted == ["config"]
 
 
+def test_each_users_copy_of_an_environment_goes_and_nothing_else():
+    from hopsworks.cli import teardown
+
+    deleted = []
+    envs = [
+        SimpleNamespace(name=n, delete=lambda n=n: deleted.append(n))
+        for n in (
+            "churn-example-app-app-env",
+            "churn-example-app-app-env-meb10000",
+            "churn-example-app-app-env-alice001",
+            "churn-example-app-app-env-backup",
+            "churn-example-app-app-env-meb10000-old",
+            "churn-example-v2-app-app-env-meb10000",
+        )
+    ]
+    by_name = {e.name: e for e in envs}
+    project = SimpleNamespace(
+        get_environment_api=lambda: SimpleNamespace(
+            get_environments=lambda: envs, get_environment=by_name.get
+        )
+    )
+    deleter = teardown.Deleter(project)
+    planned = deleter.expand(
+        [
+            teardown.Asset("app", "churn-example-app"),
+            teardown.Asset("environment", "churn-example-app-app-env-*"),
+            teardown.Asset("environment", "other-app-env-*"),
+        ]
+    )
+    assert [str(a) for a in planned] == [
+        "app churn-example-app",
+        "environment churn-example-app-app-env-meb10000",
+        "environment churn-example-app-app-env-alice001",
+    ]
+    for asset in planned[1:]:
+        assert deleter.delete(asset) == "deleted"
+    assert deleted == [
+        "churn-example-app-app-env-meb10000",
+        "churn-example-app-app-env-alice001",
+    ]
+
+
 def test_delete_removes_the_code_last_and_a_retry_after_it_finishes(
     monkeypatch, logged_in, system_dir
 ):
@@ -995,6 +1048,7 @@ def test_the_inventory_takes_an_ontology_systems_shared_deployments():
         "feature group sales_ontology_*_entity_vectors (every other version sales-ontology made)",
         "feature group sales_ontology_*_entity_alias v1 (if sales-ontology made it)",
         "feature group sales_ontology_*_entity_alias (every other version sales-ontology made)",
+        "environments sales-ontology-app-env-* (each user's copy)",
         "directory Resources/sales-ontology",
         "directory Resources/ontology/sales-ontology",
     ]
@@ -1706,8 +1760,10 @@ def _code_directory(
     datasets = _mounted(tmp_path)
     project = SimpleNamespace(
         name="demo",
+        backing_name="demo",
         get_semantic_layer_api=lambda: _layer(projects, []),
         get_dataset_api=lambda: datasets,
+        get_environment_api=lambda: SimpleNamespace(get_environments=lambda: []),
     )
     monkeypatch.setattr(session, "get_project", lambda ctx: project)
     monkeypatch.setattr(teardown, "require_data_owner", lambda project: None)
@@ -1822,6 +1878,33 @@ def test_a_directory_that_holds_the_code_directory_is_kept_whole(tmp_path, monke
         "app/dbt/dbt_project.yml",
         "app/dbt/models/wwi_orders.sql",
     }
+    assert removed == [9]
+
+
+def test_the_code_directory_is_found_by_the_projects_backing_name(
+    tmp_path, monkeypatch
+):
+    removed = []
+    _code_directory(
+        tmp_path,
+        monkeypatch,
+        "/Projects/demo/Resources/sales/app/dbt",
+        removed.append,
+        where="Resources/sales/app",
+    )
+    session.get_project(None).name = "Demo shop"
+    (tmp_path / "Resources" / "sales" / "orders.csv").write_text("id\n")
+
+    done = CliRunner().invoke(
+        cli, ["factory", "system", "delete", "sales", "--assets", "--yes"]
+    )
+
+    assert done.exit_code == 0, done.output
+    assert (
+        "kept directory Resources/sales: it contains the system's code directory"
+        in done.output
+    )
+    assert (tmp_path / "Resources" / "sales" / "orders.csv").is_file()
     assert removed == [9]
 
 
@@ -2284,6 +2367,7 @@ def test_only_a_data_owner_may_delete_a_systems_assets(monkeypatch, role, allowe
     )
     project = mock.Mock(id=5)
     project.name = "churndemo"
+    project.backing_name = "churndemo"
     if allowed:
         teardown.require_data_owner(project)
     else:
@@ -2296,7 +2380,10 @@ def test_a_data_scientist_is_refused_before_anything_is_deleted(
 ):
     from hopsworks.cli import teardown
 
-    monkeypatch.setattr(session, "get_project", lambda ctx: mock.Mock(name="churndemo"))
+    project = mock.Mock(name="churndemo")
+    # A project with no copies of the system's environments.
+    project.get_environment_api.return_value.get_environments.return_value = []
+    monkeypatch.setattr(session, "get_project", lambda ctx: project)
 
     def refuse(project):
         raise click.ClickException("only a Data owner can delete")
@@ -2521,7 +2608,7 @@ def test_parent_teardown_preserves_a_registered_child(
     from hopsworks.cli import teardown
     from hopsworks.cli.commands import mlsystem
 
-    project = SimpleNamespace(name="demo")
+    project = SimpleNamespace(name="demo", backing_name="demo")
     monkeypatch.setattr(session, "get_project", lambda ctx: project)
     home = tmp_path / "Users" / "tester"
     parent = home / "pipeline"
@@ -2642,7 +2729,9 @@ def test_shared_repository_teardown_only_removes_branches_exclusive_to_the_selec
     from hopsworks.cli.commands import mlsystem
 
     monkeypatch.setattr(
-        session, "get_project", lambda ctx: SimpleNamespace(name="demo")
+        session,
+        "get_project",
+        lambda ctx: SimpleNamespace(name="demo", backing_name="demo"),
     )
     repo = tmp_path / "worktree"
     selected, peer = repo / "crm", repo / "reports"
@@ -2724,7 +2813,9 @@ def test_ml_code_in_its_resources_directory_is_deleted_once(
     entry = {"id": 7, "name": "orders", "pathToCode": "/Projects/demo/Resources/orders"}
     monkeypatch.setenv("HOPSFS_USER_HOME_DIR", str(tmp_path / "Users" / "owner"))
     monkeypatch.setattr(
-        session, "get_project", lambda ctx: SimpleNamespace(name="demo")
+        session,
+        "get_project",
+        lambda ctx: SimpleNamespace(name="demo", backing_name="demo"),
     )
     monkeypatch.setattr(ml_system_api, "_list", lambda: [entry])
     removed = []
@@ -2774,7 +2865,9 @@ def test_delete_preserves_a_file_under_the_code_directory_read_by_a_peer(
     monkeypatch.setattr(ml_system_api, "_remove", removed)
     monkeypatch.setattr(teardown.Deleter, "delete", removed)
     monkeypatch.setattr(
-        session, "get_project", lambda ctx: SimpleNamespace(name="demo")
+        session,
+        "get_project",
+        lambda ctx: SimpleNamespace(name="demo", backing_name="demo"),
     )
     result = CliRunner().invoke(
         cli, ["factory", "system", "delete", "orders", "--assets", "--yes"]
@@ -3333,7 +3426,7 @@ SEMANTIC_GOLD = {
     ("peer", "reason"),
     [
         (SEMANTIC_GOLD, "named by the system gold"),
-        (None, "cannot read the system.yaml of gold"),
+        (None, "Cannot read the system.yaml of gold"),
     ],
     ids=["readable", "unreadable"],
 )
@@ -3435,3 +3528,53 @@ def test_without_git_code_outside_hopsfs_has_no_location(tmp_path, monkeypatch):
     monkeypatch.setattr(mlsystem, "hopsfs_mount", lambda: None)
     with pytest.raises(click.ClickException, match="nor in a Git repository"):
         mlsystem.code_location(tmp_path)
+
+
+def test_register_takes_a_hopsfs_copy_for_code_outside_the_mount_and_git(
+    monkeypatch, logged_in, tmp_path
+):
+    from hopsworks.cli import session
+    from hopsworks.cli.commands import mlsystem
+
+    (tmp_path / "system.yaml").write_text("system: {slug: churn}\n")
+    project = mock.Mock()
+    project.name = "churndemo"
+    project.backing_name = "churndemo"
+    monkeypatch.setattr(session, "get_project", lambda ctx: project)
+    sent = mock.Mock(return_value={})
+    monkeypatch.setattr(ml_system_api, "_register", sent)
+    # A directory with no mount and no origin registers by the copy it names.
+    mlsystem.register(
+        mock.Mock(),
+        tmp_path,
+        "Churn",
+        None,
+        "/Projects/churndemo/Users/u/systems/churn",
+    )
+    assert sent.call_args.args[0] == "/Projects/churndemo/Users/u/systems/churn"
+    with pytest.raises(click.UsageError, match="folder of this project"):
+        mlsystem.register(mock.Mock(), tmp_path, "Churn", None, "/Projects/other/x")
+
+
+def test_a_hopsfs_system_is_registered_under_the_backing_name(
+    monkeypatch, logged_in, tmp_path
+):
+    from hopsworks.cli import session
+    from hopsworks.cli.commands import mlsystem
+
+    mount = tmp_path / "mount"
+    system = mount / "Users" / "u" / "churn"
+    system.mkdir(parents=True)
+    (system / "system.yaml").write_text("system: {slug: churn}\n")
+    monkeypatch.setenv("HOPSFS_USER_HOME_DIR", str(mount / "Users" / "u"))
+    monkeypatch.delenv("HOPSWORKS_PROJECT_BACKING_NAME", raising=False)
+    project = mock.Mock()
+    project.name = "Churn Demo"
+    project.backing_name = "backing1"
+    monkeypatch.setattr(session, "get_project", lambda ctx: project)
+    sent = mock.Mock(return_value={})
+    monkeypatch.setattr(ml_system_api, "_register", sent)
+
+    mlsystem.register(mock.Mock(), system, "Churn")
+
+    assert sent.call_args.args[0] == "/Projects/backing1/Users/u/churn"

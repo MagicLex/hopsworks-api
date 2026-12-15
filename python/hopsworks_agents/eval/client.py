@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 from hopsworks_agents.protocol import conventions
 
+from ._retry import _until_admitted
 from .parts import _parts_of
 from .runner import _AGENT_REPORTED_FAILURE, AgentResponse
 
@@ -99,7 +100,7 @@ class HopsworksAgentClient:
                 "address to send trials to"
             )
         # The namespace a project's deployments live in, which is not always the
-        # project name.
+        # project's backing name.
         namespace = deployment.get("projectNamespace") or self._project_name
         return [
             f"http://{name}.{namespace}.svc.cluster.local",
@@ -185,13 +186,16 @@ class HopsworksAgentClient:
             payload["context"] = context
         started = time.monotonic()
         try:
-            response = self._session.post(
-                f"{self._base_url()}{self._chat_path}",
-                json=payload,
-                headers=self._agent_headers(
-                    {"traceparent": traceparent, "baggage": baggage}
+            response = _until_admitted(
+                lambda: self._session.post(
+                    f"{self._base_url()}{self._chat_path}",
+                    json=payload,
+                    headers=self._agent_headers(
+                        {"traceparent": traceparent, "baggage": baggage}
+                    ),
+                    timeout=timeout_s,
                 ),
-                timeout=timeout_s,
+                what="agent turn",
             )
         except Exception as err:  # noqa: BLE001 — classified by the runner
             return AgentResponse(
@@ -315,14 +319,17 @@ class HopsworksAgentClient:
                 )
             else:
                 resume.append({"interrupt_id": interrupt_id, "status": "cancelled"})
-        return self._session.post(
-            f"{self._base_url()}{self._chat_path}",
-            json={"conversation_id": conversation_id, "resume": resume},
-            # the same trace: the pause and the answer are one trial
-            headers=self._agent_headers(
-                {"traceparent": traceparent, "baggage": baggage}
+        return _until_admitted(
+            lambda: self._session.post(
+                f"{self._base_url()}{self._chat_path}",
+                json={"conversation_id": conversation_id, "resume": resume},
+                # the same trace: the pause and the answer are one trial
+                headers=self._agent_headers(
+                    {"traceparent": traceparent, "baggage": baggage}
+                ),
+                timeout=timeout_s,
             ),
-            timeout=timeout_s,
+            what="resumed agent turn",
         )
 
     def _fetch_attachment(self, task_id: str, name: str) -> bytes:

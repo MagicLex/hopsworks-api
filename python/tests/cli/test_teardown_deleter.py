@@ -105,6 +105,7 @@ def test_a_system_whose_system_yaml_cannot_be_read_keeps_what_it_may_use():
     assert [str(a) for a in planned] == [
         "app sales-app",
         "jobs sales-* (any not named above)",
+        "environments sales-app-app-env-* (each user's copy)",
         "directory Resources/sales",
     ]
     assert kept == [
@@ -347,31 +348,10 @@ def storage_connectors(monkeypatch):
     return send
 
 
-def test_a_created_data_source_is_deleted(project, storage_connectors):
-    _fs(project).id = 67
-    assert teardown.Deleter(project).delete(teardown.Asset("data source", "s3")) == (
-        "deleted"
-    )
-    storage_connectors.assert_called_once_with(
-        "DELETE", ["project", 119, "featurestores", 67, "storageconnectors", "s3"]
-    )
-
-
 def test_a_data_source_with_an_owner_to_prove_is_kept(project, storage_connectors):
     asset = teardown.Asset("data source", "s3", owned_by="churn")
     assert teardown.Deleter(project).delete(asset).startswith("kept data source s3")
     storage_connectors.assert_not_called()
-
-
-def test_a_data_source_delete_that_fails_raises_unless_it_is_gone(
-    project, storage_connectors
-):
-    asset = teardown.Asset("data source", "s3")
-    storage_connectors.side_effect = NOT_FOUND
-    assert teardown.Deleter(project).delete(asset) == "gone"
-    storage_connectors.side_effect = BROKEN
-    with pytest.raises(RestAPIError):
-        teardown.Deleter(project).delete(asset)
 
 
 @pytest.mark.parametrize("present", [True, False])

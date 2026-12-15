@@ -57,6 +57,7 @@ def _job(creator=None, creation_time=NEW_YEAR_MS, **fields) -> Job:
         setattr(job, method, mock.Mock(name=method))
     job.get_tags.return_value = {}
     job._job_api = mock.Mock(spec=JobApi)
+    job._job_api.last_execution.return_value = []
     return job
 
 
@@ -179,7 +180,7 @@ def test_info_as_json(job_api, creator, expected):
     ("found", "message"),
     [
         (None, "Job 'ghost' not found."),
-        (RuntimeError("down"), "Job 'ghost' not found: down"),
+        (RuntimeError("down"), "Could not find job 'ghost': down"),
     ],
     ids=["missing", "failing"],
 )
@@ -269,7 +270,7 @@ def test_deploy_reports_a_failing_schedule(job_api):
     job_api.create_job.return_value = job
     result = _invoke("deploy", "ingest", "Resources/ingest.py", "--cron", "0 0")
     assert result.exit_code == 1
-    assert "Schedule failed: invalid cron" in result.output
+    assert "Could not schedule job 'ingest': invalid cron" in result.output
 
 
 def _deployable(job_api) -> None:
@@ -285,7 +286,7 @@ def test_deploy_reports_the_job_or_its_run(job_api):
     assert deployed.exit_code == 0, deployed.output
     run = _invoke("deploy", "ingest", "Resources/ingest.py", "--run")
     assert run.exit_code == 0, run.output
-    assert "Started ingest (execution #9, state=FINISHED)" in run.output
+    assert "ingest started: execution #9, FINISHED" in run.output
 
 
 def test_deploy_reports_the_job_or_its_run_as_json(job_api):
@@ -314,7 +315,7 @@ def test_run_reports_a_failure(ingest):
     ingest.run.side_effect = RuntimeError("no quota")
     result = _invoke("run", "ingest")
     assert result.exit_code == 1
-    assert "Run failed: no quota" in result.output
+    assert "Could not run job 'ingest': no quota" in result.output
 
 
 @pytest.mark.parametrize(
@@ -364,7 +365,7 @@ def test_stop_reports_a_failure(ingest):
     ingest.get_executions.return_value = [execution]
     result = _invoke("stop", "ingest")
     assert result.exit_code == 1
-    assert "Stop failed: already done" in result.output
+    assert "Could not stop job 'ingest': already done" in result.output
 
 
 # endregion
@@ -457,7 +458,7 @@ def test_schedule_reports_a_failure(ingest):
     ingest._job_api._schedule_job.side_effect = RuntimeError("invalid cron")
     result = _invoke("schedule", "ingest", "nonsense")
     assert result.exit_code == 1
-    assert "Schedule failed: invalid cron" in result.output
+    assert "Could not schedule job 'ingest': invalid cron" in result.output
 
 
 def _scheduled(job_api) -> Job:
@@ -501,9 +502,11 @@ def test_schedule_info_shows_the_schedule_as_json(job_api):
 
 def test_unschedule_reports_a_failure(ingest):
     ingest.unschedule.side_effect = RuntimeError("not scheduled")
-    result = _invoke("unschedule", "ingest")
+    result = _invoke("unschedule", "ingest", "--yes")
     assert result.exit_code == 1
-    assert "Unschedule failed: not scheduled" in result.output
+    assert (
+        "Could not delete the schedule of job 'ingest': not scheduled" in result.output
+    )
 
 
 # endregion
@@ -514,7 +517,7 @@ def test_unschedule_reports_a_failure(ingest):
 @pytest.mark.parametrize(
     ("answer", "exit_code", "deleted"), [("y\n", 0, True), ("n\n", 1, False)]
 )
-def test_delete_asks_for_confirmation(ingest, answer, exit_code, deleted):
+def test_delete_asks_for_confirmation(ingest, tty, answer, exit_code, deleted):
     result = _invoke("delete", "ingest", input=answer)
     assert result.exit_code == exit_code
     assert "Delete job 'ingest'?" in result.output
@@ -522,7 +525,7 @@ def test_delete_asks_for_confirmation(ingest, answer, exit_code, deleted):
 
 
 def test_delete_in_json_mode_does_not_ask(ingest):
-    result = _invoke("delete", "ingest", "--json")
+    result = _invoke("delete", "ingest", "--yes", "--json")
     assert result.exit_code == 0, result.output
     ingest.delete.assert_called_once_with()
 
@@ -530,7 +533,11 @@ def test_delete_in_json_mode_does_not_ask(ingest):
 @pytest.mark.parametrize(
     ("args", "method", "message"),
     [
-        (["delete", "ingest", "--yes"], "delete", "Delete failed: boom"),
+        (
+            ["delete", "ingest", "--yes"],
+            "delete",
+            "Could not delete job 'ingest': boom",
+        ),
         (["tags", "ingest"], "get_tags_metadata", "Could not read tags: boom"),
         (
             ["add-tag", "ingest", "owner", "--value", "data"],

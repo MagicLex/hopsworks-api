@@ -12,8 +12,11 @@ methods where available.
 
 from __future__ import annotations
 
+import copy
+import ipaddress
 import json
 import os
+import posixpath
 import re
 import shutil
 import sys
@@ -24,9 +27,12 @@ from typing import TYPE_CHECKING, Any
 
 import click
 from click.core import ParameterSource
-from hopsworks.cli import output, session
+from hopsworks.cli import causes, output, rest_endpoint, session
+from hopsworks.cli.commands import fg as fg_cmd
 from hopsworks.cli.commands import job as job_cmd
+from hopsworks.cli.commands.files import makedirs
 from hopsworks.cli.redact import redact
+from hopsworks_common import util
 
 
 if TYPE_CHECKING:
@@ -35,7 +41,7 @@ if TYPE_CHECKING:
 
 @click.group("datasource")
 def datasource_group() -> None:
-    """Data source (storage connector) commands."""
+    """Data sources: connections to external storage."""
 
 
 def _data_source(ctx: click.Context, name: str) -> Any:
@@ -47,7 +53,9 @@ def _data_source(ctx: click.Context, name: str) -> Any:
     try:
         ds = fs.get_data_source(name)
     except Exception as exc:  # noqa: BLE001
-        raise click.ClickException(f"Data source '{name}' not found: {exc}") from exc
+        raise click.ClickException(
+            f"Could not find data source '{name}': {exc}"
+        ) from exc
     if ds.storage_connector is None:
         raise click.ClickException(f"Data source '{name}' not found.")
     return ds
@@ -85,6 +93,8 @@ def _table(
             f"Table '{table}' not found in connector '{name}'"
             + (f" / database '{database}'" if database else "")
             + (f" / schema '{schema}'" if schema else "")
+            + "."
+            + _unlisted_hint([(table, None)], tables)
         )
     if len(matches) > 1:
         names = ", ".join(sorted(_table_label(t) for t in matches))
@@ -117,6 +127,7 @@ def _table_label(listed: Any) -> str:
 def connector_list(ctx: click.Context) -> None:
     """List all storage connectors in the active project.
 
+    \f
     Args:
         ctx: Click context.
     """
@@ -130,10 +141,72 @@ def connector_list(ctx: click.Context) -> None:
                 c.get("name", "?"),
                 c.get("storageConnectorType", c.get("connectorType", "?")),
                 _credentials_label(c),
+                _state(c)[0],
                 output.first_line(c.get("description"), empty=""),
             ]
         )
-    output.print_table(["ID", "NAME", "TYPE", "CREDENTIALS", "DESCRIPTION"], rows)
+    output.print_table(
+        ["ID", "NAME", "TYPE", "CREDENTIALS", "STATE", "DESCRIPTION"], rows
+    )
+
+
+def _state(connector: dict[str, Any]) -> tuple[str, str]:
+    """The source's state as its owner last told Hopsworks, and Hopsworks' message.
+
+    The trust link of an S3 or Redshift source, the service account impersonation of a
+    BigQuery source, the OAuth grant of a CRM or Google source. "-" for a type Hopsworks
+    keeps no state for.
+    """
+    link = connector.get("trustLink") or {}
+    for state, message in (
+        (link.get("state"), link.get("message")),
+        (connector.get("impersonateState"), connector.get("impersonateMessage")),
+        (connector.get("oauthState"), None),
+    ):
+        if state:
+            return str(state), message or ""
+    return "-", ""
+
+
+def _get_connector(fs: Any, name: str) -> dict[str, Any]:
+    # The connector is read as the backend sends it, so that one of a type this client cannot read can still be deleted, and without credentials, which the delete does not need and a user may not be allowed to assume a role for.
+    from hsfs.core import storage_connector_api
+
+    try:
+        found = storage_connector_api.StorageConnectorApi()._get_response(
+            getattr(fs, "id", None), name, temporary_credentials=False
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise click.ClickException(
+            f"Could not look up data source '{name}': {exc}"
+        ) from exc
+    if found is None:
+        raise click.ClickException(f"Data source '{name}' not found.")
+    return found
+
+
+def _groups_on(fs: Any, connector_id: int) -> list[str]:
+    """The feature groups Hopsworks deletes with the source: every one made from it."""
+    from hopsworks_common.core import rest
+
+    try:
+        payload = rest._send_request(
+            "GET",
+            rest._project_path(
+                "featurestores", getattr(fs, "id", None), "featuregroups"
+            ),
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise click.ClickException(
+            f"Could not list the feature groups made from it: {exc}"
+        ) from exc
+    items = payload if isinstance(payload, list) else (payload or {}).get("items", [])
+    return [
+        f"{g.get('name')} v{g.get('version')}"
+        for g in items
+        if ((g.get("dataSource") or {}).get("storageConnector") or {}).get("id")
+        == connector_id
+    ]
 
 
 def _credentials_label(connector: dict[str, Any]) -> str:
@@ -152,6 +225,7 @@ def _credentials_label(connector: dict[str, Any]) -> str:
 def connector_info(ctx: click.Context, name: str) -> None:
     """Show details for a single storage connector.
 
+    \f
     Args:
         ctx: Click context.
         name: Connector name.
@@ -163,15 +237,31 @@ def connector_info(ctx: click.Context, name: str) -> None:
         output.print_json(redact(payload))
         return
 
+    fs = session.get_feature_store(ctx)
+    state, message = _state(_get_connector(fs, name))
     rows = [
         ["ID", getattr(sc, "id", "?")],
         ["Name", getattr(sc, "name", "?")],
         ["Type", type(sc).__name__],
         ["Description", output.first_line(getattr(sc, "description", ""))],
+        ["State", state],
     ]
+    if message:
+        rows.append(["Message", output.first_line(message)])
     for label, attr in _INFO_FIELDS.get(getattr(sc, "type", None), ()):
         value = getattr(sc, attr, None)
         rows.append([label, "-" if value is None else value])
+    group = _synced_group(sc)
+    # A Google Drive source with a key path is read by files ingestion jobs, not syncs.
+    if group in _GOOGLE and getattr(sc, "key_path", None) is None:
+        syncs = (_google_send("GET", _google_syncs_path(fs, group, name)) or {}).get(
+            "items"
+        ) or []
+        rows += [
+            [f"Sync {s.get('id')}", f"{s.get('datasetName')} ({s.get('state')})"]
+            for s in syncs
+        ]
+        rows.append(["Syncs", f"hops datasource {group} sync list {name}"])
     output.print_table(["FIELD", "VALUE"], rows)
 
 
@@ -284,7 +374,7 @@ def _read_secret(
             raise click.BadParameter("stdin was empty", ctx=ctx, param=param)
     # An empty value (``--password ""`` or an empty env var) is missing, not a secret.
     if not value and required:
-        if _interactive():
+        if not output.no_input():
             value = click.prompt(flag.lstrip("-").replace("-", " "), hide_input=True)
         else:
             raise click.MissingParameter(ctx=ctx, param=param)
@@ -302,10 +392,6 @@ def _account_secret(ctx: click.Context, param: click.Parameter, name: str) -> st
             f"your account has no variable {name}", ctx=ctx, param=param
         )
     return var.value
-
-
-def _interactive() -> bool:
-    return sys.stdin.isatty()
 
 
 def _secret_option(
@@ -337,7 +423,7 @@ def _secret_option(
 
 @datasource_group.group("create")
 def connector_create() -> None:
-    """Create a storage connector (subcommand per backend)."""
+    """Create a data source; one command per source type."""
 
 
 @connector_create.command("jdbc", help="Register a JDBC connector.")
@@ -357,6 +443,7 @@ def connector_create_jdbc(
 ) -> None:
     """Register a JDBC connector.
 
+    \f
     Args:
         ctx: Click context.
         name: Connector name.
@@ -415,6 +502,7 @@ def connector_create_s3(
 ) -> None:
     """Register an S3 connector.
 
+    \f
     Args:
         ctx: Click context.
         name: Connector name.
@@ -446,17 +534,94 @@ def connector_create_s3(
     _create_connector(ctx, body)
 
 
-@connector_create.command("snowflake", help="Register a Snowflake connector.")
+_SNOWFLAKE_IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_$]*$")
+
+
+def _snowflake_setup_sql(
+    user: str,
+    database: str,
+    db_schema: str,
+    warehouse: str,
+    egress_ip: str,
+    public_key: str,
+) -> str:
+    """The script that makes the Snowflake user and role a generated key pair signs in as."""
+    return f"""-- Run in Snowsight as a role that can create roles, users and network policies.
+create role if not exists {user};
+grant usage on warehouse {warehouse} to role {user};
+grant usage on database {database} to role {user};
+grant usage on schema {database}.{db_schema} to role {user};
+grant select on all tables in schema {database}.{db_schema} to role {user};
+grant select on all views in schema {database}.{db_schema} to role {user};
+grant select on future tables in schema {database}.{db_schema} to role {user};
+grant select on future views in schema {database}.{db_schema} to role {user};
+create network policy if not exists {user} allowed_ip_list = ('{egress_ip}');
+create user if not exists {user} type = service rsa_public_key = '{public_key}' default_role = {user} default_warehouse = {warehouse} network_policy = {user};
+grant role {user} to user {user};
+"""
+
+
+def _generate_snowflake_key() -> tuple[str, str]:
+    """A fresh RSA 2048 pair: the PKCS8 PEM private key and the base64 body of the public key."""
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    private_pem = key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    ).decode()
+    public_pem = (
+        key.public_key()
+        .public_bytes(
+            serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+        )
+        .decode()
+    )
+    public_body = "".join(
+        line for line in public_pem.splitlines() if not line.startswith("-----")
+    )
+    return private_pem, public_body
+
+
+@connector_create.command(
+    "snowflake",
+    help="""Register a Snowflake connector.
+
+Give one way to authenticate: --password, --token (an OAuth token), --private-key
+or --private-key-file (a PKCS8 PEM key, with --passphrase when it is encrypted), or
+--generate-key. With none, the password is asked for on a terminal. --generate-key makes an RSA 2048 key pair, keeps the private key in
+the data source only (it is never written to disk or printed), and prints a Snowsight
+script that creates the Snowflake role, network policy and service user (all named
+after --user) holding the public key. Run that script as a Snowflake administrator.
+It needs --egress-ip, the address Snowflake sees the Hopsworks cluster connect from.""",
+)
 @click.argument("name")
 @click.option("--url", required=True, help="Snowflake account URL.")
 @click.option("--user", required=True, help="User name.")
-@_secret_option("snowflake", "--password", "Password (alternative to --private-key).")
+@_secret_option("snowflake", "--password", "Password.")
+@_secret_option("snowflake", "--token", "OAuth token.")
 @_secret_option(
     "snowflake",
     "--private-key",
     "PEM private key for key-pair authentication. Use --private-key - < key.p8 to keep the key out of the process list.",
 )
+@click.option(
+    "--private-key-file",
+    type=click.Path(dir_okay=False),
+    help="PEM file with a PKCS8 private key for key-pair authentication.",
+)
 @_secret_option("snowflake", "--passphrase", "Passphrase for an encrypted private key.")
+@click.option(
+    "--generate-key",
+    is_flag=True,
+    help="Generate an RSA key pair and print the Snowflake setup script for its public key.",
+)
+@click.option(
+    "--egress-ip",
+    help="IPv4 address of the cluster's egress, for the network policy of --generate-key.",
+)
 @click.option("--database", required=True, help="Database name.")
 @click.option("--schema", "db_schema", required=True, help="Schema name.")
 @click.option("--warehouse", required=True, help="Warehouse name.")
@@ -469,8 +634,12 @@ def connector_create_snowflake(
     url: str,
     user: str,
     password: str | None,
+    token: str | None,
     private_key: str | None,
+    private_key_file: str | None,
     passphrase: str | None,
+    generate_key: bool,
+    egress_ip: str | None,
     database: str,
     db_schema: str,
     warehouse: str,
@@ -479,28 +648,82 @@ def connector_create_snowflake(
 ) -> None:
     """Register a Snowflake connector.
 
+    \f
     Args:
         ctx: Click context.
         name: Connector name.
         url: Snowflake account URL.
         user: User.
         password: Password for password authentication.
+        token: OAuth token.
         private_key: PEM key for key-pair authentication.
+        private_key_file: PEM file with a PKCS8 private key.
         passphrase: Optional passphrase for an encrypted key.
+        generate_key: Generate the key pair and print the Snowflake setup script.
+        egress_ip: Egress IPv4 address for the network policy of the setup script.
         database: Database.
         db_schema: Schema.
         warehouse: Warehouse.
         role: Optional role.
         description: Description.
     """
-    if password and private_key:
-        raise click.UsageError("Choose either --password or --private-key.")
-    if passphrase and not private_key:
-        raise click.UsageError("--passphrase requires --private-key.")
-    if not password and not private_key:
-        if not _interactive():
-            raise click.UsageError("Provide --password or --private-key.")
+    v = {
+        "password": password,
+        "token": token,
+        "private_key": private_key,
+        "private_key_file": private_key_file,
+        "generate_key": generate_key,
+        "passphrase": passphrase,
+        "egress_ip": egress_ip,
+    }
+    modes = (
+        "--password",
+        "--token",
+        "--private-key",
+        "--private-key-file",
+        "--generate-key",
+    )
+    given = sum(_given(v, f) for f in modes)
+    # With none given, the password is asked for on a terminal.
+    problem = (
+        _one_of(v, "snowflake", *modes)
+        if given > 1 or (given == 0 and output.no_input())
+        else None
+    )
+    if (
+        not problem
+        and _given(v, "--passphrase")
+        and not (_given(v, "--private-key") or _given(v, "--private-key-file"))
+    ):
+        problem = "--passphrase needs --private-key-file or --private-key."
+    if not problem and _given(v, "--egress-ip") and not generate_key:
+        problem = "--egress-ip needs --generate-key."
+    if not problem and generate_key and role:
+        problem = "--generate-key creates the role, named after --user, so it does not take --role."
+    if not problem and generate_key:
+        problem = _needs(v, "--generate-key", "--egress-ip")
+    if not problem and generate_key:
+        for flag, value in (
+            ("--user", user),
+            ("--database", database),
+            ("--schema", db_schema),
+            ("--warehouse", warehouse),
+        ):
+            if not _SNOWFLAKE_IDENTIFIER.fullmatch(value):
+                problem = f"{flag} must match [A-Za-z_][A-Za-z0-9_$]* to appear in the setup script."
+                break
+        else:
+            try:
+                ipaddress.IPv4Address(egress_ip)
+            except ValueError:
+                problem = "--egress-ip is not an IPv4 address."
+    if not problem and private_key_file:
+        problem = _pem_problem(private_key_file)
+    if problem:
+        raise click.UsageError(problem, ctx)
+    if given == 0:
         password = click.prompt("password", hide_input=True)
+
     body = {
         "type": "featurestoreSnowflakeConnectorDTO",
         "name": name,
@@ -512,15 +735,32 @@ def connector_create_snowflake(
         "warehouse": warehouse,
         "description": description,
     }
-    if private_key:
-        body["privateKey"] = private_key
+    if password:
+        body["password"] = password
+    if token:
+        body["token"] = token
+    if private_key or private_key_file:
+        body["privateKey"] = private_key or _file_text(private_key_file)
         if passphrase:
             body["passphrase"] = passphrase
-    else:
-        body["password"] = password
-    if role:
+    public_key = ""
+    if generate_key:
+        body["privateKey"], public_key = _generate_snowflake_key()
+        body["role"] = user
+    elif role:
         body["role"] = role
-    _create_connector(ctx, body)
+    stored = _create_connector(ctx, body)
+    if not generate_key:
+        return
+    sql = _snowflake_setup_sql(
+        user, database, db_schema, warehouse, egress_ip or "", public_key
+    )
+    if output.JSON_MODE:
+        output.print_json(
+            {"name": name, "id": (stored or {}).get("id"), "setup_sql": sql}
+        )
+    else:
+        click.echo(sql, nl=False)
 
 
 # region Connector specs
@@ -718,7 +958,10 @@ _REST_AUTH_NEEDS = {
     "HTTP_BASIC": ("--user", "--password"),
     "OAUTH2_CLIENT": ("--access-token-url", "--client-id", "--client-secret"),
 }
-_REST_AUTH_OPTIONAL = {"OAUTH2_CLIENT": ("--access-token", "--token-timeout-minutes")}
+_REST_AUTH_OPTIONAL = {
+    "OAUTH2_CLIENT": ("--access-token", "--token-timeout-minutes"),
+    "API_KEY": ("--api-key-name", "--api-key-location"),
+}
 _REST_AUTH_FLAGS = frozenset(
     f
     for flags in (*_REST_AUTH_NEEDS.values(), *_REST_AUTH_OPTIONAL.values())
@@ -856,6 +1099,16 @@ def _check_bigquery(v: dict[str, Any]) -> str | None:
     )
 
 
+def _pem_problem(path: str) -> str | None:
+    first = next(
+        (line for line in _file_text(path).splitlines() if line.strip()),
+        "",
+    )
+    if not (first.startswith("-----BEGIN ") and first.endswith("PRIVATE KEY-----")):
+        return "--private-key-file is not a PEM private key (-----BEGIN ... PRIVATE KEY-----)."
+    return None
+
+
 def _check_sftp(v: dict[str, Any]) -> str | None:
     host = v.get("host") or ""
     # The same rule as the backend: a host is neither a URL nor user@host:port.
@@ -873,16 +1126,7 @@ def _check_sftp(v: dict[str, Any]) -> str | None:
     if _given(v, "--passphrase") and not _given(v, "--private-key-file"):
         return "--passphrase needs --private-key-file."
     if _given(v, "--private-key-file"):
-        first = next(
-            (
-                line
-                for line in _file_text(v["private_key_file"]).splitlines()
-                if line.strip()
-            ),
-            "",
-        )
-        if not (first.startswith("-----BEGIN ") and first.endswith("PRIVATE KEY-----")):
-            return "--private-key-file is not a PEM private key (-----BEGIN ... PRIVATE KEY-----)."
+        return _pem_problem(v["private_key_file"])
     return None
 
 
@@ -956,7 +1200,7 @@ def _upload_key_file(
     """
     if not _UPLOAD_NAME.match(connector_name):
         raise click.ClickException(
-            f"--key-file needs a data source name of letters, digits, - and _, not {connector_name!r}; "
+            f"A --key-file upload needs a data source name of letters, digits, - and _, not {connector_name!r}; "
             "upload the key yourself and pass --key-path instead."
         )
     project = session.get_project(ctx)
@@ -968,7 +1212,7 @@ def _upload_key_file(
         if dataset_api.exists(relative):
             raise click.ClickException(
                 f"{relative} already exists in the project; pass --key-path "
-                f"/Projects/{project.name}/{relative} to reuse it, or choose another name."
+                f"/Projects/{project.backing_name}/{relative} to reuse it, or choose another name."
             )
         for directory in (os.path.dirname(target_dir), target_dir):
             if not dataset_api.exists(directory):
@@ -982,9 +1226,11 @@ def _upload_key_file(
         raise
     except Exception as exc:  # noqa: BLE001
         _discard_upload(ctx, created)
-        raise click.ClickException(f"Key upload failed: {exc}") from exc
+        raise click.ClickException(
+            f"Could not upload the key file '{relative}': {exc}"
+        ) from exc
     output.info("Uploaded key to %s", relative)
-    return f"/Projects/{project.name}/{relative}", created
+    return f"/Projects/{project.backing_name}/{relative}", created
 
 
 def _discard_upload(ctx: click.Context, created: list[str]) -> None:
@@ -1011,7 +1257,7 @@ _OPTIONS = _Opt(
 )
 _KEY_PATH_HELP = (
     "Service-account key file, as a full HopsFS path "
-    "(/Projects/<project>/Resources/key.json)."
+    "(/Projects/<backing name>/Resources/key.json)."
 )
 
 _SPECS: dict[str, _Spec] = {
@@ -1023,7 +1269,8 @@ _SPECS: dict[str, _Spec] = {
             _Opt(
                 "--dataset",
                 "datasetName",
-                "Dataset the connector reads and writes.",
+                "Dataset name as `hops files list` shows it (Resources, "
+                "<backing name>_featurestore.db), not a path. Create checks that it exists.",
                 required=True,
             ),
         ),
@@ -1498,6 +1745,17 @@ _SPECS: dict[str, _Spec] = {
                 secret=True,
             ),
             _Opt(
+                "--api-key-name",
+                "authConfig.name",
+                "Header or query parameter that carries the API key (x-api-key); default Authorization.",
+            ),
+            _Opt(
+                "--api-key-location",
+                "authConfig.location",
+                "Where the API key goes: header (default) or query.",
+                choices=("header", "query"),
+            ),
+            _Opt(
                 "--bearer-token",
                 "authConfig.bearerToken",
                 "Token, for --auth-type BEARER_TOKEN.",
@@ -1544,7 +1802,7 @@ _SPECS: dict[str, _Spec] = {
             ),
         ),
         check=_check_rest,
-        epilog="Example: hops datasource create rest weather --base-url https://api.example.com --auth-type API_KEY --api-key KEY",
+        epilog="Example: hops datasource create rest umami --base-url https://api.umami.is/v1 --auth-type API_KEY --api-key-name x-umami-api-key --api-key - < key.txt",
     ),
     "crm": _Spec(
         "featurestoreCRMConnectorDTO",
@@ -2103,7 +2361,7 @@ for _name, _spec in _SPECS.items():
 
 @datasource_group.group("credentials")
 def connector_credentials() -> None:
-    """Your own credentials for a data source with provided credentials."""
+    """Your own credentials for a data source."""
 
 
 _CREDENTIAL_PAIRS = (
@@ -2175,7 +2433,7 @@ def _credential_arguments(
             )
     bound = getattr(sc, "user_credentials", None) or {}
     if not _given(values, "--password") and not _given(values, "--password-secret"):
-        if _interactive():
+        if not output.no_input():
             values["password"] = click.prompt("password", hide_input=True)
         elif not bound.get("password_secret_name"):
             raise click.UsageError(
@@ -2244,18 +2502,16 @@ def _upload_wallet(ctx: click.Context, sc: Any, local_zip: str) -> tuple[str, st
     file_name = f"wallet-{uuid.uuid4().hex}.zip"
     dataset_api = project.get_dataset_api()
     try:
-        for directory in (os.path.dirname(target_dir), target_dir):
-            if not dataset_api.exists(directory):
-                dataset_api.mkdir(directory)
+        makedirs(dataset_api, target_dir)
         with tempfile.TemporaryDirectory() as tmp:
             staged = os.path.join(tmp, file_name)
             shutil.copyfile(local_zip, staged)
             dataset_api.upload(staged, target_dir)
     except Exception as exc:  # noqa: BLE001
-        raise click.ClickException(f"Wallet upload failed: {exc}") from exc
+        raise click.ClickException(f"Could not upload the wallet: {exc}") from exc
     relative = f"{target_dir}/{file_name}"
     output.info("Uploaded wallet to %s", relative)
-    return f"/Projects/{project.name}/{relative}", relative
+    return f"/Projects/{project.backing_name}/{relative}", relative
 
 
 def _discard_wallet(ctx: click.Context, relative: str | None) -> None:
@@ -2272,7 +2528,9 @@ def _validate(sc: Any, name: str, args: dict[str, Any]) -> dict[str, Any]:
     try:
         result = sc._validate_credentials(**args)
     except Exception as exc:  # noqa: BLE001
-        raise click.ClickException(f"Validation failed: {exc}") from exc
+        raise click.ClickException(
+            f"Could not validate credentials for data source '{name}': {exc}"
+        ) from exc
     if not result.get("valid"):
         code = result.get("errorCode")
         detail = result.get("message") or "the data source rejected the credentials"
@@ -2301,12 +2559,15 @@ def _binding_rows(binding: dict[str, Any]) -> list[list[Any]]:
 @_credential_options
 @click.pass_context
 def credentials_set(ctx: click.Context, name: str, **values: Any) -> None:  # noqa: D417
-    """Save your credentials for a data source to your account, once the data source accepts them.
+    """Save your credentials for a data source.
+
+    Save your credentials for a data source to your account, once the data source accepts them.
 
     Nothing is saved when the data source rejects them.
     An option not given keeps what is already bound, so `--password` alone rotates the password and keeps the username and wallet.
     Each credential option is given by value or by account entry name.
 
+    \f
     Args:
         ctx: Click context.
         name: Data source name.
@@ -2337,12 +2598,13 @@ def credentials_set(ctx: click.Context, name: str, **values: Any) -> None:  # no
 @_credential_options
 @click.pass_context
 def credentials_validate(ctx: click.Context, name: str, **values: Any) -> None:  # noqa: D417
-    """Test your credentials against a data source without saving them.
+    """Test credentials against a data source without saving.
 
     A wallet is uploaded under a new name for the test, which reads it from HopsFS,
     and removed again afterwards.
     Each credential option is given by value or by account entry name.
 
+    \f
     Args:
         ctx: Click context.
         name: Data source name.
@@ -2362,12 +2624,15 @@ def credentials_validate(ctx: click.Context, name: str, **values: Any) -> None: 
     output.success("✓ Data source %s accepted the credentials", name)
 
 
-@connector_credentials.command("show")
+@connector_credentials.command("info")
 @click.argument("name")
 @click.pass_context
 def credentials_show(ctx: click.Context, name: str) -> None:
-    """Show your binding for a data source: status and account entry names, never values.
+    """Show your credential binding, never the values.
 
+    Show your binding for a data source: status and account entry names, never values.
+
+    \f
     Args:
         ctx: Click context.
         name: Data source name.
@@ -2388,18 +2653,21 @@ def credentials_show(ctx: click.Context, name: str) -> None:
 @click.option("--yes", is_flag=True, help="Skip confirmation.")
 @click.pass_context
 def credentials_delete(ctx: click.Context, name: str, yes: bool) -> None:
-    """Remove your binding for a data source, its wallet file and its default-named account entries.
+    """Remove your credentials for a data source.
+
+    Remove your binding for a data source, its wallet file and its default-named account entries.
 
     The default env var and secrets (DS_<NAME>_<feature store id>_USER, ds_<name>_<feature store id>_password and ds_<name>_<feature store id>_wallet_password) are deleted from your account; ones you named yourself stay.
 
+    \f
     Args:
         ctx: Click context.
         name: Data source name.
         yes: Skip confirmation when True.
     """
     sc = _provided_connector(ctx, name)
-    if not yes and not output.JSON_MODE:
-        click.confirm(f"Remove your credentials for '{name}'?", abort=True)
+    if not yes:
+        output.confirm(f"Remove your credentials for '{name}'?")
     try:
         sc.delete_credentials()
     except Exception as exc:  # noqa: BLE001
@@ -2421,8 +2689,11 @@ def credentials_delete(ctx: click.Context, name: str, yes: bool) -> None:
 )
 @click.pass_context
 def connector_delete(ctx: click.Context, name: str, yes: bool, keep_data: bool) -> None:
-    """Delete a storage connector and the feature groups that use it.
+    """Delete a data source and its feature groups.
 
+    The source read here is the one deleted: a same-name source made since is kept.
+
+    \f
     Args:
         ctx: Click context.
         name: Connector name.
@@ -2440,26 +2711,23 @@ def connector_delete(ctx: click.Context, name: str, yes: bool, keep_data: bool) 
                 "groups of a deleted data source; it needs Hopsworks 5.3 or later."
             )
     # The backend answers the delete of an unknown name as a success.
-    # The connector is read as the backend sends it, so that one of a type this client cannot read can still be deleted, and without credentials, which the delete does not need and a user may not be allowed to assume a role for.
-    from hsfs.core import storage_connector_api
-
-    try:
-        found = storage_connector_api.StorageConnectorApi()._get_response(
-            getattr(fs, "id", None), name, temporary_credentials=False
+    connector_id = _get_connector(fs, name)["id"]
+    groups = _groups_on(fs, connector_id)
+    if groups:
+        with_what = (
+            "with the jobs Hopsworks made for them (their offline data on it is kept)"
+            if keep_data
+            else "with their data and the jobs Hopsworks made for them"
         )
-    except Exception as exc:  # noqa: BLE001
-        raise click.ClickException(
-            f"Could not look up data source '{name}': {exc}"
-        ) from exc
-    if found is None:
-        raise click.ClickException(f"Data source '{name}' not found.")
-    if not yes and not output.JSON_MODE:
+        click.echo(f"Deleted with it, {with_what}: " + ", ".join(groups), err=True)
+    if not yes:
         kept = " Their offline data on it is kept." if keep_data else ""
-        click.confirm(
+        output.confirm(
             f"Delete connector '{name}' and the feature groups that use it?{kept}",
-            abort=True,
+            action=f"Delete connector '{name}'",
         )
 
+    from hopsworks_common import events
     from hopsworks_common.core import rest
 
     path = ["featurestores", getattr(fs, "id", None), "storageconnectors", name]
@@ -2467,9 +2735,19 @@ def connector_delete(ctx: click.Context, name: str, yes: bool, keep_data: bool) 
         # A path of its own, so that a backend without this option answers 404 instead of deleting the data.
         path.append("keepdata")
     try:
-        rest._send_request("DELETE", rest._project_path(*path))
+        with events.tracked("datasource", "delete", name=name):
+            rest._send_request(
+                "DELETE",
+                rest._project_path(*path),
+                query_params={"expectedId": connector_id},
+            )
     except Exception as exc:  # noqa: BLE001
-        raise click.ClickException(f"Delete failed: {exc}") from exc
+        raise click.ClickException(
+            f"Could not delete data source '{name}': {exc}"
+        ) from exc
+    if output.JSON_MODE:
+        output.print_json({"id": connector_id, "name": name, "featureGroups": groups})
+        return
     output.success("✓ Deleted connector %s", name)
 
 
@@ -2479,6 +2757,7 @@ def connector_delete(ctx: click.Context, name: str, yes: bool, keep_data: bool) 
 def connector_databases(ctx: click.Context, name: str) -> None:
     """List databases visible through a connector.
 
+    \f
     Args:
         ctx: Click context.
         name: Connector name.
@@ -2557,7 +2836,7 @@ def connector_databases(ctx: click.Context, name: str) -> None:
     "--job-name",
     help="Job name; defaults to <data source>_gmail_sync, _outlook_sync or _confluence_sync.",
 )
-@click.option("--environment", help="Python environment for the job.")
+@click.option("--env", "environment", help="Python environment for the job.")
 @click.option(
     "--start/--no-start", default=True, show_default=True, help="Start a run now."
 )
@@ -2581,8 +2860,13 @@ def connector_sync(
     environment: str | None,
     start: bool,
 ) -> None:
-    """Create or update a job that copies a Gmail, Outlook or Confluence data source into a Delta feature group.
+    """Sync mail or Confluence into a feature group.
 
+    Sync a Gmail, Outlook or Confluence source into a feature group.
+
+    Creates or updates a job that copies the data source into a Delta feature group.
+
+    \f
     Args:
         ctx: Click context.
         name: Gmail, Outlook or Confluence data source name.
@@ -2649,7 +2933,7 @@ def connector_sync(
         elif isinstance(connector, OutlookConnector):
             if query:
                 raise click.ClickException(
-                    "--query is Gmail only; select Outlook messages with --label folder ids"
+                    "Option --query is Gmail only; select Outlook messages with --label folder ids."
                 )
             selection = {
                 "folders": list(labels),
@@ -2691,8 +2975,11 @@ def connector_sync(
 @click.option("--key", help="A space key, to check that the token can read that space.")
 @click.pass_context
 def connector_spaces(ctx: click.Context, name: str, key: str | None) -> None:
-    """List the Confluence spaces a data source's token can read, which a sync can select.
+    """List the Confluence spaces a sync can select.
 
+    These are the spaces the data source's token can read.
+
+    \f
     Args:
         ctx: Click context.
         name: Confluence data source name.
@@ -2720,8 +3007,13 @@ def connector_spaces(ctx: click.Context, name: str, key: str | None) -> None:
 @click.argument("name")
 @click.pass_context
 def connector_labels(ctx: click.Context, name: str) -> None:
-    """List the Gmail labels or Outlook folders of a data source's mailbox that a sync can select.
+    """List Gmail labels or Outlook folders.
 
+    List Gmail labels or Outlook folders of a data source.
+
+    These are the labels or folders of the mailbox that a sync can select.
+
+    \f
     Args:
         ctx: Click context.
         name: Gmail or Outlook data source name.
@@ -2746,8 +3038,11 @@ def connector_labels(ctx: click.Context, name: str) -> None:
 @click.argument("name")
 @click.pass_context
 def connector_sync_jobs(ctx: click.Context, name: str) -> None:
-    """List the sync jobs of a Gmail, Outlook or Confluence data source.
+    """List the sync jobs of a mail or Confluence source.
 
+    List the sync jobs of a Gmail, Outlook or Confluence data source.
+
+    \f
     Args:
         ctx: Click context.
         name: Gmail, Outlook or Confluence data source name.
@@ -2790,105 +3085,509 @@ def _sync_strategy(job: Any) -> str | None:
 @click.option("--database", help="Database to list tables from.")
 @click.pass_context
 def connector_tables(ctx: click.Context, name: str, database: str | None) -> None:
-    """List tables in a database reachable through a connector.
+    """List the tables of a database behind a connector.
 
+    List tables in a database reachable through a connector.
+
+    \f
     Args:
         ctx: Click context.
         name: Connector name.
         database: Database name.
     """
     ds = _data_source(ctx, name)
+    group = _synced_group(getattr(ds, "storage_connector", ds))
+    if group:
+        raise click.ClickException(
+            _synced_tables_message(session.get_feature_store(ctx), group, name)
+        )
     try:
         tables = ds.get_tables(database=database)
     except Exception as exc:  # noqa: BLE001
         raise click.ClickException(f"Could not list tables: {exc}") from exc
 
+    tables = list(tables or [])
     rows = [
         [
             getattr(t, "table", None) or "?",
             getattr(t, "database", None) or database or "-",
+            getattr(t, "group", None) or "-",
         ]
-        for t in tables or []
+        for t in tables
     ]
-    output.print_table(["TABLE", "DATABASE"], rows)
+    # File sources (S3, ADLS, GCS) list one entry per file with its path; SQL sources have none.
+    if any(getattr(t, "path", None) for t in tables):
+        for row, t in zip(rows, tables):
+            row.append(getattr(t, "path", None) or "-")
+        output.print_table(["TABLE", "DATABASE", "SCHEMA", "PATH"], rows)
+        return
+    output.print_table(["TABLE", "DATABASE", "SCHEMA"], rows)
+
+
+def _listed_tables(ds, database: str | None) -> list:
+    """The source's table listing, or none for a source that cannot list (REST, CRM)."""
+    try:
+        return ds.get_tables(database=database) or []
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _resolve_table(ds, table: str, database: str | None, listed: list | None = None):
+    """Return the data source of ``table`` as the source lists it.
+
+    The listing carries the schema a bare table name lacks, so a read by name
+    alone is looked up there first; ``schema.table`` picks one schema's table.
+    A bare name listed in several schemas is refused rather than guessed. A
+    source that cannot list tables (REST, CRM) or does not list this name is
+    read with the name as given.
+    """
+    if listed is None:
+        listed = _listed_tables(ds, database)
+    schema, _, bare = table.rpartition(".")
+    found = [
+        entry
+        for entry in listed or []
+        if getattr(entry, "table", None) == bare
+        and (not schema or getattr(entry, "group", None) == schema)
+    ]
+    if len(found) > 1:
+        names = ", ".join(sorted(f"{getattr(e, 'group', None)}.{bare}" for e in found))
+        raise click.ClickException(
+            f"Table '{table}' is in several schemas: {names}. Name one as schema.table."
+        )
+    if found:
+        return found[0]
+    # A file source (S3, GCS, ADLS) lists each file as a table named without
+    # its extension and with no schema: a file name, with or without its
+    # folders, is that table.
+    stem = posixpath.splitext(posixpath.basename(table))[0]
+    by_file = [
+        entry
+        for entry in listed or []
+        if getattr(entry, "table", None) == stem and not getattr(entry, "group", None)
+    ]
+    if stem != table and len(by_file) == 1:
+        return by_file[0]
+    ds.table = table
+    return ds
+
+
+def _unlisted_hint(reads: list, listed: list) -> str:
+    """Name the listed tables when a read asked for one the source does not list.
+
+    A read that failed on a name the listing lacks is most often a misspelt
+    table: the names the source does list say what to pass.
+    """
+    names = sorted(
+        {
+            f"{entry.group}.{entry.table}"
+            if getattr(entry, "group", None)
+            else entry.table
+            for entry in listed or ()
+            if getattr(entry, "table", None)
+        }
+    )
+    asked = [table for table, read in reads if not any(read is e for e in listed or ())]
+    if not names or not asked:
+        return ""
+    shown = ", ".join(names[:20]) + (", ..." if len(names) > 20 else "")
+    return (
+        f" It lists no table {', '.join(repr(t) for t in asked)}; its tables: {shown}."
+    )
+
+
+def _preview_rows(preview) -> list[dict]:
+    """Flatten the backend's preview into one ``{column: value}`` dict per row.
+
+    The backend nests the rows as ``{"preview": [{"values": [{"value0": column,
+    "value1": value}, ...]}, ...]}``; a null cell has no ``value1``. A column is
+    keyed by its feature name (lower case, spaces as underscores), as the
+    features beside the preview are named: a CRM answers ``Id``, its feature is ``id``.
+    """
+    if isinstance(preview, dict):
+        preview = preview.get("preview")
+    return [
+        {
+            util._autofix_feature_name(cell["value0"]): cell.get("value1")
+            for cell in row.get("values", [])
+        }
+        for row in preview or []
+        if isinstance(row, dict)
+    ]
+
+
+# Sources whose listing is not authoritative: a REST endpoint or CRM object it does not list is still read by its name.
+_READ_AS_GIVEN = ("REST", "CRM")
+
+
+def _preview_table(
+    ds: Any,
+    name: str,
+    table: str,
+    database: str | None,
+    schema: str | None,
+    listed: list | None = None,
+) -> Any:
+    """The data source of the table a preview reads.
+
+    A REST or CRM source reads a table it does not list by the name given; `listed` is its listing, read once for several tables.
+    Any other source resolves it through `_table`, which refuses a table it does not list; there `schema.table` without --schema names the schema too, and a file is found by its name without its folders.
+    """
+    if getattr(ds.storage_connector, "type", None) in _READ_AS_GIVEN:
+        return _resolve_table(
+            ds, f"{schema}.{table}" if schema else table, database, listed
+        )
+    try:
+        return _table(ds, name, table, database, schema)
+    except click.ClickException:
+        group, _, bare = table.rpartition(".")
+        if schema is not None or not group:
+            raise
+        # A file source (S3, GCS, ADLS) lists each file as a table named without its extension and with no schema.
+        stem = posixpath.splitext(posixpath.basename(table))[0]
+        for named, in_schema in ((bare, group), (stem, None)):
+            try:
+                found = _table(ds, name, named, database, in_schema)
+            except click.ClickException:
+                continue
+            path = getattr(found, "path", None)
+            if in_schema or (
+                not getattr(found, "group", None)
+                and (not path or f"/{path}".endswith(f"/{table}"))
+            ):
+                return found
+        raise
+
+
+def _read_target(table: str | None, ds: Any, name: str) -> str:
+    """What a preview read, for its hops line: the table, path or query, else the source's name."""
+    return (
+        table
+        or getattr(ds, "table", None)
+        or getattr(ds, "path", None)
+        or getattr(ds, "query", None)
+        or name
+    )
 
 
 @datasource_group.command("preview")
 @click.argument("name")
-@click.argument("table", required=False)
-@click.option("--database", help="Database the table lives in (connector-dependent).")
+@click.argument("table_arg", metavar="[TABLE]", required=False)
+@click.option(
+    "--table",
+    "tables",
+    multiple=True,
+    help=(
+        "Table, sheet or collection to preview, as schema.table when the name "
+        "is in several schemas, or the path of a file in an object store; the "
+        "TABLE argument is the same. Required for every connector type unless the "
+        "data source already names one; list them with `hops datasource tables`. "
+        "Repeat it to preview several tables in one call: a CRM (but Google "
+        "Analytics), Google Sheets or REST source fetches them with one job; "
+        "any other source reads each on its own, and a table that fails shows "
+        "its error while the rest are still read."
+    ),
+)
+@click.option(
+    "--database",
+    help="Database the table lives in (connector-dependent, e.g. SQL, Snowflake).",
+)
 @click.option(
     "--schema",
     help="Schema (on BigQuery, dataset) of the table, when several hold one by its name.",
 )
+@click.option(
+    "--limit",
+    "-n",
+    "limit",
+    type=click.IntRange(min=1),
+    default=10,
+    show_default=True,
+    help="Number of rows to print.",
+)
+@rest_endpoint.options
 @click.pass_context
 def connector_preview(
     ctx: click.Context,
     name: str,
-    table: str | None,
+    table_arg: str | None,
+    tables: tuple[str, ...],
     database: str | None,
     schema: str | None,
+    limit: int,
+    endpoint: str | None,
+    params: tuple[str, ...],
+    pagination: str | None,
+    pagination_options: tuple[str, ...],
 ) -> None:
-    """Show the first rows of TABLE, or preview NAME using its saved configuration.
+    """Preview a few rows of a data source's tables.
 
+    Reads the source's saved table when none is named.
+
+    With --json, one table prints {"features": [{"name", "type"}], "preview":
+    [{column: value}]}; several tables print that same object under each
+    table's name: {"<table>": {"features": [...], "preview": [...]}}. A
+    table that failed holds {"error": ..., "cause": ...} instead, the other
+    tables are still read, and the exit code is 1. A failure of the whole
+    command prints that error object alone.
+
+    \f
     Args:
         ctx: Click context.
         name: Data source name.
-        table: Table to preview, as `hops datasource tables` lists it, or the path of a file in an object store.
-        database: Database that contains the table.
-        schema: Schema that contains the table.
+        table_arg: A table, given as the TABLE argument.
+        tables: Tables to preview, as `hops datasource tables` lists them, or paths of files in an object store.
+        database: Database that contains the tables.
+        schema: Schema that contains the tables.
+        limit: Rows to print per table; the backend sends its own sample (about 50 rows).
+        endpoint: A REST source's endpoint, relative to its base URL.
+        params: The endpoint's query parameters, KEY=VALUE.
+        pagination: The endpoint's pagination type.
+        pagination_options: Settings of the pagination type, KEY=VALUE.
     """
-    if table is None and (database or schema):
-        raise click.UsageError("--database and --schema require a table name.")
+    if table_arg is not None and tables and tables != (table_arg,):
+        raise click.UsageError(
+            f"Two tables given, '{table_arg}' and --table '{', '.join(tables)}': pass one, "
+            "or each with --table."
+        )
+    tables = tables or ((table_arg,) if table_arg is not None else ())
+    if not tables and schema:
+        raise click.UsageError("--schema requires a table name.")
     source = _data_source(ctx, name)
-    if table is not None:
-        source = _table(source, name, table, database, schema)
+    if endpoint is not None:
+        if len(tables) > 1:
+            raise click.UsageError(
+                "--endpoint reads one endpoint: pass one table or none."
+            )
+        tables = (tables[0] if tables else rest_endpoint.endpoint_table(endpoint),)
+        source = rest_endpoint.with_endpoint(
+            copy.copy(source), endpoint, params, pagination, pagination_options
+        )
+    else:
+        rest_endpoint.with_endpoint(
+            source, None, params, pagination, pagination_options
+        )
+    if tables:
+        listed = (
+            _listed_tables(source, database)
+            if getattr(source.storage_connector, "type", None) in _READ_AS_GIVEN
+            else None
+        )
+
+        def resolve(table: str) -> Any:
+            return _preview_table(
+                copy.copy(source), name, table, database, schema, listed
+            )
+
+        if len(tables) > 1 and not _batch_fetches(source):
+            _preview_each(name, tables, resolve, listed, limit)
+            return
+        try:
+            reads = [(table, resolve(table)) for table in tables]
+        except click.ClickException as exc:
+            if output.JSON_MODE:
+                output.print_json(_error_entry(exc.message))
+            raise
+    else:
+        name_one = (
+            "pass --table (and --database where the type needs it). "
+            f"List them with `hops datasource tables {name}`."
+        )
+        if database is not None:
+            source.database = database
+        # Any other type reads the selection saved on its connector, which `source` does not show.
+        if not source.table and getattr(source.storage_connector, "type", None) in (
+            *_READ_AS_GIVEN,
+            "GOOGLE_SHEETS",
+        ):
+            raise click.UsageError(
+                f"Connector '{name}' needs a table to preview: {name_one}"
+            )
+        reads = [(None, source)]
     try:
-        data = source.get_data()
+        datas = _read_previews(source, [read for _, read in reads])
     except Exception as exc:  # noqa: BLE001
-        raise click.ClickException(f"Preview failed: {exc}") from exc
-    if table is None:
-        # The original one-argument command exposes the SDK's preview representation.
+        hint = (
+            _unlisted_hint(reads, listed)
+            if tables
+            else f" To preview one table, {name_one}"
+        )
+        message = f"Could not preview data source '{name}': {_reason(exc, hint)}"
         if output.JSON_MODE:
-            to_dict = getattr(data, "to_dict", None)
-            output.print_json(to_dict() if callable(to_dict) else str(data))
+            output.print_json(_error_entry(message))
+        raise click.ClickException(message) from exc
+    try:
+        shown = [
+            _show_preview(name, table, read, data, limit, len(reads) > 1)
+            for (table, read), data in zip(reads, datas, strict=True)
+        ]
+    except click.ClickException as exc:
+        if output.JSON_MODE:
+            output.print_json(_error_entry(exc.message))
+        raise
+    if output.JSON_MODE:
+        output.print_json(
+            shown[0]
+            if len(reads) == 1
+            else {
+                _read_target(table, read, name): one
+                for (table, read), one in zip(reads, shown, strict=True)
+            }
+        )
+
+
+def _batch_fetches(ds: Any) -> bool:
+    """Whether the source reads several tables with one schema-fetch job.
+
+    The backend's batch endpoint takes CRM, Google Sheets and REST sources, but
+    refuses Google Analytics with more than one resource.
+    """
+    from hsfs.storage_connector import CRMSource, StorageConnector
+
+    connector = getattr(ds, "storage_connector", None)
+    kind = getattr(connector, "type", None)
+    if kind in (StorageConnector.GOOGLE_SHEETS, StorageConnector.REST):
+        return True
+    crm = getattr(connector, "crm_type", None)
+    return kind == StorageConnector.CRM and getattr(crm, "value", crm) != (
+        CRMSource.GOOGLE_ANALYTICS.value
+    )
+
+
+def _reason(exc: BaseException, hint: str) -> str:
+    """A read's failure text, with the listed-tables hint after it."""
+    reason = str(exc).rstrip()
+    if hint and not reason.endswith("."):
+        reason += "."
+    return reason + hint
+
+
+def _error_entry(message: str) -> dict:
+    """The JSON of a failed read: its text and the Cause line's text, if any."""
+    return {"error": message, "cause": causes.cause(message)}
+
+
+def _preview_each(
+    name: str,
+    tables: tuple[str, ...],
+    resolve: Callable[[str], Any],
+    listed: list | None,
+    limit: int,
+) -> None:
+    """Preview several tables of a source that reads them one by one.
+
+    A failed table gets its error and Cause in place of rows, and the other
+    tables are still read: one `resolve` refuses, one whose read fails, or one
+    whose rows JSON cannot hold. The second table to fail with the same text
+    stops the reads: the rest get that text too, unread (a refused login or an
+    unreachable host fails every table alike). Exits non-zero when any failed.
+    """
+    shown: dict[str, dict] = {}
+    failed: list[str] = []
+    seen: dict[str, int] = {}
+    stopped: str | None = None
+    for table in tables:
+        if stopped is not None:
+            entry = _error_entry(stopped)
+            entry["error"] = f"Not read: two tables before it failed with: {stopped}"
         else:
-            click.echo(str(data))
-        return
-    features = data.features if data else []
-    # Each row holds its cells as {"value0": column, "value1": value}, in the order of the features.
-    rows = [row.get("values") or [] for row in _preview_rows(data)]
+            try:
+                read = resolve(table)
+                try:
+                    data = read.get_data()
+                except Exception as exc:  # noqa: BLE001
+                    raise click.ClickException(
+                        _reason(exc, _unlisted_hint([(table, read)], listed))
+                    ) from exc
+                shown[table] = _show_preview(name, table, read, data, limit, True)
+                continue
+            except click.ClickException as exc:
+                reason = exc.message
+                entry = _error_entry(reason)
+                seen[reason] = seen.get(reason, 0) + 1
+                if seen[reason] >= 2:
+                    stopped = reason
+        shown[table] = entry
+        failed.append(table)
+        if not output.JSON_MODE:
+            click.echo(f"\n{table}")
+            click.echo(f"Error: {entry['error']}")
+            if entry["cause"]:
+                click.echo(f"Cause: {entry['cause']}")
+    if output.JSON_MODE:
+        output.print_json(shown)
+    if failed:
+        raise click.ClickException(
+            f"{len(failed)} of {len(tables)} tables of '{name}' failed: "
+            + ", ".join(failed)
+        )
+
+
+def _read_previews(ds: Any, reads: list[Any]) -> list[Any]:
+    """The data of each read, in order: one batch call where the source takes it."""
+    if len(reads) > 1 and _batch_fetches(ds):
+        by_name = ds.storage_connector.get_data_batch(reads)
+        return [by_name[read.table] for read in reads]
+    return [read.get_data() for read in reads]
+
+
+def _show_preview(
+    name: str, table: str | None, ds: Any, data: Any, limit: int, titled: bool
+) -> dict:
+    """Print one read's rows, relay them to the host, and return its JSON.
+
+    In JSON mode, rows whose columns share one JSON key are refused, since the JSON would keep only one of them.
+    """
+    from hopsworks_common import events, util
+
+    features = (data.features if data else None) or []
+    # Each row holds its cells as {"value0": column, "value1": value}; a null cell has no value1.
+    rows = [row.get("values") or [] for row in _preview_value_rows(data)][:limit]
     clashes = "; ".join(
         " and ".join(repr(n) for n in names) for names in _same_json_keys(rows)
     )
-    if output.JSON_MODE:
-        from hopsworks_common import util
-
-        if clashes:
-            raise click.ClickException(
-                f"Columns {clashes} have the same name in JSON rows; "
-                "preview without --json to see each."
-            )
-        records = []
-        for row in rows:
-            records.append(
-                {
-                    util._autofix_feature_name(cell["value0"]): cell["value1"]
-                    for cell in row
-                }
-            )
-        output.print_json(
-            {
-                "features": [{"name": f.name, "type": f.type} for f in features],
-                "rows": records,
-            }
+    target = _read_target(table, ds, name)
+    if output.JSON_MODE and clashes:
+        raise click.ClickException(
+            f"Columns {clashes} have the same name in JSON rows; "
+            "preview without --json to see each."
         )
-        return
-    if clashes:
+    if not output.JSON_MODE and clashes:
         output.warn(
             f"Columns {clashes} have one feature name; a row that holds only some of them shows none."
         )
-    output.print_table([f.name for f in features], _text_rows(features, rows))
+    columns = [f.name for f in features]
+    printed = [
+        [fg_cmd._truncate_cell(v) for v in line] for line in _text_rows(features, rows)
+    ]
+    if not output.JSON_MODE:
+        if titled:
+            click.echo(f"\n{target}")
+        output.print_table(columns, printed)
+    # The host shows what the agent read without reading the source again (a null stays null).
+    names = [util._autofix_feature_name(f.name) for f in features]
+    events.source_preview(
+        name,
+        target,
+        columns,
+        [
+            [
+                None if value is None else cell
+                for value, cell in zip(_row_values(row, names), line, strict=True)
+            ]
+            for row, line in zip(rows, printed, strict=True)
+        ],
+    )
+    return {
+        "features": [{"name": f.name, "type": f.type} for f in features],
+        "preview": [
+            {
+                util._autofix_feature_name(cell["value0"]): cell.get("value1")
+                for cell in row
+            }
+            for row in rows
+        ],
+    }
 
 
 def _same_json_keys(rows: list[list[dict]]) -> list[list[str]]:
@@ -2935,7 +3634,7 @@ _INFERENCE_WHITESPACE = re.compile(r"\s+", re.ASCII)
 _INFERENCE_TRIM = "".join(map(chr, range(33)))
 
 
-def _preview_rows(data: Any) -> list:
+def _preview_value_rows(data: Any) -> list:
     """The preview rows of `data`, which the backend nests in an object of their own, {"preview": [rows]}."""
     preview = data.preview if data else None
     if isinstance(preview, dict):
@@ -3012,7 +3711,7 @@ def _inference_preview(data: Any) -> Any:
                 )
             ]
         }
-        for row in _preview_rows(data)[:row_limit]
+        for row in _preview_value_rows(data)[:row_limit]
     ]
     return DataSourceData(features=features, preview=rows)
 
@@ -3033,7 +3732,7 @@ def connector_infer_metadata(
     database: str | None,
     schema: str | None,
 ) -> None:
-    """Use platform intelligence to infer feature metadata for a table.
+    """Infer feature metadata for a table.
 
     Calls the same LLM-backed endpoint as the "Infer metadata" button in the
     UI: suggests a renamed feature name, Hopsworks type, and description per
@@ -3041,6 +3740,7 @@ def connector_infer_metadata(
     external table as an external feature group, or before creating a new
     feature group from it.
 
+    \f
     Args:
         ctx: Click context.
         name: Connector name.
@@ -3060,7 +3760,9 @@ def connector_infer_metadata(
     except PlatformIntelligenceException as exc:
         raise click.ClickException(str(exc)) from exc
     except Exception as exc:  # noqa: BLE001
-        raise click.ClickException(f"Infer metadata failed: {exc}") from exc
+        raise click.ClickException(
+            f"Could not infer metadata of table '{table}': {exc}"
+        ) from exc
 
     if output.JSON_MODE:
         output.print_json(inferred.to_dict())
@@ -3084,11 +3786,14 @@ def connector_infer_metadata(
 @datasource_group.command("platform-intelligence")
 @click.pass_context
 def connector_platform_intelligence(ctx: click.Context) -> None:
-    """Say whether platform intelligence is switched on in this cluster.
+    """Say whether platform intelligence is on.
+
+    Say whether platform intelligence is switched on in this cluster.
 
     Prints `enabled` or `disabled` and calls no model.
     `infer-metadata` needs it enabled.
 
+    \f
     Args:
         ctx: Click context.
     """
@@ -3238,10 +3943,11 @@ def connector_ingest_files(
     job_name: str | None,
     no_run: bool,
 ) -> None:
-    """Copy the files under a prefix of an S3, GCS, ADLS, SFTP or Google Drive data source into a dataset.
+    """Copy files from a data source into a dataset.
 
-    Creates a files ingestion job and, unless --no-run, starts its first run.
+    The files are those under a prefix of an S3, GCS, ADLS, SFTP or Google Drive data source. Creates a files ingestion job and, unless --no-run, starts its first run.
 
+    \f
     Args:
         ctx: Click context.
         name: Data source name.
@@ -3261,15 +3967,15 @@ def connector_ingest_files(
         no_run: Whether to skip the first run.
     """
     if keep_original and not transform_script:
-        raise click.ClickException("--keep-original needs --transform-script.")
+        raise click.ClickException("Option --keep-original needs --transform-script.")
     if index_name is not None and not index_name.strip():
-        raise click.ClickException("--index-name must not be empty.")
+        raise click.ClickException("Option --index-name must not be empty.")
     if max_file_size_mb is not None and max_file_size_mb < 0:
-        raise click.ClickException("--max-file-size-mb must be 0 or more.")
+        raise click.ClickException("Option --max-file-size-mb must be 0 or more.")
     index: bool | str = index_name if index_name else index_files
     sc = _files_source(ctx, name)
     job = _call(
-        "Create",
+        "create the files job",
         lambda: sc.ingest_files(
             dataset=dataset,
             prefix=prefix,
@@ -3287,7 +3993,7 @@ def connector_ingest_files(
     )
     execution_id = None
     if not no_run:
-        execution = _call("Run", lambda: job.run(await_termination=False))
+        execution = _call("run the files job", lambda: job.run(await_termination=False))
         execution_id = getattr(execution, "id", None)
     if output.JSON_MODE:
         output.print_json(_files_job_dict(job, execution_id))
@@ -3308,14 +4014,17 @@ def connector_ingest_files(
 @click.argument("name")
 @click.pass_context
 def connector_files_jobs(ctx: click.Context, name: str) -> None:
-    """List the files ingestion jobs of an S3, GCS, ADLS, SFTP or Google Drive data source.
+    """List the files ingestion jobs of a data source.
 
+    The data source is an S3, GCS, ADLS, SFTP or Google Drive one.
+
+    \f
     Args:
         ctx: Click context.
         name: Data source name.
     """
     sc = _files_source(ctx, name)
-    jobs = _call("Listing files jobs", sc.get_files_ingestion_jobs)
+    jobs = _call("list the files jobs", sc.get_files_ingestion_jobs)
     if output.JSON_MODE:
         output.print_json([_files_job_dict(j) for j in jobs])
         return
@@ -3382,12 +4091,15 @@ def _call(what: str, fn: Callable[[], Any]) -> Any:
     except click.ClickException:
         raise
     except Exception as exc:  # noqa: BLE001
-        raise click.ClickException(f"{what} failed: {exc}") from exc
+        raise click.ClickException(f"Could not {what}: {exc}") from exc
 
 
 @datasource_group.group("sharepoint")
 def sharepoint_group() -> None:
-    """Browse a SharePoint data source and copy or sync its folders into datasets."""
+    """Browse, copy and sync SharePoint folders.
+
+    Browse, copy and sync SharePoint folders into datasets.
+    """
 
 
 @sharepoint_group.command("drives")
@@ -3396,12 +4108,13 @@ def sharepoint_group() -> None:
 def sharepoint_drives(ctx: click.Context, name: str) -> None:
     """List the document libraries of the site.
 
+    \f
     Args:
         ctx: Click context.
         name: Data source name.
     """
     sc = _sharepoint(ctx, name)
-    drives = _call("Listing libraries", sc.list_drives)
+    drives = _call("list libraries", sc.list_drives)
     output.print_table(
         ["ID", "NAME", "WEB URL"],
         [[d.get("id"), d.get("name"), d.get("web_url", "-")] for d in drives],
@@ -3418,6 +4131,7 @@ def sharepoint_drives(ctx: click.Context, name: str) -> None:
 def sharepoint_folders(ctx: click.Context, name: str, drive_id: str, path: str) -> None:
     """List the child folders of a folder in a document library.
 
+    \f
     Args:
         ctx: Click context.
         name: Data source name.
@@ -3425,7 +4139,7 @@ def sharepoint_folders(ctx: click.Context, name: str, drive_id: str, path: str) 
         path: Folder path inside the library.
     """
     sc = _sharepoint(ctx, name)
-    folders = _call("Listing folders", lambda: sc.list_folders(drive_id, path))
+    folders = _call("list folders", lambda: sc.list_folders(drive_id, path))
     output.print_table(["ID", "NAME"], [[f.get("id"), f.get("name")] for f in folders])
 
 
@@ -3454,8 +4168,11 @@ def sharepoint_copy(
     alert_receiver: str | None,
     index_files: bool,
 ) -> None:
-    """Copy a library folder into a new dataset once, now, without a schedule.
+    """Copy a library folder into a new dataset, once.
 
+    The copy runs now, without a schedule.
+
+    \f
     Args:
         ctx: Click context.
         name: Data source name.
@@ -3467,7 +4184,7 @@ def sharepoint_copy(
     """
     sc = _sharepoint(ctx, name)
     sync = _call(
-        "Copy",
+        "copy the folder",
         lambda: sc.copy_folder(
             drive_id=drive_id,
             folder_path=folder,
@@ -3485,26 +4202,29 @@ def sharepoint_copy(
 @click.option("--yes", is_flag=True, help="Skip confirmation.")
 @click.pass_context
 def sharepoint_reset_script(ctx: click.Context, name: str, yes: bool) -> None:
-    """Overwrite the data source's sync script with the platform template.
+    """Reset the sync script to the platform template.
 
+    Overwrites the data source's sync script.
+
+    \f
     Args:
         ctx: Click context.
         name: Data source name.
         yes: Skip confirmation when True.
     """
     sc = _sharepoint(ctx, name)
-    if not yes and not output.JSON_MODE:
-        click.confirm(
-            f"Overwrite {sc.script_path or 'the sync script'}, discarding its edits?",
-            abort=True,
+    if not yes:
+        script = sc.script_path or "the sync script"
+        output.confirm(
+            f"Overwrite {script}, discarding its edits?", f"Overwrite {script}"
         )
-    _call("Reset", sc.reset_script)
+    _call("reset the sync script", sc.reset_script)
     output.success("✓ Reset %s", sc.script_path or "the sync script")
 
 
 @sharepoint_group.group("sync")
 def sharepoint_sync_group() -> None:
-    """Syncs that copy a library folder into a dataset, once or on a schedule."""
+    """Syncs of a library folder into a dataset."""
 
 
 @sharepoint_sync_group.command("create")
@@ -3578,8 +4298,11 @@ def sharepoint_sync_create(
     index_files: bool,
     index_feature_group: str | None,
 ) -> None:
-    """Create a scheduled sync of a library folder into a new dataset.
+    """Create a scheduled sync of a library folder.
 
+    The folder is copied into a new dataset.
+
+    \f
     Args:
         ctx: Click context.
         name: Data source name.
@@ -3598,7 +4321,7 @@ def sharepoint_sync_create(
     """
     sc = _sharepoint(ctx, name)
     sync = _call(
-        "Create",
+        "create the sync",
         lambda: sc.create_sync(
             drive_id=drive_id,
             folder_path=folder,
@@ -3624,12 +4347,13 @@ def sharepoint_sync_create(
 def sharepoint_sync_list(ctx: click.Context, name: str) -> None:
     """List the syncs of a SharePoint data source.
 
+    \f
     Args:
         ctx: Click context.
         name: Data source name.
     """
     sc = _sharepoint(ctx, name)
-    syncs = _call("Listing syncs", sc.get_syncs)
+    syncs = _call("list syncs", sc.get_syncs)
     if output.JSON_MODE:
         output.print_json([s.to_dict() for s in syncs])
         return
@@ -3643,13 +4367,14 @@ def sharepoint_sync_list(ctx: click.Context, name: str) -> None:
 def sharepoint_sync_status(ctx: click.Context, name: str, sync_id: int) -> None:
     """Show the run state and counters of a sync.
 
+    \f
     Args:
         ctx: Click context.
         name: Data source name.
         sync_id: Sync id.
     """
     sync = _sync(ctx, name, sync_id)
-    status = _call("Status", sync.status)
+    status = _call("get the sync status", sync.status)
     if output.JSON_MODE:
         output.print_json(status)
         return
@@ -3668,7 +4393,7 @@ def _sync_action(command: str, help: str, act: Callable[[Any], Any], done: str) 
     @click.pass_context
     def run(ctx: click.Context, name: str, sync_id: int) -> None:
         sync = _sync(ctx, name, sync_id)
-        result = _call(command.capitalize(), lambda: act(sync))
+        result = _call(f"{command} the sync", lambda: act(sync))
         if output.JSON_MODE:
             output.print_json(_action_json(result))
             return
@@ -3726,6 +4451,7 @@ def sharepoint_sync_schedule(
 ) -> None:
     """Set or remove the schedule of a sync.
 
+    \f
     Args:
         ctx: Click context.
         name: Data source name.
@@ -3736,7 +4462,7 @@ def sharepoint_sync_schedule(
     if bool(cron) == remove:
         raise click.UsageError("Pass exactly one of --cron and --none.", ctx)
     sync = _sync(ctx, name, sync_id)
-    _call("Schedule", lambda: sync.set_schedule(None if remove else cron))
+    _call("set the sync schedule", lambda: sync.set_schedule(None if remove else cron))
     _print_sync(sync)
 
 
@@ -3750,8 +4476,11 @@ def sharepoint_sync_schedule(
 def sharepoint_sync_set_folder(
     ctx: click.Context, name: str, sync_id: int, folder: str
 ) -> None:
-    """Point a sync at another folder of its library; the next run reconciles the dataset.
+    """Point a sync at another folder of its library.
 
+    The next run reconciles the dataset.
+
+    \f
     Args:
         ctx: Click context.
         name: Data source name.
@@ -3759,7 +4488,7 @@ def sharepoint_sync_set_folder(
         folder: New folder path.
     """
     sync = _sync(ctx, name, sync_id)
-    _call("Set folder", lambda: sync.set_folder(folder))
+    _call("set the sync folder", lambda: sync.set_folder(folder))
     _print_sync(sync)
 
 
@@ -3784,8 +4513,11 @@ def sharepoint_sync_index(
     enabled: bool,
     feature_group: str | None,
 ) -> None:
-    """Turn indexing of a sync's files in a feature group on or off; the next run brings it up to date.
+    """Turn indexing of a sync's files on or off.
 
+    The files are indexed in a feature group; the next run brings it up to date.
+
+    \f
     Args:
         ctx: Click context.
         name: Data source name.
@@ -3797,7 +4529,7 @@ def sharepoint_sync_index(
     fields: dict[str, Any] = {"index_files": enabled}
     if enabled and feature_group:
         fields["index_feature_group"] = feature_group
-    _call("Index", lambda: sync.update(**fields))
+    _call("index the sync", lambda: sync.update(**fields))
     _print_sync(sync)
 
 
@@ -3822,8 +4554,11 @@ def sharepoint_sync_delete(
     force: bool,
     yes: bool,
 ) -> None:
-    """Delete a sync and its job, and its dataset unless --keep-files.
+    """Delete a sync, its job and its dataset.
 
+    The dataset stays with --keep-files.
+
+    \f
     Args:
         ctx: Click context.
         name: Data source name.
@@ -3833,18 +4568,19 @@ def sharepoint_sync_delete(
         yes: Skip confirmation when True.
     """
     sync = _sync(ctx, name, sync_id)
-    if not yes and not output.JSON_MODE:
+    if not yes:
         what = "keeping" if keep_files else "and DELETE"
         index = (
             f" and index feature group '{sync.index_feature_group}'"
             if sync.index_feature_group
             else ""
         )
-        click.confirm(
-            f"Delete sync {sync_id} {what} dataset '{sync.dataset_name}'{index}?",
-            abort=True,
+        output.confirm(
+            f"Delete sync {sync_id} {what} dataset '{sync.dataset_name}'{index}?"
         )
-    deleted = _call("Delete", lambda: sync.delete(keep_files=keep_files, force=force))
+    deleted = _call(
+        "delete the sync", lambda: sync.delete(keep_files=keep_files, force=force)
+    )
     if output.JSON_MODE:
         output.print_json({"id": sync_id, "deleted": deleted})
         return
@@ -3871,6 +4607,7 @@ def sharepoint_sync_audit(
 ) -> None:
     """Show the paths a sync's runs changed on one day.
 
+    \f
     Args:
         ctx: Click context.
         name: Data source name.
@@ -3878,7 +4615,7 @@ def sharepoint_sync_audit(
         day: Day in UTC.
     """
     sync = _sync(ctx, name, sync_id)
-    rows = _call("Audit", lambda: sync.get_audit(day=day))
+    rows = _call("get the sync audit", lambda: sync.get_audit(day=day))
     output.print_table(
         ["DATE", "EXECUTION", "OP", "KIND", "PATH", "SRC_PATH"],
         [
@@ -3898,8 +4635,19 @@ def sharepoint_sync_audit(
 # endregion
 
 
+def _warn_closed_port(fs: Any, body: dict[str, Any]) -> None:
+    """Warn when the source's port is not open under the project's egress policy."""
+    port = body.get("port") or body.get("databasePort")
+    if port is None:
+        return
+    from hopsworks.cli import egress
+
+    egress.warn_if_closed(getattr(fs, "project_name", None), port)
+
+
 def _test_connector(ctx: click.Context, body: dict[str, Any]) -> None:
     fs = session.get_feature_store(ctx)
+    _warn_closed_port(fs, body)
     from hopsworks_common.core import rest
 
     try:
@@ -3914,36 +4662,48 @@ def _test_connector(ctx: click.Context, body: dict[str, Any]) -> None:
             json_body=body,
         )
     except Exception as exc:  # noqa: BLE001
-        raise click.ClickException(f"Connection test failed: {exc}") from exc
+        raise click.ClickException(
+            f"Could not connect to data source '{body.get('name', '?')}': {exc}"
+        ) from exc
     result = result if isinstance(result, dict) else {}
     message = (result.get("connectionOutput") or "").strip()
     # The checkers report success as exit code 0, or 200 for HTTP sources.
     if result.get("statusCode") not in (0, 200):
-        raise click.ClickException(f"Connection test failed: {message or 'no output'}")
+        raise click.ClickException(
+            f"Could not connect to data source '{body.get('name', '?')}': {message or 'no output'}"
+        )
+    # An agent read a passing test as the create and previewed a source that did not exist yet.
     output.success(
-        "✓ Connection to %s works%s", body["name"], f": {message}" if message else ""
+        "✓ Connection to %s works%s. Nothing was created: run the same command without --test to create it.",
+        body["name"],
+        f": {message}" if message else "",
     )
 
 
-def _create_connector(ctx: click.Context, body: dict[str, Any]) -> None:
+def _create_connector(ctx: click.Context, body: dict[str, Any]) -> dict[str, Any]:
     fs = session.get_feature_store(ctx)
+    _warn_closed_port(fs, body)
+    from hopsworks_common import events
     from hopsworks_common.core import rest
 
     try:
-        stored = rest._send_request(
-            "POST",
-            rest._project_path(
-                "featurestores", getattr(fs, "id", None), "storageconnectors"
-            ),
-            json_body=body,
-        )
+        with events.tracked("datasource", "create", name=body.get("name")):
+            stored = rest._send_request(
+                "POST",
+                rest._project_path(
+                    "featurestores", getattr(fs, "id", None), "storageconnectors"
+                ),
+                json_body=body,
+            )
     except Exception as exc:  # noqa: BLE001
         if "privateKey" in body and body.get("storageConnectorType") == "SNOWFLAKE":
             # A server error may echo the submitted PEM or passphrase.
             raise click.ClickException(
-                "Snowflake connector creation failed. Check the connection and key-pair settings."
+                "Could not create the Snowflake connector. Check the connection and key-pair settings."
             ) from None
-        raise click.ClickException(f"Create failed: {exc}") from exc
+        raise click.ClickException(
+            f"Could not create data source '{body.get('name', '?')}': {exc}"
+        ) from exc
     # A cluster that predates S3-compatible storage drops the endpoint and creates an AWS data source.
     if body.get("endpoint") and not (stored or {}).get("endpoint"):
         raise click.ClickException(
@@ -3952,3 +4712,351 @@ def _create_connector(ctx: click.Context, body: dict[str, Any]) -> None:
             "Upgrade Hopsworks to 5.3 or later before using --endpoint."
         )
     output.success("✓ Created connector %s", body["name"])
+    return stored or {}
+
+
+# region Google Drive and Google Analytics
+#
+# Hopsworks reads these two itself on the account's Google grant and copies them into
+# datasets through its syncs (.../storageconnectors/<name>/<segment>/syncs, the same REST
+# for both). Hopsable's connect card makes the source and its sync: Drive files come only
+# from Google's Picker and a GA sync is made at the link, so there is no create here.
+
+_GOOGLE = {
+    "google-drive": ("google_drive", "Google Drive"),
+    "google-analytics": ("google_analytics", "Google Analytics"),
+}
+
+
+def _synced_group(sc: Any) -> str | None:
+    """The command group of a source read through syncs, or None."""
+    kind = getattr(sc, "type", None)
+    if kind == "SHAREPOINT":
+        return "sharepoint"
+    if kind == "GOOGLE_DRIVE":
+        return "google-drive"
+    crm = getattr(sc, "crm_type", None)
+    if (
+        kind == "CRM"
+        and str(getattr(crm, "value", crm) or "").upper() == "GOOGLE_ANALYTICS"
+    ):
+        return "google-analytics"
+    return None
+
+
+def _synced_tables_message(fs: Any, group: str, name: str) -> str:
+    """What `tables` answers for a source read through syncs: where its files are."""
+    said = f"{name} is not read as tables: its syncs copy it into datasets"
+    if group not in _GOOGLE:
+        return f"{said} (hops datasource {group} sync list {name}). Build from the files there."
+    items = (_google_send("GET", _google_syncs_path(fs, group, name)) or {}).get(
+        "items"
+    ) or []
+    if not items:
+        return (
+            f"{name} has no sync yet, so nothing was copied. "
+            f"The {_GOOGLE[group][1]} files are picked in Hopsable's Connect card."
+        )
+    datasets = ", ".join(sorted({str(i.get("datasetName")) for i in items}))
+    return (
+        f"{said}: {datasets} (hops datasource {group} sync list {name}). "
+        "Build from the files there (skill hops-data-sources)."
+    )
+
+
+def _google_source(ctx: click.Context, group: str, name: str) -> tuple[Any, Any]:
+    fs = session.get_feature_store(ctx)
+    try:
+        sc = fs.get_data_source(name).storage_connector
+    except Exception as exc:  # noqa: BLE001
+        raise click.ClickException(f"No data source '{name}': {exc}") from exc
+    found = _synced_group(sc)
+    if found != group:
+        hint = f" Use: hops datasource {found} sync list {name}" if found else ""
+        raise click.ClickException(
+            f"Data source '{name}' is not a {_GOOGLE[group][1]} source.{hint}"
+        )
+    return fs, sc
+
+
+def _google_syncs_path(fs: Any, group: str, name: str, *tail: Any) -> list[Any]:
+    from hopsworks_common.core import rest
+
+    return rest._project_path(
+        "featurestores",
+        fs.id,
+        "storageconnectors",
+        name,
+        _GOOGLE[group][0],
+        "syncs",
+        *tail,
+    )
+
+
+def _google_send(
+    method: str,
+    path: list[Any],
+    query: dict[str, Any] | None = None,
+    body: dict[str, Any] | None = None,
+) -> Any:
+    from hopsworks_common.core import rest
+
+    return _google_call(
+        method.upper(), lambda: rest._send_request(method, path, query, body)
+    )
+
+
+_GOOGLE_HEADERS = [
+    "ID",
+    "DATASET",
+    "STATE",
+    "LAST RUN",
+    "LAST SUCCESS",
+    "FILES",
+    "BYTES",
+    "LAST ERROR",
+]
+
+
+def _google_rows(syncs: list[dict[str, Any]]) -> list[list[Any]]:
+    return [
+        [
+            s.get("id"),
+            s.get("datasetName"),
+            s.get("state"),
+            output.format_ts(s.get("lastRunFinished")),
+            output.format_ts(s.get("lastSuccess")),
+            s.get("filesTotal"),
+            s.get("bytesTotal"),
+            output.first_line(s.get("lastError") or "") or "-",
+        ]
+        for s in syncs
+    ]
+
+
+def _google_group(group: str) -> None:
+    label = _GOOGLE[group][1]
+
+    @datasource_group.group(
+        group,
+        short_help=f"The syncs of a {label} data source.",
+        help=f"Check and rerun the syncs Hopsworks runs for a {label} data source.",
+    )
+    def g() -> None:
+        pass
+
+    @g.group("sync", help=f"Syncs that copy a {label} source into a dataset.")
+    def sync() -> None:
+        pass
+
+    @sync.command("list", help=f"List the syncs of a {label} data source.")
+    @click.argument("name")
+    @click.pass_context
+    def sync_list(ctx: click.Context, name: str) -> None:
+        fs, _ = _google_source(ctx, group, name)
+        items = (_google_send("GET", _google_syncs_path(fs, group, name)) or {}).get(
+            "items"
+        ) or []
+        if output.JSON_MODE:
+            output.print_json(items)
+            return
+        output.print_table(_GOOGLE_HEADERS, _google_rows(items))
+
+    @sync.command("status", help="Show a sync's state, counters and last error.")
+    @click.argument("name")
+    @click.argument("sync_id", type=int)
+    @click.pass_context
+    def sync_status(ctx: click.Context, name: str, sync_id: int) -> None:
+        fs, _ = _google_source(ctx, group, name)
+        s = _google_send("GET", _google_syncs_path(fs, group, name, sync_id)) or {}
+        if output.JSON_MODE:
+            output.print_json(s)
+            return
+        rows = [
+            [k, "-" if s.get(k) is None else s.get(k)]
+            for k in (
+                "id",
+                "datasetName",
+                "state",
+                "cronExpression",
+                "nextRunAt",
+                "lastRunStarted",
+                "lastRunFinished",
+                "lastSuccess",
+                "lastError",
+                "filesTotal",
+                "filesSkipped",
+                "bytesTotal",
+                "folderIds",
+                "fileIds",
+                "includePatterns",
+                "excludePatterns",
+                "maxFileSizeMb",
+                "mirrorDeletions",
+                "paused",
+                "retryable",
+            )
+        ]
+        rows += [
+            [
+                f"report {r.get('name')}",
+                f"loaded up to {r.get('lastLoadedDate') or '-'}",
+            ]
+            for r in s.get("reports") or []
+        ]
+        output.print_table(["FIELD", "VALUE"], rows)
+
+    def action(command: str, help: str, done: str) -> None:
+        @sync.command(command, help=help)
+        @click.argument("name")
+        @click.argument("sync_id", type=int)
+        @click.pass_context
+        def act(ctx: click.Context, name: str, sync_id: int) -> None:
+            fs, _ = _google_source(ctx, group, name)
+            s = _google_send(
+                "POST", _google_syncs_path(fs, group, name, sync_id, command)
+            )
+            if output.JSON_MODE:
+                output.print_json(s)
+                return
+            output.success(done, sync_id, (s or {}).get("state", "unchanged"))
+
+    action("run", "Start a run of the sync now.", "✓ Sync %s: %s")
+    action("retry", "Retry a sync whose create failed half way.", "✓ Sync %s: %s")
+
+    if group == "google-drive":
+        _google_drive_settings(sync, group)
+
+    @sync.command("delete", help="Delete a sync, and its dataset unless --keep-files.")
+    @click.argument("name")
+    @click.argument("sync_id", type=int)
+    @click.option("--keep-files", is_flag=True, help="Keep the dataset and its files.")
+    @click.option(
+        "--force", is_flag=True, help="Stop a run in progress instead of refusing."
+    )
+    @click.option("--yes", is_flag=True, help="Skip confirmation.")
+    @click.pass_context
+    def sync_delete(
+        ctx: click.Context,
+        name: str,
+        sync_id: int,
+        keep_files: bool,
+        force: bool,
+        yes: bool,
+    ) -> None:
+        fs, _ = _google_source(ctx, group, name)
+        path = _google_syncs_path(fs, group, name, sync_id)
+        if not yes:
+            dataset = (_google_send("GET", path) or {}).get("datasetName")
+            what = "keeping" if keep_files else "and DELETE"
+            output.confirm(f"Delete sync {sync_id} {what} dataset '{dataset}'?")
+        _google_send(
+            "DELETE",
+            path,
+            {"keepFiles": str(keep_files).lower(), "force": str(force).lower()},
+        )
+        if output.JSON_MODE:
+            output.print_json({"id": sync_id, "deleted": True})
+            return
+        output.success("✓ Deleted sync %s", sync_id)
+
+
+def _google_drive_settings(sync: click.Group, group: str) -> None:
+    # What a Drive sync reads (its files and folders) changes only through a new pick in Hopsable's Connect card, by
+    # the person who connected the source; these change how it runs.
+    def put(ctx: click.Context, name: str, sync_id: int, body: dict[str, Any]) -> None:
+        fs, _ = _google_source(ctx, group, name)
+        s = _google_send("PUT", _google_syncs_path(fs, group, name, sync_id), body=body)
+        if output.JSON_MODE:
+            output.print_json(s)
+            return
+        output.success("✓ Sync %s updated", sync_id)
+
+    @sync.command(
+        "schedule",
+        short_help="Set the sync's Quartz cron in UTC, or none.",
+        help="Set the sync's Quartz cron in UTC, seconds first ('0 0 * ? * *' is hourly), or 'none' to copy only on run.",
+    )
+    @click.argument("name")
+    @click.argument("sync_id", type=int)
+    @click.argument("cron")
+    @click.pass_context
+    def schedule(ctx: click.Context, name: str, sync_id: int, cron: str) -> None:
+        put(
+            ctx,
+            name,
+            sync_id,
+            {"cronExpression": None if cron.lower() == "none" else cron},
+        )
+
+    @sync.command("pause", help="Stop scheduled runs until resume.")
+    @click.argument("name")
+    @click.argument("sync_id", type=int)
+    @click.pass_context
+    def pause(ctx: click.Context, name: str, sync_id: int) -> None:
+        put(ctx, name, sync_id, {"paused": True})
+
+    @sync.command("resume", help="Start scheduled runs again.")
+    @click.argument("name")
+    @click.argument("sync_id", type=int)
+    @click.pass_context
+    def resume(ctx: click.Context, name: str, sync_id: int) -> None:
+        put(ctx, name, sync_id, {"paused": False})
+
+    @sync.command(
+        "filter",
+        short_help="Copy only the files that match --include and not --exclude.",
+        help="Copy only files whose path under the dataset matches --include and not --exclude (globs, e.g. 'Reports/**/*.csv'), up to --max-size-mb.",
+    )
+    @click.argument("name")
+    @click.argument("sync_id", type=int)
+    @click.option("--include", "include", multiple=True, help="Glob to copy; repeat.")
+    @click.option("--exclude", "exclude", multiple=True, help="Glob to skip; repeat.")
+    @click.option(
+        "--max-size-mb",
+        type=click.IntRange(min=1),
+        help="Skip files larger than this many MB (at least 1).",
+    )
+    @click.pass_context
+    def filter_(
+        ctx: click.Context,
+        name: str,
+        sync_id: int,
+        include: tuple[str, ...],
+        exclude: tuple[str, ...],
+        max_size_mb: int | None,
+    ) -> None:
+        body: dict[str, Any] = {
+            "includePatterns": list(include),
+            "excludePatterns": list(exclude),
+        }
+        if max_size_mb is not None:
+            body["maxFileSizeMb"] = max_size_mb
+        put(ctx, name, sync_id, body)
+
+    @sync.command(
+        "mirror",
+        short_help="Remove from the dataset the files removed in Drive.",
+        help="With --on (the default for a new sync), a file removed in Drive is removed from the dataset at the next run.",
+    )
+    @click.argument("name")
+    @click.argument("sync_id", type=int)
+    @click.option("--on/--off", "on", required=True)
+    @click.pass_context
+    def mirror(ctx: click.Context, name: str, sync_id: int, on: bool) -> None:
+        put(ctx, name, sync_id, {"mirrorDeletions": on})
+
+
+for _group in _GOOGLE:
+    _google_group(_group)
+
+
+def _google_call(what: str, fn: Callable[[], Any]) -> Any:
+    try:
+        return fn()
+    except click.ClickException:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise click.ClickException(
+            f"Could not complete the {what} request: {exc}"
+        ) from exc

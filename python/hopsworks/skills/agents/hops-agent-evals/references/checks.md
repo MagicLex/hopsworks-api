@@ -89,11 +89,11 @@ Every judge check and the analysis job take the same keys:
 - `provider`: `openai`, `anthropic`, `google`, `mistral`, `fireworks`, `groq`, `deepseek`, `xai`, `custom`.
 - `model`: the provider's model id. `agents.evaluators.judge_models(provider)` lists what the provider offers with the project's key.
 - `api_key_env`: the **name** of the environment variable holding the key; the key itself is never in the spec.
-- `base_url`: the endpoint, for `custom` or to point a provider elsewhere (Azure, a gateway, a self-hosted vLLM).
+- `base_url`: the endpoint, for `custom` or to point a provider elsewhere (Azure, a gateway, a self-hosted vLLM); a value `$NAME` is read from the environment at call time, and an unset one refuses the judge.
 - `headers`: extra headers as a dict; a value `$NAME` is replaced from the environment at call time (for gateway tokens).
 - `reasoning_effort`: for models that take one.
 
-Without `api_key_env` the provider's conventional variable is read (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, ...); set it for a job by adding it to your account's environment variables.
+On the project's LLM gateway, use `provider="hopsworks"`: no provider key, and no `model`, `base_url`, `api_key_env` or `headers` (the spec is refused with any of them). It picks its model as `llm` (`references/monitoring.md`, the judge on the gateway). Without `api_key_env` the provider's conventional variable is read (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, ...); set it for a job by adding it to your account's environment variables.
 An `anthropic` judge with no key runs on the Claude Code login the user connected (`CLAUDE_CODE_OAUTH_TOKEN`, handed to the job by the platform), unless it names `api_key_env`, `base_url` or `headers`: Claude Code calls its own endpoint, so a routed judge needs a key.
 
 ## Built-in judge templates

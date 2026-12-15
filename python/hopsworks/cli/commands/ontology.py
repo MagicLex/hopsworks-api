@@ -22,7 +22,10 @@ if TYPE_CHECKING:
 
 @click.group("ontology")
 def ontology_group() -> None:
-    """Ontology systems: ask questions about the data and the documents in plain language, confirm drafted metrics, review what the documents state, certify or remove Terms, check readiness, find and restore the ontology graph."""
+    """Ask ontology systems questions, review what they read.
+
+    Ontology systems: ask questions about the data and the documents in plain language, confirm drafted metrics, review what the documents state, certify or remove Terms, check readiness, find and restore the ontology graph.
+    """
 
 
 def _shown(events: Iterable[dict[str, Any]]) -> Iterator[dict[str, Any]]:
@@ -267,7 +270,9 @@ def ontology_ask(
     conversation_id: str | None,
     timeout: float,
 ) -> None:
-    """Ask the ontology system SLUG a QUESTION; print the answer, its citations, its semantic query, its SQL, its rows and its sources.
+    """Ask the ontology system SLUG a QUESTION.
+
+    Ask the ontology system SLUG a QUESTION; print the answer, its citations, its semantic query, its SQL, its rows and its sources.
 
     The steps are printed as they are taken.
     An answer from the system's documents, alone or beside a query's result, numbers each statement a document makes, and the citations under it give each number's document, place in it, quote and the link that opens the file in Hopsworks.
@@ -276,6 +281,7 @@ def ontology_ask(
     At most 100 rows are shown, and the output says how many the query returned.
     A question no metric answers comes back with a drafted metric and the command that confirms it.
 
+    \f
     Args:
         ctx: Click context.
         slug: The system, which is also its app's name.
@@ -304,7 +310,10 @@ def ontology_ask(
 
 @ontology_group.group("draft")
 def draft_group() -> None:
-    """Metrics chat drafted for your questions that no metric answered."""
+    """Metrics chat drafted for questions no metric answered.
+
+    Metrics chat drafted for your questions that no metric answered.
+    """
 
 
 def _print_draft(state: dict[str, Any], slug: str) -> None:
@@ -339,15 +348,18 @@ def _draft_call(slug: str, call: Any, *args: Any) -> dict[str, Any]:
     raise click.ClickException(failure)
 
 
-@draft_group.command("show")
+@draft_group.command("info")
 @click.argument("slug")
 @click.argument("draft_id")
 @click.pass_context
-def draft_show(ctx: click.Context, slug: str, draft_id: str) -> None:
-    """Show the metric the ontology system SLUG drafted for you as DRAFT_ID, and where its confirmation stands.
+def draft_info(ctx: click.Context, slug: str, draft_id: str) -> None:
+    """Show the metric drafted as DRAFT_ID.
+
+    Show the metric the ontology system SLUG drafted for you as DRAFT_ID, and where its confirmation stands.
 
     Only the member who asked the question sees the draft.
 
+    \f
     Args:
         ctx: Click context.
         slug: The system, which is also its app's name.
@@ -381,13 +393,16 @@ def draft_confirm(
     definition_hash: str,
     timeout: float,
 ) -> None:
-    """Add the metric the ontology system SLUG drafted for you as DRAFT_ID to its semantic project, and answer the question with it.
+    """Add the metric drafted as DRAFT_ID to the semantic project.
+
+    Add the metric the ontology system SLUG drafted for you as DRAFT_ID to its semantic project, and answer the question with it.
 
     The definition is saved as `models/drafted/<metric>.yml` of the semantic project and compiled.
     In a FOLLOW project the draft ends `completed` with the answer, once the semantic layer serves the build; in a PINNED one it ends `pending_promotion` until a Data owner promotes the build.
     Running it again, as after a lost connection, prints where the draft stands and changes nothing.
     Exits 1 when the semantic layer refuses the definition, which leaves the draft `failed`.
 
+    \f
     Args:
         ctx: Click context.
         slug: The system, which is also its app's name.
@@ -408,13 +423,16 @@ def draft_confirm(
 @click.argument("slug")
 @click.pass_context
 def ontology_checkpoint(ctx: click.Context, slug: str) -> None:
-    """Show the accepted checkpoint of the ontology graph of the system SLUG, and where to read it with Cypher.
+    """Show the accepted checkpoint of the graph of SLUG.
+
+    Show the accepted checkpoint of the ontology graph of the system SLUG, and where to read it with Cypher.
 
     The owner, in whose home the system's directory is, reads the checkpoint itself.
     Every other member reads the project's copy, the newest `checkpoint-*` directory in it, which leaves out what an Observer may not see and is built when a job ends.
     An Observer, who cannot mint the app's proxy token, gets the newest copy whose manifest matches its name, without the owner's path or the head generation.
     Open either read-only.
 
+    \f
     Args:
         ctx: Click context.
         slug: The system, which is also its app's name.
@@ -473,12 +491,15 @@ def ontology_checkpoint(ctx: click.Context, slug: str) -> None:
 @click.argument("slug")
 @click.pass_context
 def ontology_history(ctx: click.Context, slug: str) -> None:
-    """List the generations of the ontology graph of the system SLUG that `hops ontology restore` can publish again, newest first.
+    """List the generations of the graph of SLUG, newest first.
+
+    List the generations of the ontology graph of the system SLUG that `hops ontology restore` can publish again, newest first.
 
     Retention keeps the last five generations, every generation younger than an hour, and the last of each of the previous seven days.
     A retired generation is listed until a job deletes its directory, and a lost one is what a restore found missing or damaged.
     Only a Data owner can list them.
 
+    \f
     Args:
         ctx: Click context.
         slug: The system, which is also its app's name.
@@ -517,13 +538,16 @@ def ontology_history(ctx: click.Context, slug: str) -> None:
 @click.argument("checkpoint_id")
 @click.pass_context
 def ontology_restore(ctx: click.Context, slug: str, checkpoint_id: str) -> None:
-    """Publish the generation CHECKPOINT_ID of the ontology graph of the system SLUG again, as its newest generation, which the app then serves.
+    """Publish generation CHECKPOINT_ID of the graph of SLUG again.
+
+    Publish the generation CHECKPOINT_ID of the ontology graph of the system SLUG again, as its newest generation, which the app then serves.
 
     CHECKPOINT_ID is one `hops ontology history` lists, with or without the `checkpoint-` of its directory's name.
     A copy of an accepted checkpoint directory put back into the graph store under its own name is restored by its id the same way.
     The generation it replaces stays in the history and can be restored in turn, and the vectors are rebuilt for the restored generation in the background.
     Only a Data owner can restore, and not while one of the system's jobs runs.
 
+    \f
     Args:
         ctx: Click context.
         slug: The system, which is also its app's name.
@@ -558,10 +582,13 @@ def ontology_restore(ctx: click.Context, slug: str, checkpoint_id: str) -> None:
 @click.argument("slug")
 @click.pass_context
 def ontology_status(ctx: click.Context, slug: str) -> None:
-    """Show whether the ontology system SLUG can answer questions, and what stands in the way.
+    """Show whether the ontology system SLUG can answer questions.
+
+    Show whether the ontology system SLUG can answer questions, and what stands in the way.
 
     Exits 1 when it cannot.
 
+    \f
     Args:
         ctx: Click context.
         slug: The system, which is also its app's name.
@@ -569,7 +596,7 @@ def ontology_status(ctx: click.Context, slug: str) -> None:
     project = session.get_project(ctx)
     app = project.get_app_api().get_app(slug)
     if app is None:
-        raise click.ClickException(f"no app {slug} in project {project.name}")
+        raise click.ClickException(f"App '{slug}' not found.")
     facts: dict[str, Any] = {
         "app": slug,
         "state": app.state,
@@ -613,7 +640,10 @@ def ontology_status(ctx: click.Context, slug: str) -> None:
 
 @ontology_group.group("documents")
 def documents_group() -> None:
-    """The documents an ontology system reads, and what they state: list them, review the statements, ask for a scan, change what a document is read as."""
+    """The documents an ontology system reads, and what they state.
+
+    The documents an ontology system reads, and what they state: list them, review the statements, ask for a scan, change what a document is read as.
+    """
 
 
 def _documents_call(slug: str, call: Any, *args: Any) -> Any:
@@ -689,11 +719,14 @@ def _cited(item: dict[str, Any]) -> str:
 @click.argument("slug")
 @click.pass_context
 def documents_list(ctx: click.Context, slug: str) -> None:
-    """List the documents the ontology system SLUG reads: what each is read as, whether it was read, its pages and passages, and how many of its statements are extracted, certified and rejected.
+    """List the documents the ontology system SLUG reads.
+
+    List the documents the ontology system SLUG reads: what each is read as, whether it was read, its pages and passages, and how many of its statements are extracted, certified and rejected.
 
     Pages with text are a PDF's pages with a text layer; of the others, scanned ones were read by the vision model, skipped ones wait for a scan, and failed ones were not read by it.
     Rejected statements are counted only for a member who may certify.
 
+    \f
     Args:
         ctx: Click context.
         slug: The system, which is also its app's name.
@@ -774,11 +807,14 @@ def documents_items(
     states: tuple[str, ...],
     document: str | None,
 ) -> None:
-    """List what the documents of the ontology system SLUG state, with where each statement is cited and the quote.
+    """List what the documents of SLUG state.
+
+    List what the documents of the ontology system SLUG state, with where each statement is cited and the quote.
 
     A statement is `extracted` until a person certifies or rejects it; `hops ontology documents certify` and `reject` take its kind and id.
     Rejected statements are listed only to a member who may certify, and the quotes only to a member whose role may read the documents' passages.
 
+    \f
     Args:
         ctx: Click context.
         slug: The system, which is also its app's name.
@@ -818,11 +854,14 @@ def documents_items(
 @click.argument("document")
 @click.pass_context
 def documents_scan(ctx: click.Context, slug: str, document: str) -> None:
-    """Ask for a scan of the pages without text of DOCUMENT, a document of the ontology system SLUG named by its id, path or file name.
+    """Ask for a scan of the pages without text of DOCUMENT.
+
+    Ask for a scan of the pages without text of DOCUMENT, a document of the ontology system SLUG named by its id, path or file name.
 
     The system's documents job reads them with the vision model on its next run, within its page budget, and never sends a scanned page again.
     The app refuses when no model that reads images can be used, or when the document has no page left to scan.
 
+    \f
     Args:
         ctx: Click context.
         slug: The system, which is also its app's name.
@@ -854,12 +893,15 @@ def documents_scan(ctx: click.Context, slug: str, document: str) -> None:
 def documents_kinds(
     ctx: click.Context, slug: str, document: str, kinds: tuple[str, ...], reset: bool
 ) -> None:
-    """Read DOCUMENT, a document of the ontology system SLUG named by its id, path or file name, as KINDS: glossary, guide or both, or other alone.
+    """Set what DOCUMENT of SLUG is read as.
+
+    Read DOCUMENT, a document of the ontology system SLUG named by its id, path or file name, as KINDS: glossary, guide or both, or other alone.
 
     The documents job extracts it again as those kinds on its next run, which takes what the old kinds stated out of the graph, but certified statements.
     A document read as other is only indexed for search: its passages are searched and cited, and nothing is extracted from it.
     `--reset` gives the document back the kinds of its documents entry.
 
+    \f
     Args:
         ctx: Click context.
         slug: The system, which is also its app's name.
@@ -909,10 +951,13 @@ def _decide(
 @click.argument("item_id")
 @click.pass_context
 def documents_certify(ctx: click.Context, slug: str, kind: str, item_id: str) -> None:
-    """Certify, as you, the statement ITEM_ID of kind KIND that a document of the ontology system SLUG makes, as `hops ontology documents items` lists it.
+    """Certify a statement a document of SLUG makes.
+
+    Certify, as you, the statement ITEM_ID of kind KIND that a document of the ontology system SLUG makes, as `hops ontology documents items` lists it.
 
     A certified statement is kept when its document changes, and a certified Term of a document is certified in name and description.
 
+    \f
     Args:
         ctx: Click context.
         slug: The system, which is also its app's name.
@@ -928,10 +973,13 @@ def documents_certify(ctx: click.Context, slug: str, kind: str, item_id: str) ->
 @click.argument("item_id")
 @click.pass_context
 def documents_reject(ctx: click.Context, slug: str, kind: str, item_id: str) -> None:
-    """Reject, as you, the statement ITEM_ID of kind KIND that a document of the ontology system SLUG makes, as `hops ontology documents items` lists it.
+    """Reject a statement a document of SLUG makes.
+
+    Reject, as you, the statement ITEM_ID of kind KIND that a document of the ontology system SLUG makes, as `hops ontology documents items` lists it.
 
     A rejected statement is kept and no longer shown or used, so the documents job does not take it from its document again.
 
+    \f
     Args:
         ctx: Click context.
         slug: The system, which is also its app's name.
@@ -967,11 +1015,14 @@ def _bulk(ctx: click.Context, slug: str, action: str, ids: tuple[str, ...]) -> N
 @click.argument("ids", nargs=-1, required=True)
 @click.pass_context
 def terms_certify(ctx: click.Context, slug: str, ids: tuple[str, ...]) -> None:
-    """Certify, as you, the name and description of each Term IDS names in the ontology system SLUG, at most 200, in one write of the ontology.
+    """Certify Terms of SLUG by id, many at once.
+
+    Certify, as you, the name and description of each Term IDS names in the ontology system SLUG, at most 200, in one write of the ontology.
 
     A Term a document made is certified in its review too, as `hops ontology documents certify` does, so it is kept when its document changes.
     An id no Term has is skipped and named.
 
+    \f
     Args:
         ctx: Click context.
         slug: The system, which is also its app's name.
@@ -985,11 +1036,14 @@ def terms_certify(ctx: click.Context, slug: str, ids: tuple[str, ...]) -> None:
 @click.argument("ids", nargs=-1, required=True)
 @click.pass_context
 def terms_remove(ctx: click.Context, slug: str, ids: tuple[str, ...]) -> None:
-    """Remove, as you, each Term IDS names that a document of the ontology system SLUG made, at most 200, in one write of the ontology.
+    """Remove Terms the documents of SLUG made, many at once.
+
+    Remove, as you, each Term IDS names that a document of the ontology system SLUG made, at most 200, in one write of the ontology.
 
     A removed Term is rejected: it is kept, no longer listed or used, so its document does not propose it again.
     A Term from data stands for a table and is skipped, since compile makes it again; so is an id no Term has, each named with the reason.
 
+    \f
     Args:
         ctx: Click context.
         slug: The system, which is also its app's name.

@@ -373,7 +373,7 @@ class TestProjects:
         sales.transfer_ownership.assert_called_once_with("carol@example.com")
         assert "sales is now owned by meb10001" in result.output
 
-    def test_transfer_ownership_asks_first_and_a_no_changes_nothing(self, sales):
+    def test_transfer_ownership_asks_first_and_a_no_changes_nothing(self, sales, tty):
         sales.owner = "meb10000"
 
         result = CliRunner().invoke(
@@ -392,7 +392,9 @@ class TestProjects:
             "owner": "meb10001",
         }
 
-        result = _run("--json", "transfer-ownership", "sales", "carol@example.com")
+        result = _run(
+            "--json", "transfer-ownership", "sales", "carol@example.com", "--yes"
+        )
 
         assert result.exit_code == 0, result.output
         assert json.loads(result.output)["owner"] == "meb10001"
@@ -400,7 +402,7 @@ class TestProjects:
     def test_show_names_the_owner(self, sales):
         sales.owner = "meb10001"
 
-        result = _run("show", "sales")
+        result = _run("info", "sales")
 
         assert result.exit_code == 0, result.output
         assert ["owner", "meb10001"] in [
@@ -530,7 +532,7 @@ class TestTags:
     def test_get_prints_the_value(self, sales):
         sales.get_tag.return_value = {"owner": "finance"}
 
-        result = _run("tag", "get", "sales", "ownership")
+        result = _run("tag", "info", "sales", "ownership")
 
         assert result.exit_code == 0, result.output
         assert json.loads(result.output) == {"owner": "finance"}
@@ -539,7 +541,7 @@ class TestTags:
     def test_get_of_a_missing_tag_exits_one(self, sales):
         sales.get_tag.return_value = None
 
-        result = _run("tag", "get", "sales", "ownership")
+        result = _run("tag", "info", "sales", "ownership")
 
         assert result.exit_code == 1
         assert "has no tag 'ownership'" in result.output
@@ -626,7 +628,7 @@ class TestProjectSettings:
             "no valid build", error_msg="semantic project 7 has no valid build"
         )
 
-        result = _run("show", "sales")
+        result = _run("info", "sales")
 
         assert result.exit_code == 0, result.output
         assert "has no valid build" in result.output
@@ -635,7 +637,7 @@ class TestProjectSettings:
         sales.get_tags.return_value = {"owner": "finance", "domain": "sales"}
         sales.missing_mandatory_tags = ["certified"]
 
-        result = _run("show", "sales")
+        result = _run("info", "sales")
 
         assert result.exit_code == 0, result.output
         assert "domain, owner" in result.output

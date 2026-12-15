@@ -14,6 +14,8 @@ from typing import Any
 
 import click
 from hopsworks.cli import joinspec, lineage, output, session, versions
+from hopsworks.cli.commands.alert import fv_alert_group
+from hopsworks.cli.commands.job import _ts_label, _ts_or_none
 
 
 # How many rows `fv read` prints without `--n`.
@@ -22,14 +24,28 @@ _DISPLAY_ROWS = 100
 
 @click.group("fv")
 def fv_group() -> None:
-    """Feature view commands."""
+    """Feature views: features selected for models."""
+
+
+@fv_group.group("tag")
+def fv_tag_group() -> None:
+    """Tags (name/value pairs) on a feature view."""
+
+
+@fv_group.group("keyword")
+def fv_keyword_group() -> None:
+    """Keywords (plain labels) on a feature view."""
+
+
+fv_group.add_command(fv_alert_group)
 
 
 @fv_group.command("list")
 @click.pass_context
 def fv_list(ctx: click.Context) -> None:
-    """List every feature view in the active project's feature store.
+    """List feature views in the project's feature store.
 
+    \f
     Args:
         ctx: Click context.
     """
@@ -48,10 +64,13 @@ def fv_list(ctx: click.Context) -> None:
                     if f.get("label")
                 )
                 or "-",
+                _ts_label(item.get("created")),
                 output.first_line(item.get("description"), empty=""),
             ]
         )
-    output.print_table(["ID", "NAME", "VERSION", "LABELS", "DESCRIPTION"], rows)
+    output.print_table(
+        ["ID", "NAME", "VERSION", "LABELS", "CREATED", "DESCRIPTION"], rows
+    )
 
 
 def _get_fv(
@@ -64,7 +83,9 @@ def _get_fv(
     except versions.AmbiguousVersionError:
         raise
     except Exception as exc:  # noqa: BLE001
-        raise click.ClickException(f"Feature view '{name}' not found: {exc}") from exc
+        raise click.ClickException(
+            f"Could not find feature view '{name}': {exc}"
+        ) from exc
     if fv is None:
         raise click.ClickException(f"Feature view '{name}' not found.")
     return fv
@@ -77,6 +98,7 @@ def _get_fv(
 def fv_info(ctx: click.Context, name: str, version: int | None) -> None:
     """Show metadata for a single feature view.
 
+    \f
     Args:
         ctx: Click context.
         name: Feature view name.
@@ -93,6 +115,7 @@ def fv_info(ctx: click.Context, name: str, version: int | None) -> None:
         ["Name", getattr(fv, "name", "?")],
         ["Version", getattr(fv, "version", "?")],
         ["Labels", ", ".join(getattr(fv, "labels", []) or []) or "-"],
+        ["Created", _ts_label(getattr(fv, "created", None))],
         ["Description", output.first_line(getattr(fv, "description", ""))],
         ["Tags", output.format_mapping(output.read_tags(fv))],
     ]
@@ -149,6 +172,7 @@ def fv_lineage(ctx: click.Context, name: str, version: int | None) -> None:
     Upstream covers the parent feature groups.
     Downstream covers models generated from the feature view.
 
+    \f
     Args:
         ctx: Click context.
         name: Feature view name.
@@ -205,6 +229,7 @@ def _fv_to_dict(fv: Any) -> dict[str, Any]:
         "name": getattr(fv, "name", None),
         "version": getattr(fv, "version", None),
         "labels": list(getattr(fv, "labels", []) or []),
+        "created": _ts_or_none(getattr(fv, "created", None)),
         "description": getattr(fv, "description", None),
         "tags": output.read_tags(fv),
         "features": [
@@ -254,13 +279,19 @@ def _tf_inputs(udf: Any) -> str:
     "--join",
     "joins",
     multiple=True,
-    help='Join spec, repeatable: "<fg>[:<ver>] <INNER|LEFT|RIGHT|FULL> <on>[=<right_on>] [prefix]".',
+    help='Join spec, repeatable: "<fg>[:<ver>] <INNER|LEFT|RIGHT|FULL> <on>[=<right_on>][,...] [prefix]"; a composite key is comma-separated.',
 )
 @click.option(
     "--transform",
     "transforms",
     multiple=True,
     help='Attach a transformation function, repeatable: "function_name:column".',
+)
+@click.option(
+    "--except",
+    "except_cols",
+    help="Comma-separated columns of the base feature group to leave out, such as its "
+    "primary key and event time: no model inputs. Lookups by the key still work.",
 )
 @click.option("--labels", help="Comma-separated label columns.")
 @click.option("--version", type=int, help="Feature view version.")
@@ -272,18 +303,21 @@ def fv_create(
     base_fg: str,
     joins: tuple[str, ...],
     transforms: tuple[str, ...],
+    except_cols: str | None,
     labels: str | None,
     version: int | None,
     description: str,
 ) -> None:
     """Create a feature view from one or more feature groups.
 
+    \f
     Args:
         ctx: Click context.
         name: Feature view name.
-        base_fg: Base feature group ``name[:version]``.
+        base_fg: Base feature group `name[:version]`.
         joins: Repeatable join specs.
-        transforms: Repeatable ``function_name:column`` specs.
+        transforms: Repeatable `function_name:column` specs.
+        except_cols: Comma-separated base feature group columns to leave out.
         labels: Comma-separated label columns.
         version: Feature view version.
         description: Free-form description.
@@ -293,11 +327,28 @@ def fv_create(
     try:
         base = versions.feature_group(fs, base_name, base_ver)
     except Exception as exc:  # noqa: BLE001
-        raise click.ClickException(f"Base FG '{base_fg}' not found: {exc}") from exc
+        raise click.ClickException(
+            f"Could not find base feature group '{base_fg}': {exc}"
+        ) from exc
     if base is None:
-        raise click.ClickException(f"Base FG '{base_fg}' not found.")
+        raise click.ClickException(f"Base feature group '{base_fg}' not found.")
 
-    query = base.select_all()
+    label_list = [lbl.strip() for lbl in (labels or "").split(",") if lbl.strip()]
+    left_out = [c.strip() for c in (except_cols or "").split(",") if c.strip()]
+    columns = [f.name for f in base.features] if left_out else []
+    unknown = [c for c in left_out if c not in columns]
+    if unknown:
+        raise click.BadParameter(
+            f"{', '.join(unknown)} not in '{base_fg}' (its columns: {', '.join(columns)}).",
+            param_hint="--except",
+        )
+    labelled = [c for c in left_out if c in label_list]
+    if labelled:
+        raise click.BadParameter(
+            f"{', '.join(labelled)} is a label (--labels): the view needs it.",
+            param_hint="--except",
+        )
+    query = base.select_except(left_out) if left_out else base.select_all()
     for raw in joins:
         try:
             spec = joinspec.parse(raw)
@@ -307,21 +358,20 @@ def fv_create(
             other = versions.feature_group(fs, spec.fg_name, spec.version)
         except Exception as exc:  # noqa: BLE001
             raise click.ClickException(
-                f"Joined FG '{spec.fg_name}' not found: {exc}"
+                f"Could not find joined feature group '{spec.fg_name}': {exc}"
             ) from exc
         if other is None:
-            raise click.ClickException(f"Joined FG '{spec.fg_name}' not found.")
+            raise click.ClickException(
+                f"Joined feature group '{spec.fg_name}' not found."
+            )
         query = query.join(
             other.select_all(),
-            on=[spec.on] if not spec.right_on else None,
-            left_on=[spec.on] if spec.right_on else None,
-            right_on=[spec.right_on] if spec.right_on else None,
+            **spec.join_kwargs(),
             join_type=spec.join_type.lower(),
             prefix=spec.prefix,
         )
 
     tf_objs = _resolve_transforms(fs, transforms)
-    label_list = [lbl.strip() for lbl in (labels or "").split(",") if lbl.strip()]
 
     try:
         fv = fs.create_feature_view(
@@ -358,7 +408,7 @@ def fv_create(
     help="Feature whose value clients send with each request (repeatable).",
 )
 @click.option(
-    "--training-dataset-version",
+    "--td-version",
     "training_dataset_version",
     type=int,
     help="Training dataset whose statistics the transformations use.",
@@ -381,8 +431,9 @@ def fv_deploy(
     environment: str | None,
     script_file: str | None,
 ) -> None:
-    """Deploy a feature view as an endpoint returning transformed feature vectors.
+    """Deploy a feature view as a feature vector endpoint.
 
+    \f
     Args:
         ctx: Click context.
         name: Feature view name.
@@ -392,7 +443,7 @@ def fv_deploy(
         passed_features: Features clients send with each request.
         training_dataset_version: Training dataset version to pin.
         environment: Inference environment name.
-        script_file: Custom ``DefaultPredict`` subclass script.
+        script_file: Custom `DefaultPredict` subclass script.
     """
     fv = _get_fv(ctx, name, version)
     try:
@@ -408,7 +459,9 @@ def fv_deploy(
         )
         deployment = predictor.deploy()
     except Exception as exc:  # noqa: BLE001
-        raise click.ClickException(f"Deployment creation failed: {exc}") from exc
+        raise click.ClickException(
+            f"Could not deploy feature view '{name}': {exc}"
+        ) from exc
 
     output.success(
         "✓ Deployed feature view %s v%s as %s",
@@ -435,7 +488,7 @@ def fv_deploy(
         )
 
 
-@fv_group.command("get")
+@fv_group.command("lookup")
 @click.argument("name")
 @click.option("--version", type=int, help="Feature view version.")
 @click.option(
@@ -447,11 +500,12 @@ def fv_deploy(
 def fv_get(ctx: click.Context, name: str, version: int | None, entry: str) -> None:
     """Look up a single feature vector from the online store.
 
+    \f
     Args:
         ctx: Click context.
         name: Feature view name.
         version: Feature view version.
-        entry: Comma-separated ``key=value`` pairs for the primary keys.
+        entry: Comma-separated `key=value` pairs for the primary keys.
     """
     fv = _get_fv(ctx, name, version)
 
@@ -461,7 +515,9 @@ def fv_get(ctx: click.Context, name: str, version: int | None, entry: str) -> No
     except click.BadParameter:
         raise
     except Exception as exc:  # noqa: BLE001
-        raise click.ClickException(f"Lookup failed: {exc}") from exc
+        raise click.ClickException(
+            f"Could not look up a feature vector of feature view '{name}': {exc}"
+        ) from exc
 
     if output.JSON_MODE:
         output.print_json({"entry": entry_dict, "vector": list(vector or [])})
@@ -473,7 +529,8 @@ def fv_get(ctx: click.Context, name: str, version: int | None, entry: str) -> No
 @click.argument("name")
 @click.option("--version", type=int, help="Feature view version.")
 @click.option(
-    "--n",
+    "--limit",
+    "n",
     type=click.IntRange(min=0),
     help="Max rows to return. Defaults to 100 for display and all rows for file export. "
     "Pandas transformations run on the full input batch before applying the row limit.",
@@ -498,6 +555,7 @@ def fv_read(
 ) -> None:
     """Batch-read from the offline feature store.
 
+    \f
     Args:
         ctx: Click context.
         name: Feature view name.
@@ -524,7 +582,9 @@ def fv_read(
             else:
                 df = _read_bounded_batch(fv, start_time, end_time, limit)
     except Exception as exc:  # noqa: BLE001
-        raise click.ClickException(f"Batch read failed: {exc}") from exc
+        raise click.ClickException(
+            f"Could not read feature view '{name}': {exc}"
+        ) from exc
 
     if output_file:
         output.write_dataframe(
@@ -544,13 +604,90 @@ def fv_read(
     output.print_frame(df)
 
 
+@fv_group.command("preview")
+@click.argument("name")
+@click.option("--version", type=int, help="Feature view version; defaults to latest.")
+@click.option(
+    "--limit", "n", type=int, default=10, show_default=True, help="Rows, at most 100."
+)
+@click.option(
+    "--td-version",
+    type=int,
+    help="Bound the rows to this training dataset's event time range.",
+)
+@click.pass_context
+def fv_preview(
+    ctx: click.Context,
+    name: str,
+    version: int | None,
+    n: int,
+    td_version: int | None,
+) -> None:
+    """Show the first rows of a feature view.
+
+    Rows carry the view's keys and event time. They come from the Query
+    Service untransformed: transformation functions do not run.
+
+    \f
+    Args:
+        ctx: Click context.
+        name: Feature view name.
+        version: Feature view version.
+        n: Number of rows.
+        td_version: Training dataset version whose range bounds the rows.
+    """
+    from hopsworks.cli.commands.fg import _truncate_cell
+    from hopsworks_common.core import rest
+
+    fs = session.get_feature_store(ctx)
+    fv = _get_fv(ctx, name, version)
+    params: dict[str, Any] = {"limit": n}
+    if td_version is not None:
+        params["td_version"] = td_version
+    try:
+        payload = rest._send_request(
+            "GET",
+            rest._project_path(
+                "featurestores",
+                fs.id,
+                "featureview",
+                fv.name,
+                "version",
+                fv.version,
+                "preview",
+            ),
+            query_params=params,
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise click.ClickException(
+            f"Could not preview feature view '{name}': {exc}"
+        ) from exc
+    rows = [
+        {cell["columnName"]: cell.get("columnValue") for cell in item["row"]}
+        for item in (payload or {}).get("items") or []
+    ]
+
+    if output.JSON_MODE:
+        output.print_json(rows)
+        return
+    if not rows:
+        output.info("No rows.")
+        return
+    columns = list(rows[0])
+    output.print_table(
+        columns, [[_truncate_cell(row.get(c, "")) for c in columns] for row in rows]
+    )
+
+
 @fv_group.command("delete")
 @click.argument("name")
 @click.option(
     "--version", type=int, help="Feature view version; required when multiple exist."
 )
 @click.option("--yes", is_flag=True, help="Skip confirmation prompt.")
-@click.option("--force", is_flag=True, help="Delete even when training data exists.")
+@click.option(
+    "--force", is_flag=True, help="Delete even when models or deployments use it."
+)
 @click.pass_context
 def fv_delete(
     ctx: click.Context,
@@ -561,34 +698,35 @@ def fv_delete(
 ) -> None:
     """Delete a feature view and its training datasets.
 
+    \f
     Args:
         ctx: Click context.
         name: Feature view name.
         version: Feature view version.
         yes: Skip confirmation when True.
-        force: Pass ``force=True`` to the SDK.
+        force: Pass `force=True` to the SDK.
     """
     fv = _get_fv(ctx, name, version, exact=True)
 
-    if not yes and not output.JSON_MODE:
-        click.confirm(
-            f"Delete feature view '{name}' v{getattr(fv, 'version', '?')}?",
-            abort=True,
-        )
+    if not yes:
+        output.confirm(f"Delete feature view '{name}' v{getattr(fv, 'version', '?')}?")
     try:
         fv.delete(force=force) if force else fv.delete()
     except Exception as exc:  # noqa: BLE001
-        raise click.ClickException(f"Delete failed: {exc}") from exc
+        raise click.ClickException(
+            f"Could not delete feature view '{name}': {exc}"
+        ) from exc
     output.success("✓ Deleted feature view %s", name)
 
 
-@fv_group.command("tags")
+@fv_tag_group.command("list")
 @click.argument("name")
 @click.option("--version", type=int, help="Feature view version.")
 @click.pass_context
 def fv_tags(ctx: click.Context, name: str, version: int | None) -> None:
     """Show all tags attached to a feature view.
 
+    \f
     Args:
         ctx: Click context.
         name: Feature view name.
@@ -602,7 +740,7 @@ def fv_tags(ctx: click.Context, name: str, version: int | None) -> None:
     output.render_tags(tags)
 
 
-@fv_group.command("add-tag")
+@fv_tag_group.command("add")
 @click.argument("name")
 @click.argument("tag")
 @click.option("--value", required=True, help="Tag value, JSON or a plain string.")
@@ -613,6 +751,7 @@ def fv_add_tag(
 ) -> None:
     """Attach a tag (name/value pair) to a feature view.
 
+    \f
     Args:
         ctx: Click context.
         name: Feature view name.
@@ -628,7 +767,7 @@ def fv_add_tag(
     output.success("✓ Added tag '%s' to %s", tag, name)
 
 
-@fv_group.command("remove-tag")
+@fv_tag_group.command("remove")
 @click.argument("name")
 @click.argument("tag")
 @click.option(
@@ -638,6 +777,7 @@ def fv_add_tag(
 def fv_remove_tag(ctx: click.Context, name: str, tag: str, version: int | None) -> None:
     """Remove a tag from a feature view.
 
+    \f
     Args:
         ctx: Click context.
         name: Feature view name.
@@ -652,13 +792,14 @@ def fv_remove_tag(ctx: click.Context, name: str, tag: str, version: int | None) 
     output.success("✓ Removed tag '%s' from %s", tag, name)
 
 
-@fv_group.command("keywords")
+@fv_keyword_group.command("list")
 @click.argument("name")
 @click.option("--version", type=int, help="Feature view version.")
 @click.pass_context
 def fv_keywords(ctx: click.Context, name: str, version: int | None) -> None:
     """Show all keywords attached to a feature view.
 
+    \f
     Args:
         ctx: Click context.
         name: Feature view name.
@@ -679,7 +820,7 @@ def fv_keywords(ctx: click.Context, name: str, version: int | None) -> None:
     output.print_table(["KEYWORD", "ADDED"], rows)
 
 
-@fv_group.command("add-keyword")
+@fv_keyword_group.command("add")
 @click.argument("name")
 @click.argument("keyword")
 @click.option("--version", type=int, help="Feature view version.")
@@ -689,6 +830,7 @@ def fv_add_keyword(
 ) -> None:
     """Attach a keyword to a feature view.
 
+    \f
     Args:
         ctx: Click context.
         name: Feature view name.
@@ -703,7 +845,7 @@ def fv_add_keyword(
     output.success("✓ Added keyword '%s' to %s", keyword, name)
 
 
-@fv_group.command("remove-keyword")
+@fv_keyword_group.command("remove")
 @click.argument("name")
 @click.argument("keyword")
 @click.option(
@@ -715,6 +857,7 @@ def fv_remove_keyword(
 ) -> None:
     """Remove a keyword from a feature view.
 
+    \f
     Args:
         ctx: Click context.
         name: Feature view name.
@@ -896,7 +1039,7 @@ def _resolve_transforms(fs: Any, transforms: tuple[str, ...]) -> list[Any]:
             fn = fs.get_transformation_function(name=fn_name.strip())
         except Exception as exc:  # noqa: BLE001
             raise click.ClickException(
-                f"Transformation '{fn_name}' not found: {exc}"
+                f"Could not find transformation function '{fn_name}': {exc}"
             ) from exc
         # The SDK pattern for attaching a TF to a column is calling the
         # HopsworksUdf with the column name as input.

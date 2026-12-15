@@ -21,6 +21,7 @@ import json
 import humps
 from hopsworks_apigen import public
 from hopsworks_common import client, constants, usage, util
+from hopsworks_common.app import absolute_url
 from hopsworks_common.core import execution_api, execution_pod_log
 from hopsworks_common.engine import execution_engine
 
@@ -51,10 +52,12 @@ class Execution:
         resources_id=None,
         attempts=None,
         files_progress=None,
+        total_ingested_records=None,
         **kwargs,
     ):
         self._id = id
         self._files_progress = files_progress
+        self._total_ingested_records = total_ingested_records
         self._rerun_count = rerun_count
         self._resources = resources
         self._resources_id = resources_id
@@ -249,9 +252,9 @@ class Execution:
     @property
     def success(self) -> bool | None:
         """Boolean to indicate if execution ran successfully or failed."""
-        is_spark_job = (
-            self.job_type.lower() == "spark" or self.job_type.lower() == "pyspark"
-        )
+        if self.state in constants.JOBS.FAILED_WITHOUT_FINAL_STATUS:
+            return False
+        is_spark_job = (self.job_type or "").lower() in ("spark", "pyspark")
 
         if not is_spark_job:
             if self.state in constants.JOBS.ERROR_STATES:
@@ -281,6 +284,12 @@ class Execution:
 
     @public
     @property
+    def total_ingested_records(self) -> int | None:
+        """Number of rows an ingestion job loaded, or `None` for other jobs and for a backend that does not report it."""
+        return self._total_ingested_records
+
+    @public
+    @property
     def app_url(self) -> str | None:
         """URL to the Python App UI (Streamlit) if the execution is running.
 
@@ -293,14 +302,7 @@ class Execution:
             and isinstance(self._monitoring, dict)
             and self._monitoring.get("appUrl")
         ):
-            _client = client._get_instance()
-            base_url = _client._base_url.rstrip("/")
-            app_url = str(self._monitoring["appUrl"]).lstrip("/")
-            if app_url.startswith(("http://", "https://")):
-                return app_url
-            if app_url.startswith("hopsworks-api/"):
-                return base_url + "/" + app_url
-            return base_url + "/hopsworks-api/" + app_url
+            return absolute_url(str(self._monitoring["appUrl"]))
         return None
 
     @public

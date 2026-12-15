@@ -14,6 +14,7 @@ from click.testing import CliRunner
 from hopsworks.cli import health, session, system_doc, teardown
 from hopsworks.cli.commands import mlsystem
 from hopsworks.cli.main import cli
+from hopsworks_common import client
 from hopsworks_common.core import ml_system_api
 
 from tests.cli.helpers import invoke
@@ -26,6 +27,7 @@ ORIGIN = "https://github.com/o/r"
 def project(monkeypatch):
     project = mock.Mock(name="Project")
     project.name = "churndemo"
+    project.backing_name = "churndemo"
     project.get_model_serving.return_value.get_deployment.return_value = None
     monkeypatch.setattr(session, "get_project", lambda ctx: project)
     monkeypatch.setattr(teardown, "require_data_owner", lambda project: None)
@@ -103,7 +105,7 @@ def test_an_origin_without_a_work_tree_is_refused(tmp_path, monkeypatch):
         ]
     )
     monkeypatch.setattr(mlsystem.subprocess, "run", run)
-    with pytest.raises(click.ClickException, match="cannot find the Git work tree"):
+    with pytest.raises(click.ClickException, match="Cannot find the Git work tree"):
         mlsystem.code_location(tmp_path)
 
 
@@ -178,7 +180,9 @@ def test_an_ambiguous_name_needs_the_id(project, registry):
 def test_delete_as_json_reports_each_step(project, registry):
     entries, removed = registry
     entries.append({"id": 8, "name": "Recs", "pathToCode": ORIGIN})
-    done = CliRunner().invoke(cli, ["--json", "factory", "system", "delete", "8"])
+    done = CliRunner().invoke(
+        cli, ["--json", "factory", "system", "delete", "8", "--yes"]
+    )
     assert done.exit_code == 0, done.output
     assert json.loads(done.stdout) == {
         "system": 8,
@@ -190,7 +194,7 @@ def test_delete_as_json_reports_each_step(project, registry):
     assert removed == [8]
 
 
-def test_delete_asks_first(project, registry):
+def test_delete_asks_first(project, registry, tty):
     entries, removed = registry
     entries.append({"id": 8, "name": "Recs", "pathToCode": ORIGIN})
     done = CliRunner().invoke(cli, ["factory", "system", "delete", "8"], input="n\n")
@@ -246,6 +250,79 @@ def test_assets_another_system_names_are_listed_as_kept(
     assert "kept app churn-app: churn-copy names it too" in done.output
     assert "app churn-app" not in deleted
     assert removed == [7]
+
+
+def test_a_data_source_stays_with_the_feature_group_the_same_delete_kept(
+    project, registry, home, monkeypatch
+):
+    entries, removed = registry
+    doc = {
+        "data": {"feature_group": "orders", "version": 1},
+        "ingestion": {"sources": [{"name": "churn_crm", "reused": False}]},
+    }
+    _system(home, "churn", doc, entries, 7)
+    group = mock.Mock(description="made by sales", version=1)
+    fs = project.get_feature_store.return_value
+    fs.id = 67
+    fs.get_feature_group.return_value = group
+    fs.get_feature_groups.return_value = [group]
+    answers = {
+        ("GET", "churn_crm"): {"id": 5},
+        ("GET", "featuregroups"): [
+            {
+                "name": "orders",
+                "version": 1,
+                "dataSource": {"storageConnector": {"id": 5}},
+            }
+        ],
+        ("DELETE", "churn_crm"): None,
+    }
+    sent = []
+
+    def send(method, path, **_):
+        sent.append((method, path[-1]))
+        return answers[(method, path[-1])]
+
+    monkeypatch.setattr(
+        client,
+        "_get_instance",
+        lambda: mock.Mock(_project_id=119, _send_request=send),
+    )
+    delete = teardown.Deleter.delete
+    checked = {"feature group", "data source"}
+    monkeypatch.setattr(
+        teardown.Deleter,
+        "delete",
+        lambda self, asset: delete(self, asset) if asset.kind in checked else "gone",
+    )
+    done = CliRunner().invoke(
+        cli, ["--json", "factory", "system", "delete", "7", "--assets", "--yes"]
+    )
+    assert ("DELETE", "churn_crm") not in sent
+    group.delete.assert_not_called()
+    assert done.exit_code == 0, done.output
+    outcomes = {s["step"]: s["outcome"] for s in json.loads(done.stdout)["steps"]}
+    assert (
+        "not created by churn" in outcomes["feature group orders v1 (if churn made it)"]
+    )
+    assert outcomes["data source churn_crm"] == (
+        "kept data source churn_crm: orders v1 uses it"
+    )
+    assert removed == [7]
+
+
+def test_the_plan_says_when_a_data_source_is_kept(project, registry, home, monkeypatch):
+    entries, removed = registry
+    doc = {"ingestion": {"sources": [{"name": "churn_crm", "reused": False}]}}
+    _system(home, "churn", doc, entries, 7)
+    monkeypatch.setenv("HOPS_NO_INPUT", "1")
+    asked = CliRunner().invoke(cli, ["factory", "system", "delete", "7", "--assets"])
+    assert asked.exit_code == 1
+    assert (
+        "  data source churn_crm\n" in asked.output
+        and "  a data source is kept if other feature groups use it\n" in asked.output
+    )
+    assert removed == []
 
 
 @pytest.mark.parametrize("assets_to_delete", [True, False], ids=["assets", "no-assets"])
@@ -317,7 +394,8 @@ def test_partial_cleanup_holds_the_lease_while_it_deletes(
     job = project.get_job_api.return_value.get_job.return_value
     job.delete.side_effect = lambda: held.append(system_doc.lease(directory))
     done = CliRunner().invoke(
-        cli, ["factory", "system", "delete-assets", "7", "--job", "churn-train"]
+        cli,
+        ["factory", "system", "delete-assets", "7", "--yes", "--job", "churn-train"],
     )
     assert done.exit_code == 0, done.output
     assert held[0] is not None
@@ -333,13 +411,15 @@ def test_partial_cleanup_leaves_the_jobs_of_a_more_specific_system(
     _system(home, "sales-eu", {"system": {}}, entries, 9)
     job = project.get_job_api.return_value.get_job.return_value
     done = CliRunner().invoke(
-        cli, ["factory", "system", "delete-assets", "7", "--job", "sales-eu-train"]
+        cli,
+        ["factory", "system", "delete-assets", "7", "--yes", "--job", "sales-eu-train"],
     )
     assert done.exit_code == 1
     assert "carries the name of the system sales-eu" in done.output
     job.delete.assert_not_called()
     done = CliRunner().invoke(
-        cli, ["factory", "system", "delete-assets", "7", "--job", "sales-train"]
+        cli,
+        ["factory", "system", "delete-assets", "7", "--yes", "--job", "sales-train"],
     )
     assert done.exit_code == 0, done.output
     job.delete.assert_called_once()
@@ -458,7 +538,7 @@ def test_a_hopsfs_checkout_whose_git_repository_is_deleted_is_retried_as_before(
 
 
 def test_a_system_registered_inside_it_during_the_prompt_stops_the_delete(
-    project, registry, home, monkeypatch
+    project, registry, home, monkeypatch, tty
 ):
     entries, removed = registry
     sales = _system(home, "sales", {"system": {}}, entries, 7)
@@ -477,7 +557,7 @@ def test_a_system_registered_inside_it_during_the_prompt_stops_the_delete(
 
 
 def test_a_checkout_moved_during_the_prompt_stops_the_delete(
-    project, registry, home, monkeypatch
+    project, registry, home, monkeypatch, tty
 ):
     entries, removed = registry
     sales = _system(home, "sales", {"system": {}}, entries, 7)
@@ -495,7 +575,7 @@ def test_a_checkout_moved_during_the_prompt_stops_the_delete(
 
 
 def test_a_delete_run_inside_the_system_directory_names_it(
-    project, registry, home, monkeypatch
+    project, registry, home, monkeypatch, tty
 ):
     entries, _ = registry
     churn = _system(home, "churn", {"system": {}}, entries, 7)
@@ -529,7 +609,7 @@ def test_partial_cleanup_needs_the_system_yaml_under_the_lease(
         cli, ["factory", "system", "delete-assets", "7", "--table", "sales_input:1"]
     )
     assert done.exit_code == 1
-    assert "cannot read the system.yaml of sales" in done.output
+    assert "Cannot read the system.yaml of sales" in done.output
     project.get_feature_store.assert_not_called()
 
 
@@ -609,7 +689,7 @@ def test_a_system_in_a_root_directory_has_no_name_to_tell_its_assets_by():
     ids=["a-build-step", "a-claim"],
 )
 def test_the_recheck_under_the_lease_stops_only_for_what_the_plan_reads(
-    project, registry, home, monkeypatch, change, stops
+    project, registry, home, monkeypatch, change, stops, tty
 ):
     entries, removed = registry
     _system(home, "sales", {"system": {}}, entries, 7)
@@ -692,7 +772,7 @@ def test_partial_cleanup_keeps_a_table_a_system_it_cannot_read_may_use(
         + ["--table", "sales_orders:1"],
     )
     assert done.exit_code == 1
-    assert "cannot read the system.yaml of reporting" in done.output
+    assert "Cannot read the system.yaml of reporting" in done.output
     table.delete.assert_not_called()
     project.get_job_api.return_value.get_job.return_value.delete.assert_not_called()
 
@@ -815,7 +895,7 @@ def churn(tmp_path, monkeypatch):
 def test_an_unknown_system_directory(churn):
     done = invoke("factory", "system", "dir", "nope")
     assert done.exit_code == 1
-    assert "no system 'nope'" in done.output
+    assert "No system 'nope'" in done.output
 
 
 def test_write_doc_as_json_returns_the_new_digest(churn, tmp_path):
@@ -842,19 +922,19 @@ def test_write_doc_as_json_returns_the_new_digest(churn, tmp_path):
 
 
 def test_lease_show_without_a_lease(churn):
-    done = invoke("factory", "system", "lease", "show", "churn")
+    done = invoke("factory", "system", "lease", "info", "churn")
     assert done.exit_code == 1
-    assert "no build lease" in done.output
+    assert "No build lease" in done.output
 
 
 def test_lease_acquire_and_show_as_json_and_text(churn):
     taken = invoke("--json", "factory", "system", "lease", "acquire", "churn")
     assert taken.exit_code == 0, taken.output
     token = json.loads(taken.stdout)["token"]
-    shown = invoke("--json", "factory", "system", "lease", "show", "churn")
+    shown = invoke("--json", "factory", "system", "lease", "info", "churn")
     assert json.loads(shown.stdout)["token"] == token
     assert json.loads(shown.stdout)["expired"] is False
-    text = invoke("factory", "system", "lease", "show", "churn")
+    text = invoke("factory", "system", "lease", "info", "churn")
     assert f"token: {token}" in text.output
     assert "expired: False" in text.output
 
@@ -868,8 +948,8 @@ def test_lease_renew_needs_a_token(churn):
 def test_lease_release_with_another_token_leaves_it(churn):
     system_doc.acquire(churn)
     done = invoke("factory", "system", "lease", "release", "churn", "--token", "x")
-    assert done.exit_code == 0
-    assert "No lease held with that token" in done.output
+    assert done.exit_code == 4
+    assert "no build lease of churn is held with that token" in done.output
     assert system_doc.lease(churn) is not None
 
 
@@ -887,7 +967,11 @@ def test_cleanup_respects_the_manifest_slug_in_a_renamed_checkout(
     api = project.get_job_api.return_value
     api.get_jobs.return_value = jobs
     api.get_job.return_value = jobs[0]
-    args = ["--assets", "--yes"] if command == "delete" else ["--job", "sales-train"]
+    args = (
+        ["--assets", "--yes"]
+        if command == "delete"
+        else ["--yes", "--job", "sales-train"]
+    )
     result = CliRunner().invoke(cli, ["factory", "system", command, "7", *args])
     assert result.exit_code == 0, result.output
     jobs[0].delete.assert_called_once()

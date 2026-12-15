@@ -58,7 +58,7 @@ def _at(seconds: float) -> datetime:
 def project(tmp_path, monkeypatch):
     monkeypatch.setenv("HOPSFS_MOUNT", str(tmp_path))
     project = mock.Mock(name="Project")
-    project.name = "Demo"
+    project.name = project.backing_name = "Demo"
     project.get_job_api.return_value.get_job.side_effect = RuntimeError("no jobs api")
     project.get_trino_api.return_value.connect.return_value.cursor.side_effect = (
         RuntimeError("table not readable")
@@ -174,7 +174,7 @@ def _semantic_fact(tmp_path, monkeypatch, data_changed: bool) -> dict:
     monkeypatch.setenv("HOPSFS_MOUNT", str(tmp_path))
     monkeypatch.setattr(silver_status, "_layout", lambda table: None)
     return silver_status._table(
-        SimpleNamespace(name="demo"),
+        SimpleNamespace(name="demo", backing_name="demo"),
         None,
         {"name": "orders", "version": 1, "kind": "semantic", "cadence": "daily"},
         {"freshness": {"max_age_hours": {"daily": 26}}},

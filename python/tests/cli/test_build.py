@@ -100,7 +100,9 @@ def _doc(target: Path) -> dict:
 
 
 @pytest.mark.parametrize("git", [True, False], ids=["git", "no-git"])
-def test_an_example_asks_only_where_the_code_goes(tmp_path, monkeypatch, quiet, git):
+def test_an_example_asks_only_where_the_code_goes(
+    tmp_path, monkeypatch, quiet, git, tty
+):
     if not git:
         without_git(monkeypatch, tmp_path)
     done = _example(tmp_path, monkeypatch, ["1"], "churn-example")
@@ -117,7 +119,7 @@ def test_an_example_asks_only_where_the_code_goes(tmp_path, monkeypatch, quiet, 
 
 
 def test_the_helpdesk_example_keeps_its_llm_in_account_env_vars(
-    tmp_path, monkeypatch, quiet
+    tmp_path, monkeypatch, quiet, tty
 ):
     """The key goes to the account settings, never to the screen or system.yaml."""
     from hopsworks_common.core import env_var_api
@@ -217,7 +219,9 @@ def test_the_build_starts_in_the_system_directory(tmp_path, monkeypatch, quiet):
     assert "logs-*/" in ignored.splitlines() and "*.log" in ignored.splitlines()
 
 
-def test_the_ui_starts_an_example_by_name_and_resumes_it(tmp_path, monkeypatch, quiet):
+def test_the_ui_starts_an_example_by_name_and_resumes_it(
+    tmp_path, monkeypatch, quiet, tty
+):
     done = _example(tmp_path, monkeypatch, ["1"], "recs-example")
     assert done.exit_code == 0, done.output
     assert _doc(tmp_path / "recs-example")["system"]["repo"] == {"url": "new"}
@@ -472,6 +476,23 @@ def test_a_system_from_an_older_template_still_resumes(tmp_path, monkeypatch, qu
     assert done.exit_code == 0, done.output
 
 
+def test_a_met_system_without_its_budget_is_not_built(tmp_path, monkeypatch, quiet):
+    first = _example(tmp_path, monkeypatch, ["1"], "churn-example")
+    assert first.exit_code == 0, first.output
+    target = tmp_path / "churn-example"
+    doc = _doc(target)
+    assert "budget" not in doc["requirements"]
+    doc["requirements"].update(status="met", problem={"task": "classification"})
+    (target / "system.yaml").write_text(yaml.safe_dump(doc), encoding="utf-8")
+    launched = []
+    monkeypatch.setattr(analytics, "_launch", lambda *args: launched.append(args))
+    done = _run(tmp_path, monkeypatch, [], "churn-example")
+    assert done.exit_code == 1
+    assert "cannot be built yet" in done.output
+    assert "requirements.budget.training.per_run" in done.output
+    assert not launched
+
+
 def test_an_agent_with_data_sources_keeps_its_account_llm(tmp_path, monkeypatch, quiet):
     path = _answers(
         tmp_path,
@@ -616,3 +637,27 @@ def test_tracing_switched_off_in_the_form_asks_for_nothing():
 def test_a_tracing_answer_outside_its_range_is_refused(kind, tracing, message):
     with pytest.raises(click.BadParameter, match=message):
         build._tracing_record(tracing, kind)
+
+
+class _Wanted:
+    doc = {"inference": {"agent": {"llm": {"provider": "set"}}}}
+    requirements = {"data_sources": [{"kind": "synthetic"}], "sla": {"realtime": {}}}
+
+    def put(self, dotted, value, append=False):
+        pass
+
+    def save(self):
+        pass
+
+
+@pytest.mark.parametrize("step", [build._realtime, build._agent])
+def test_an_app_to_try_the_system_defaults_to_no(monkeypatch, step):
+    asked = []
+    monkeypatch.setattr(
+        build.output, "ask", lambda text, default: asked.append(default) or default
+    )
+    monkeypatch.setattr(build, "_data", lambda *a: None)
+    system = _Wanted()
+    system.requirements = {"data_sources": [], "sla": {"realtime": {}}}
+    step(None, system, None)
+    assert asked == [False]

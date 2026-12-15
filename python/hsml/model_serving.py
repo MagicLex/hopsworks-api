@@ -90,11 +90,13 @@ class ModelServing:
         project_name: str,
         project_id: int,
         project_namespace: str | None = None,
+        project_backing_name: str | None = None,
         **kwargs,
     ):
         self._project_name = project_name
         self._project_id = project_id
         self._project_namespace = project_namespace
+        self._project_backing_name = project_backing_name or project_name
 
         self._serving_api = serving_api.ServingApi()
 
@@ -549,7 +551,7 @@ class ModelServing:
 
             # Or an already-uploaded HopsFS path:
             my_transformer = ms.create_transformer(
-                script_file="/Projects/<project>/Resources/my_transformer.py"
+                script_file="/Projects/<backing name>/Resources/my_transformer.py"
             )
 
             # Or the Transformer class directly:
@@ -723,6 +725,7 @@ class ModelServing:
         chat_config: dict[str, Any] | str | None = None,
         public_card: bool | None = None,
         llm: dict[str, str] | None = None,
+        env_vars: dict[str, str] | None = None,
     ) -> Deployment:
         """Deploy a Python script or package as an agent.
 
@@ -812,6 +815,7 @@ class ModelServing:
                 Model of the project's LLM gateway that code in the agent gets by default, as `{"source": "PROJECT" | "SHARED" | "EXTERNAL", "id": ...}` taken from [`ModelServing.get_llm_models`][hsml.model_serving.ModelServing.get_llm_models].
                 When omitted, a new agent follows the project default model and an existing agent keeps its choice.
                 To make an existing agent follow the project default again, set `{"source": "DEFAULT"}`.
+            env_vars: Environment variables of the agent's predictor. A redeploy adds or replaces these keys and keeps the others.
 
         Returns:
             The deployment metadata object.
@@ -927,7 +931,7 @@ class ModelServing:
                     ds_api, env, entry_abs, agent_dir
                 )
             # The serving backend expects the script path under /Projects/<proj>/...
-            script_file = util._convert_to_abs(script_file, self._project_name)
+            script_file = util._convert_to_abs(script_file, self._project_backing_name)
 
         if requirements_abs is not None:
             req_remote = ds_api.upload(requirements_abs, agent_dir, overwrite=True)
@@ -951,6 +955,7 @@ class ModelServing:
             git_auto_redeploy=git_auto_redeploy if git_backed else False,
             knative_mode=knative_mode,
             llm=llm,
+            env_vars=env_vars,
         )
 
         existing = self.get_deployment(name)
@@ -1003,6 +1008,13 @@ class ModelServing:
             # already preserved by the backend.
             if framework is None:
                 predictor._agent_framework = existing.predictor.agent_framework
+            # A redeploy keeps the agent's other variables (its own, and the ones Hopsworks reads back); the
+            # keys passed here win.
+            if existing.predictor.env_vars:
+                predictor._env_vars = {
+                    **existing.predictor.env_vars,
+                    **(env_vars or {}),
+                }
         # Always set, `custom` when nothing names one: the framework is what tells the platform this
         # deployment is an agent rather than a plain Python endpoint (it leaves the inference logger
         # sidecar out of an agent's pods, and a plain endpoint needs it for fv.log()).
@@ -1438,7 +1450,7 @@ class ModelServing:
     @property
     def project_path(self):
         """Path of the project the registry is connected to."""
-        return f"/Projects/{self._project_name}"
+        return f"/Projects/{self._project_backing_name}"
 
     @public
     @property

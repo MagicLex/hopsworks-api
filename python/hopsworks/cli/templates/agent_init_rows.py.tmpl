@@ -1,0 +1,129 @@
+
+
+# An external feature group has no Trino table. Its rows are read through the Hopsworks
+# Query Service, all of them, and kept for ROWS_TTL_S seconds; filters, grouping and
+# metrics are applied to the rows read, in pandas.
+ROWS_BOUND = @@BOUND@@
+ROWS_TTL_S = 600
+_rows = {}
+_rows_locks = {}
+
+OPS = {
+    "==": lambda column, value: column == value,
+    "!=": lambda column, value: column != value,
+    ">": lambda column, value: column > value,
+    ">=": lambda column, value: column >= value,
+    "<": lambda column, value: column < value,
+    "<=": lambda column, value: column <= value,
+    "in": lambda column, value: column.isin(
+        value if isinstance(value, list) else [value]
+    ),
+}
+# The tool's name of a metric and the pandas method that computes it.
+METRICS = {
+    "count": "count",
+    "sum": "sum",
+    "avg": "mean",
+    "min": "min",
+    "max": "max",
+    "count_distinct": "nunique",
+}
+
+
+def load_rows(fg, table, ingest):
+    """The rows of `fg`, read again after ROWS_TTL_S; a source past ROWS_BOUND rows is refused.
+
+    A refusal is kept for ROWS_TTL_S too, so a source past the bound is read once per period
+    and not once per question. Every call, filtered or not, answers from this one read.
+    """
+    # One read of a table at a time: questions that arrive together wait for it and share its rows.
+    with _rows_locks.setdefault(table, threading.Lock()):
+        kept = _rows.get(table)
+        if kept and time.monotonic() - kept[0] < ROWS_TTL_S:
+            if isinstance(kept[1], str):
+                raise ValueError(kept[1])
+            return kept[1]
+        _rows.pop(table, None)
+        rows = fg.read(dataframe_type="pandas", limit=ROWS_BOUND + 1)
+        if len(rows) > ROWS_BOUND:
+            refusal = (
+                f"{table} has more than {ROWS_BOUND:,} rows and is an external feature "
+                "group: an agent cannot load it per question. Copy it into a table with "
+                f"`{ingest}` and build the agent on the ingested group."
+            )
+            _rows[table] = (time.monotonic(), refusal)
+            raise ValueError(refusal)
+        _rows[table] = (time.monotonic(), rows)
+        return rows
+
+
+def known(value, allowed, what):
+    if value not in allowed:
+        raise ValueError(f"Unknown {what} {value!r}. Use one of: {', '.join(allowed)}.")
+    return value
+
+
+def query_rows(
+    rows,
+    columns=None,
+    filters=None,
+    group_by=None,
+    metrics=None,
+    order_by=None,
+    limit=MAX_ROWS,
+):
+    """Filter, group and aggregate `rows` in pandas: at most MAX_ROWS rows back, as JSON values."""
+    names = list(rows.columns)
+    for f in filters or []:
+        column = rows[known(f["column"], names, "column")]
+        rows = rows[OPS[known(f["op"], list(OPS), "op")](column, f["value"])]
+    wanted = []
+    for m in metrics or []:
+        fn, column = known(m["fn"], list(METRICS), "fn"), m.get("column")
+        if column is None and fn != "count":
+            raise ValueError(f"{fn} needs a column.")
+        if column is not None:
+            known(column, names, "column")
+        wanted.append((f"{fn}_{column}" if column else fn, column, METRICS[fn]))
+    group_by = [known(c, names, "column") for c in group_by or []]
+    if group_by:
+        grouped = rows.groupby(group_by, dropna=False)
+        out = grouped.size().to_frame("_rows")
+        for name, column, method in wanted:
+            out[name] = (
+                out["_rows"] if column is None else getattr(grouped[column], method)()
+            )
+        out = out.drop(columns="_rows").reset_index()
+    elif wanted:
+        out = pd.DataFrame(
+            [
+                {
+                    name: len(rows)
+                    if column is None
+                    else getattr(rows[column], method)()
+                    for name, column, method in wanted
+                }
+            ]
+        )
+    else:
+        out = rows[
+            list(dict.fromkeys(known(c, names, "column") for c in columns or names))
+        ]
+    if order_by:
+        out = out.sort_values(
+            [
+                known(o["column"], list(out.columns), "order_by column")
+                for o in order_by
+            ],
+            ascending=[not o.get("descending", False) for o in order_by],
+        )
+    cut = out.head(max(1, min(int(limit), MAX_ROWS)))
+    # to_json turns numpy numbers, timestamps and NaN into JSON numbers, ISO strings and null.
+    return json.loads(
+        cut.to_json(
+            orient="records",
+            date_format="iso",
+            double_precision=15,
+            default_handler=str,
+        )
+    )

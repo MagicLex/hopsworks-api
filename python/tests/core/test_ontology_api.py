@@ -48,6 +48,7 @@ def hopsworks_client(mocker):
     fake = Mock()
     fake._project_id = 119
     fake._project_name = "demo project"
+    fake._project_backing_name = "demo_project000"
     fake._base_url = "https://hopsworks.example:443/"
     fake._verify = "/tmp/ca.pem"
     fake._send_request.return_value = {
@@ -716,8 +717,8 @@ class TestCheckpoint:
             "head_generation": 13,
             "published_at": "2026-11-30T09:45:00",
             "graph_model": 2,
-            "owner_path": "/hopsfs/Users/meb10000/sales-ontology/relate/graph/checkpoint-6f2c",
-            "project_copy": "/hopsfs/Resources/ontology/sales-ontology/graph",
+            "owner_path": "/Projects/demo_project000/Users/meb10000/sales-ontology/relate/graph/checkpoint-6f2c",
+            "project_copy": "/Projects/demo_project000/Resources/ontology/sales-ontology/graph",
         }
 
     @pytest.mark.parametrize(
@@ -908,8 +909,8 @@ class TestProjectCopy:
             "published_at": None,
             "graph_model": None,
             "owner_path": None,
-            "project_copy": "/hopsfs/Resources/ontology/sales-ontology/graph",
-            "copy_path": "/hopsfs/Resources/ontology/sales-ontology/graph/checkpoint-000000000012-6f2c",
+            "project_copy": "/Projects/demo_project000/Resources/ontology/sales-ontology/graph",
+            "copy_path": "/Projects/demo_project000/Resources/ontology/sales-ontology/graph/checkpoint-000000000012-6f2c",
         }
 
     def test_a_newer_copy_whose_manifest_does_not_match_its_name_is_passed_over(
@@ -1063,7 +1064,7 @@ class TestRequests:
         args, kwargs = request.call_args_list[0]
         assert args == (
             "GET",
-            "https://hopsworks.example:443/hopsworks-api/pythonapp/demo%20project/sales/api/terms",
+            "https://hopsworks.example:443/hopsworks-api/pythonapp/demo_project000/sales/api/terms",
         )
         assert kwargs["params"] == {"query": "cust"}
         assert kwargs["cookies"] == {"proxy_session": "minted"}
@@ -1094,6 +1095,7 @@ class TestRequests:
         other = Mock()
         other._project_id = hopsworks_client._project_id
         other._project_name = hopsworks_client._project_name
+        other._project_backing_name = hopsworks_client._project_backing_name
         other._base_url = hopsworks_client._base_url
         other._verify = hopsworks_client._verify
         other._send_request.return_value = {

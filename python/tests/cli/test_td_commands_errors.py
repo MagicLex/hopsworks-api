@@ -72,7 +72,7 @@ def test_split_parquet_export_keeps_flight_map_units_and_pandas_label_dtype(
     client._get_flight_info.return_value.endpoints = [SimpleNamespace(ticket=b"test")]
     dtype = pa.map_(pa.string(), pa.timestamp("ns"))
     table = pa.table({"clocks": pa.array([None, []], dtype)})
-    client._connection.do_get.return_value = table.to_reader()
+    client._connection_for_read.return_value.do_get.return_value = table.to_reader()
     labels = pd.DataFrame({"label": pd.Series([1, None], dtype="Int64")})
 
     def read(*args, **kwargs):
@@ -130,7 +130,7 @@ def test_td_list_shows_each_split_with_its_share(view):
     [
         (
             mock.Mock(side_effect=RuntimeError("boom")),
-            "Feature view 'view' not found: boom",
+            "Could not find feature view 'view': boom",
         ),
         (mock.Mock(return_value=None), "Feature view 'view' not found."),
     ],
@@ -171,7 +171,7 @@ def test_removing_a_keyword_without_a_feature_view_version_refuses_when_several_
         (["list", "view"], "get_training_datasets", "Could not list training datasets"),
         (["compute", "view", "1"], "create_training_data", "Could not materialize training data"),
         (["read", "view", "1", "--td-version", "1"], "get_training_data", "Could not read training data"),
-        (["delete", "view", "1", "--yes"], "delete_all_training_datasets", "Delete failed"),
+        (["delete", "view", "1", "--yes"], "delete_all_training_datasets", "Could not delete training data of feature view 'view'"),
         (["keywords", "view", "1"], "get_training_dataset_keywords_metadata", "Could not read keywords"),
         (["add-keyword", "view", "1", "pii"], "add_training_dataset_keywords", "Could not add keyword"),
         (["remove-keyword", "view", "1", "pii"], "delete_training_dataset_keyword", "Could not remove keyword"),
@@ -191,7 +191,9 @@ def test_sdk_failures_are_clean_errors(view, args, method, message):
         (["--td-version", "3"], "v3", "delete_training_dataset"),
     ],
 )
-def test_td_delete_names_what_it_deletes_before_asking(view, args, target, deleted):
+def test_td_delete_names_what_it_deletes_before_asking(
+    view, tty, args, target, deleted
+):
     result = invoke("td", "delete", "view", "1", *args, input="y\n")
     assert result.exit_code == 0, result.output
     assert f"Delete training dataset {target} for view v1?" in result.output

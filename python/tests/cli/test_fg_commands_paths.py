@@ -228,7 +228,7 @@ def test_test_access_failure_is_a_clean_error(mock_project):
     )
     result = invoke("fg", "test-access", "sales")
     assert result.exit_code == 1
-    assert "Access test failed: timeout" in result.output
+    assert "Could not test access to feature group 'sales': timeout" in result.output
 
 
 def test_preview_collapses_arrays_and_truncates_long_text(fg):
@@ -388,7 +388,7 @@ def test_create_external_with_an_unknown_connector_is_a_clean_error(mock_project
         "fg", "create-external", "sales", "--connector", "s3", "--query", "q"
     )
     assert result.exit_code == 1
-    assert "Connector 's3' not found: 404" in result.output
+    assert "Could not find data source 's3': 404" in result.output
 
 
 def test_create_external_warns_with_the_servers_reason_when_statistics_fail(
@@ -824,7 +824,7 @@ def test_insert_reports_an_online_write_failing_after_the_offline_table(fg):
     result = invoke("fg", "insert", "txn", input=rows)
     assert result.exit_code == 1
     assert (
-        "Insert failed: the offline table was written, but the online write failed: "
+        "Could not insert into feature group 'txn': the offline table was written, but the online write failed: "
         "broker down"
     ) in result.output
 
@@ -1585,7 +1585,7 @@ def test_insert_leaves_types_it_does_not_convert_to_the_sdk(fg):
 
 def test_insert_without_data_on_stdin_is_refused(fg):
     result = invoke("fg", "insert", "txn", input="  \n")
-    assert result.exit_code == 1
+    assert result.exit_code == 2
     assert "No data provided." in result.output
     fg.insert.assert_not_called()
 
@@ -1693,11 +1693,11 @@ def test_derive_joins_its_parents_and_inserts_the_joined_rows(mock_project):
 @pytest.mark.parametrize(
     ("args", "code", "message"),
     [
-        (["--base", "nope"], 1, "Base FG 'nope' not found."),
-        (["--base", "boom"], 1, "Base FG 'boom' not found: down"),
+        (["--base", "nope"], 1, "Base feature group 'nope' not found."),
+        (["--base", "boom"], 1, "Could not find base feature group 'boom': down"),
         (["--base", "txn", "--join", "users SIDEWAYS id"], 2, "--join"),
-        (["--base", "txn", "--join", "nope INNER id"], 1, "Joined FG 'nope' not found."),
-        (["--base", "txn", "--join", "boom:1 INNER id"], 1, "Joined FG 'boom' not found: down"),
+        (["--base", "txn", "--join", "nope INNER id"], 1, "Joined feature group 'nope' not found."),
+        (["--base", "txn", "--join", "boom:1 INNER id"], 1, "Could not find joined feature group 'boom': down"),
     ],
 )  # fmt: skip
 def test_derive_refuses_groups_it_cannot_resolve(mock_project, args, code, message):
@@ -1767,7 +1767,7 @@ def test_append_without_columns_is_a_usage_error(fg):
         ("--force", "those feature views are left in place but will no longer work."),
     ],
 )  # fmt: skip
-def test_delete_prompt_says_what_happens_to_feature_views(fg, flag, warning):
+def test_delete_prompt_says_what_happens_to_feature_views(fg, tty, flag, warning):
     result = invoke("fg", "delete", "txn", flag, input="y\n")
     assert result.exit_code == 0, result.output
     assert warning in " ".join(result.output.split())
@@ -1802,10 +1802,12 @@ def test_stats_table_formats_each_statistic(fg):
 
 def test_stats_without_descriptive_statistics_prints_the_summary(fg):
     fg.statistics = None
-    result = invoke("fg", "stats", "txn", "--json")
+    result = invoke("fg", "stats", "info", "txn", "--json")
     assert result.exit_code == 0, result.output
-    assert json.loads(result.stdout) == {"stats": "None"}
-    assert invoke("fg", "stats", "txn").stderr.strip() == "None"
+    assert json.loads(result.stdout) == {"statistics": None}
+    shown = invoke("fg", "stats", "info", "txn").stderr
+    assert "No statistics for txn v" in shown
+    assert "hops fg stats compute txn --version" in shown
 
 
 def test_stats_read_failure_is_a_clean_error(fg):
@@ -1857,10 +1859,10 @@ def test_keywords_as_json(fg):
 @pytest.mark.parametrize(
     ("args", "method", "message"),
     [
-        (["append-features", "txn", "--features", "x:int"], "append_features", "Append failed"),
-        (["delete", "txn", "--yes"], "delete", "Delete failed"),
-        (["stats", "txn", "--compute"], "compute_statistics", "Stats compute failed"),
-        (["search", "txn", "--vector", "1"], "find_neighbors", "KNN search failed"),
+        (["feature", "add", "txn", "--features", "x:int"], "append_features", "Could not add features to feature group 'txn'"),
+        (["delete", "txn", "--yes"], "delete", "Could not delete feature group 'txn'"),
+        (["stats", "compute", "txn"], "compute_statistics", "Could not compute statistics of feature group 'txn'"),
+        (["search", "txn", "--vector", "1"], "find_neighbors", "Could not search feature group 'txn'"),
         (["keywords", "txn"], "get_keywords_metadata", "Could not read keywords"),
         (["add-keyword", "txn", "pii"], "add_keywords", "Could not add keyword"),
         (["remove-keyword", "txn", "pii"], "delete_keyword", "Could not remove keyword"),

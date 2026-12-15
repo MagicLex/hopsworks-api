@@ -16,10 +16,11 @@
 
 from __future__ import annotations
 
+import importlib.metadata
 import os
+import re
 from typing import Any
 
-import opensearchpy
 from furl import furl
 from hopsworks_apigen import also_available_as, public
 from hopsworks_common import client, usage
@@ -59,7 +60,11 @@ class OPENSEARCH_CONFIG:
 # opensearch-py 2.4.0 renamed the pool size argument from maxsize, and each version silently ignores the other name.
 _POOL_MAXSIZE_ARGUMENT = (
     OPENSEARCH_CONFIG.POOL_MAXSIZE
-    if opensearchpy.__version__[0:2] >= (2, 4)
+    if tuple(
+        int(part)
+        for part in re.findall(r"\d+", importlib.metadata.version("opensearch-py"))[:2]
+    )
+    >= (2, 4)
     else "maxsize"
 )
 
@@ -148,7 +153,7 @@ class OpenSearchApi:
             A valid opensearch index name.
         """
         _client = client._get_instance()
-        return (_client._project_name + "_" + index).lower()
+        return (_client._project_backing_name + "_" + index).lower()
 
     @public
     @usage._method_logger

@@ -58,6 +58,8 @@ from urllib.parse import urlsplit
 from hopsworks.cli import system_doc
 from hopsworks_common.core import ontology_api
 
+from hopsworks_common import events
+
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
@@ -110,6 +112,8 @@ class Asset:
             return (
                 f"semantic project {self.name} (id {self.version}, root {self.record})"
             )
+        if self.kind == "environment" and self.name.endswith("-*"):
+            return f"environments {self.name} (each user's copy)"
         if self.owned_by and self.kind == "feature group" and self.version is None:
             return f"{self.kind} {self.name} (every other version {self.owned_by} made)"
         shown = f"{self.kind} {self.name}" + (
@@ -338,6 +342,14 @@ def inventory(doc: dict, slug: str) -> list[Asset]:
 
     for path in _pipeline_paths(doc, "writes"):
         add(Asset("directory", path))
+    # A Data scientist's own copies of the app's and the system's environments
+    # (`hops app deploy`, `hops env install`): `<env>-app-env-<user>`.
+    for asset in list(found):
+        if asset.kind == "app":
+            add(Asset("environment", f"{asset.name}-app-env-*"))
+        elif asset.kind == "environment" and not asset.name.endswith("-*"):
+            base = asset.name.removesuffix("-app-env")
+            add(Asset("environment", f"{base}-app-env-*"))
     # Jobs follow the <slug>-<purpose> naming; some are named only in prose.
     add(Asset("job", f"{slug}-*"))
     if f"Resources/{slug}" != _ONTOLOGY_COPIES:
@@ -660,7 +672,7 @@ def require_data_owner(project: Any) -> None:
     )
     if role != "Data owner":
         raise click.ClickException(
-            f"only a Data owner of {getattr(project, 'name', 'the project')} can delete a "
+            f"Only a data owner of {getattr(project, 'name', 'the project')} can delete a "
             f"system's assets, and your role is {role or 'unknown'}; ask a data owner to delete it"
         )
 
@@ -852,17 +864,26 @@ class Deleter:
         sweep = asset.kind == "feature group" and asset.version is None
         if found and not mine and not sweep:
             return f"kept {asset}: not created by {asset.owned_by}"
-        stop = {"app": "stop", "job": "unschedule"}.get(asset.kind)
         for item in mine:
-            # A job with no schedule, or an app that is not running, cannot be stopped.
-            if stop:
-                with contextlib.suppress(Exception):
-                    getattr(item, stop)()
-            if asset.kind == "deployment":
-                item.delete(force=True)
-            else:
-                item.delete()
+            self.delete_one(asset.kind, item)
         return "deleted" if mine else "gone"
+
+    def delete_one(self, kind: str, item: Any) -> None:
+        """Delete one asset already read from Hopsworks: an app is stopped and a job unscheduled first, and a running deployment is stopped by its delete.
+
+        Args:
+            kind: The asset's kind.
+            item: The asset.
+        """
+        stop = {"app": "stop", "job": "unschedule"}.get(kind)
+        # A job with no schedule, or an app that is not running, cannot be stopped.
+        if stop:
+            with contextlib.suppress(Exception):
+                getattr(item, stop)()
+        if kind == "deployment":
+            item.delete(force=True)
+        else:
+            item.delete()
 
     def _app(self, asset: Asset) -> str:
         return self._each(asset, [self.project.get_app_api().get_app(asset.name)])
@@ -1161,23 +1182,73 @@ class Deleter:
         return self._environment(asset)
 
     def _data_source(self, asset: Asset) -> str:
+        """Delete the data source unless a feature group is left on it, since Hopsworks deletes every feature group made from it with it."""
+        import click
+        from hopsworks.cli.commands import datasource
         from hopsworks_common.core import rest
 
         # A data source has no description to prove whose it is.
         if asset.owned_by:
             return f"kept {asset}: not created by {asset.owned_by}"
         try:
-            rest._send_request(
-                "DELETE",
-                rest._project_path(
-                    "featurestores", self.fs.id, "storageconnectors", asset.name
-                ),
-            )
+            connector_id = datasource._get_connector(self.fs, asset.name)["id"]
+        except click.ClickException as exc:
+            if _missing(exc.__cause__ or exc):
+                return "gone"
+            raise
+        try:
+            groups = datasource._groups_on(self.fs, connector_id)
+        except click.ClickException as exc:
+            return f"kept {asset}: {exc.message}"
+        if groups:
+            return f"kept {asset}: {', '.join(groups)} use{'s' if len(groups) == 1 else ''} it"
+        try:
+            with events.tracked("datasource", "delete", name=asset.name):
+                rest._send_request(
+                    "DELETE",
+                    rest._project_path(
+                        "featurestores", self.fs.id, "storageconnectors", asset.name
+                    ),
+                    query_params={"expectedId": connector_id},
+                )
         except Exception as exc:
             if _missing(exc):
                 return "gone"
             raise
         return "deleted"
+
+    def expand(self, assets: list[Asset]) -> list[Asset]:
+        """Replace each `<env>-app-env-*` environment with the copies the project has, so the confirmation names them.
+
+        A copy goes only where the system made it: under `owned_by`, its description names the system.
+
+        Args:
+            assets: The planned assets.
+
+        Returns:
+            The assets, each copy by its name.
+        """
+        if not any(a.kind == "environment" and a.name.endswith("-*") for a in assets):
+            return assets
+        envs = self.project.get_environment_api().get_environments() or []
+        out: list[Asset] = []
+        for asset in assets:
+            if not (asset.kind == "environment" and asset.name.endswith("-*")):
+                out.append(asset)
+                continue
+            owner = _names(asset.owned_by) if asset.owned_by else None
+            # A Hopsworks username is 8 lowercase letters and digits, so
+            # `<env>-app-env-backup` is someone's own environment, not a copy.
+            copy = re.compile(re.escape(asset.name[:-1]) + r"[a-z0-9]{8}")
+            out.extend(
+                Asset("environment", e.name)
+                for e in envs
+                if copy.fullmatch(e.name)
+                and (
+                    owner is None or owner.search(getattr(e, "description", None) or "")
+                )
+            )
+        return out
 
     def _environment(self, asset: Asset) -> str:
         env = self.project.get_environment_api().get_environment(asset.name)

@@ -49,6 +49,19 @@ class TestTrainingDataset:
         )
         assert fetched.spine_anchored is True
 
+    def test_the_training_datasets_root_is_named_by_the_display_name_under_the_backing_name(
+        self, mocker
+    ):
+        _client = mocker.patch("hopsworks_common.client._get_instance").return_value
+        _client._project_name = "Display Name"
+        _client._project_backing_name = "backing1"
+        root = "hopsfs://nn:8020/Projects/backing1/Display Name_Training_Datasets"
+
+        td_json = {"location": root, "name": "td", "version": 3}
+        training_dataset.TrainingDataset._rewrite_location(td_json)
+
+        assert td_json["location"] == f"{root}/td_3"
+
     def test_from_response_json(self, mocker, backend_fixtures):
         # Arrange
         mocker.patch("hopsworks_common.client._get_instance")

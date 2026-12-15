@@ -143,42 +143,49 @@ def test_only_the_project_itself_is_made_relative(path, relative):
 
 
 @pytest.mark.parametrize(
-    ("created", "shown"), [("Resources/new", "Resources/new"), (None, "Resources/x")]
+    ("exists", "shown"),
+    [(False, "Created Resources/x"), (True, "Resources/x already exists")],
 )
-def test_mkdir_reports_the_created_path(dataset_api, created, shown):
-    dataset_api.mkdir.return_value = created
+def test_mkdir_reports_the_created_path(dataset_api, exists, shown):
+    dataset_api.exists.side_effect = lambda path: exists or path == "Resources"
     result = CliRunner().invoke(cli, ["files", "mkdir", "Resources/x"])
     assert result.exit_code == 0, result.output
-    assert f"Created {shown}" in result.output
+    assert shown in result.output
+    assert dataset_api.mkdir.called is not exists
 
 
 def test_mkdir_reports_a_failure(dataset_api):
-    dataset_api.mkdir.side_effect = RuntimeError("exists")
+    dataset_api.exists.return_value = False
+    dataset_api.mkdir.side_effect = RuntimeError("quota")
     result = CliRunner().invoke(cli, ["files", "mkdir", "x"])
     assert result.exit_code == 1
-    assert "mkdir failed: exists" in result.output
+    assert "Could not create directory 'x': quota" in result.output
 
 
 @pytest.mark.parametrize(
-    ("remote", "upload_path"),
+    ("remote", "upload_path", "file_name"),
     [
-        ("Resources/data.csv", "Resources"),
-        ("data.csv", "."),
-        ("Resources/dir", "Resources/dir"),
+        ("Resources/data.csv", "Resources", "data.csv"),
+        ("data.csv", ".", "data.csv"),
+        ("Resources/dir", "Resources/dir", None),
     ],
 )
 def test_upload_uses_the_parent_when_the_remote_names_the_file(
-    dataset_api, tmp_path, remote, upload_path
+    dataset_api, tmp_path, remote, upload_path, file_name
 ):
     local = tmp_path / "data.csv"
     local.write_text("a\n")
+    dataset_api._get.return_value = {"attributes": {"dir": True}}
     dataset_api.upload.return_value = None
     result = CliRunner().invoke(
         cli, ["files", "upload", str(local), remote, "--overwrite"]
     )
     assert result.exit_code == 0, result.output
     dataset_api.upload.assert_called_once_with(
-        local_path=str(local), upload_path=upload_path, overwrite=True
+        local_path=str(local),
+        upload_path=upload_path,
+        overwrite=True,
+        file_name=file_name,
     )
     assert f"Uploaded to {remote}" in result.output
 
@@ -186,10 +193,11 @@ def test_upload_uses_the_parent_when_the_remote_names_the_file(
 def test_upload_reports_a_failure(dataset_api, tmp_path):
     local = tmp_path / "data.csv"
     local.write_text("a\n")
+    dataset_api._get.return_value = {"attributes": {"dir": True}}
     dataset_api.upload.side_effect = RuntimeError("quota")
     result = CliRunner().invoke(cli, ["files", "upload", str(local), "Resources"])
     assert result.exit_code == 1
-    assert "Upload failed: quota" in result.output
+    assert f"Could not upload '{local}': quota" in result.output
 
 
 def test_download_passes_destination_and_overwrite(dataset_api, tmp_path):
@@ -210,7 +218,7 @@ def test_download_reports_a_failure(dataset_api):
     dataset_api.download.side_effect = RuntimeError("missing")
     result = CliRunner().invoke(cli, ["files", "download", "x"])
     assert result.exit_code == 1
-    assert "Download of 'x' failed: missing" in result.output
+    assert "Could not download 'x': missing" in result.output
 
 
 def test_share_sends_target_and_permission(dataset_api):
@@ -239,9 +247,9 @@ def test_unshare_revokes_the_share(dataset_api):
     ("command", "error", "message"),
     [
         ("share", PermissionError("not a data owner"), "Error: not a data owner"),
-        ("share", RuntimeError("down"), "Share failed: down"),
+        ("share", RuntimeError("down"), "Could not share 'd': down"),
         ("unshare", PermissionError("not a data owner"), "Error: not a data owner"),
-        ("unshare", RuntimeError("down"), "Unshare failed: down"),
+        ("unshare", RuntimeError("down"), "Could not unshare 'd': down"),
     ],
 )
 def test_share_and_unshare_report_failures(dataset_api, command, error, message):
@@ -252,16 +260,16 @@ def test_share_and_unshare_report_failures(dataset_api, command, error, message)
 
 
 @pytest.mark.parametrize(
-    ("args", "stdin"), [(["--yes"], None), ([], "y\n"), (["--json"], None)]
+    ("args", "stdin"), [(["--yes"], None), ([], "y\n"), (["--json", "--yes"], None)]
 )
-def test_remove_deletes_after_confirmation_or_yes(dataset_api, args, stdin):
-    result = CliRunner().invoke(cli, ["files", "remove", "d", *args], input=stdin)
+def test_remove_deletes_after_confirmation_or_yes(dataset_api, tty, args, stdin):
+    result = CliRunner().invoke(cli, ["files", "delete", "d", *args], input=stdin)
     assert result.exit_code == 0, result.output
     dataset_api.remove.assert_called_once_with("d")
 
 
-def test_remove_aborts_when_not_confirmed(dataset_api):
-    result = CliRunner().invoke(cli, ["files", "remove", "d"], input="n\n")
+def test_remove_aborts_when_not_confirmed(dataset_api, tty):
+    result = CliRunner().invoke(cli, ["files", "delete", "d"], input="n\n")
     assert result.exit_code == 1
     assert "Aborted" in result.output
     dataset_api.remove.assert_not_called()
@@ -269,6 +277,6 @@ def test_remove_aborts_when_not_confirmed(dataset_api):
 
 def test_remove_reports_a_failure(dataset_api):
     dataset_api.remove.side_effect = RuntimeError("busy")
-    result = CliRunner().invoke(cli, ["files", "remove", "d", "--yes"])
+    result = CliRunner().invoke(cli, ["files", "delete", "d", "--yes"])
     assert result.exit_code == 1
-    assert "Remove failed: busy" in result.output
+    assert "Could not delete 'd': busy" in result.output

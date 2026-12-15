@@ -62,10 +62,10 @@ def test_an_unknown_app_is_not_found(apps):
 @pytest.mark.parametrize(
     ("args", "method", "message"),
     [
-        (["start", "dash"], "run", "Start failed: boom"),
-        (["redeploy", "dash"], "redeploy", "Redeploy failed: boom"),
-        (["stop", "dash"], "stop", "Stop failed: boom"),
-        (["delete", "dash", "--yes"], "delete", "Delete failed: boom"),
+        (["start", "dash"], "run", "Could not start app 'dash': boom"),
+        (["redeploy", "dash"], "redeploy", "Could not redeploy app 'dash': boom"),
+        (["stop", "dash"], "stop", "Could not stop app 'dash': boom"),
+        (["delete", "dash", "--yes"], "delete", "Could not delete app 'dash': boom"),
     ],
 )
 def test_a_failing_lifecycle_call_is_reported(dash, args, method, message):
@@ -155,11 +155,25 @@ def test_logs_of_a_running_app_in_json_mode_point_at_the_ui(apps):
     ("args", "message"),
     [
         (
-            ["--git-url", "https://git.invalid/r.git", "--entrypoint-script", "a.py"],
+            [
+                "--app-kind",
+                "streamlit",
+                "--git-url",
+                "https://git.invalid/r.git",
+                "--entrypoint-script",
+                "a.py",
+            ],
             "Streamlit Git repository apps require --git-provider.",
         ),
         (
-            ["--path", "Resources/a.py", "--entrypoint-script", "a.py"],
+            [
+                "--app-kind",
+                "streamlit",
+                "--path",
+                "Resources/a.py",
+                "--entrypoint-script",
+                "a.py",
+            ],
             "--entrypoint-script is only supported for Git repository apps.",
         ),
         (
@@ -194,7 +208,7 @@ def test_logs_of_a_running_app_in_json_mode_point_at_the_ui(apps):
 )
 def test_create_rejects_an_inconsistent_source(apps, args, message):
     result = _invoke("create", "dash", *args)
-    assert result.exit_code == 1
+    assert result.exit_code == 2
     assert message in result.output
     apps.create_app.assert_not_called()
 
@@ -204,6 +218,8 @@ def test_create_forwards_git_auto_redeploy(apps):
     result = _invoke(
         "create",
         "dash",
+        "--app-kind",
+        "streamlit",
         "--git-url",
         "https://git.invalid/r.git",
         "--git-provider",
@@ -219,7 +235,9 @@ def test_create_forwards_git_auto_redeploy(apps):
 
 def test_create_reports_a_failure(apps):
     apps.create_app.side_effect = RuntimeError("name taken")
-    result = _invoke("create", "dash", "--path", "Resources/a.py")
+    result = _invoke(
+        "create", "dash", "--app-kind", "streamlit", "--path", "Resources/a.py"
+    )
     assert result.exit_code == 1
     assert "Could not create app: name taken" in result.output
 
@@ -228,7 +246,16 @@ def test_create_passes_every_option_when_the_signature_cannot_be_read(apps):
     create = mock.Mock(return_value=_app())
     create.__signature__ = "unreadable"
     apps.create_app = create
-    result = _invoke("create", "dash", "--path", "Resources/a.py", "--app-port", "80")
+    result = _invoke(
+        "create",
+        "dash",
+        "--app-kind",
+        "streamlit",
+        "--path",
+        "Resources/a.py",
+        "--app-port",
+        "80",
+    )
     assert result.exit_code == 0, result.output
     assert create.call_args.kwargs["app_port"] == 80
 

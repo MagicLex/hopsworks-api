@@ -18,7 +18,7 @@ key, event time) and let the user pick.
 A feature group in a feature store shared with the project also records that store, as `feature_store: <store>`.
 Read it with `hops fg --featurestore <store>` and, in pipeline code, through `project.get_feature_store("<store>")`.
 
-The data phase checks it exists, has rows (`hops fg preview <name> --n 5`, a
+The data phase checks it exists, has rows (`hops fg preview <name> --limit 5`, a
 bounded read) and that its key and event time match the declared grain.
 
 ## Route 2: a new data source
@@ -95,7 +95,7 @@ index must be loaded, or the source is an API with no table to mount.
 | sap-hana | SAP HANA | `--host`, `--user` | `--password` (`HOPSWORKS_DS_SAP_HANA_PASSWORD`) |
 | sftp | An SFTP server, copied into a dataset by `hops datasource ingest-files` rather than mounted; `--password` or `--private-key-file` too | `--host`, `--username` | `--password`, `--passphrase` (`HOPSWORKS_DS_SFTP_<OPTION>`) |
 | sharepoint | SharePoint Online document libraries, copied into a dataset rather than mounted | `--tenant-id`, `--client-id`, `--site-url` | `--client-secret` (`HOPSWORKS_DS_SHAREPOINT_CLIENT_SECRET`) |
-| snowflake | Snowflake | `--url`, `--user`, `--database`, `--schema`, `--warehouse` | `--password` (`HOPSWORKS_DS_SNOWFLAKE_PASSWORD`) |
+| snowflake | Snowflake | `--url`, `--user`, `--database`, `--schema`, `--warehouse` | one of `--password`, `--token`, `--private-key` (PEM text, `-` for stdin), `--private-key-file` (with `--passphrase`) or `--generate-key --egress-ip IP` (`HOPSWORKS_DS_SNOWFLAKE_<OPTION>`) |
 | sql | MySQL, PostgreSQL, Oracle, SQL Server, ClickHouse, Teradata and other SQL databases; `--user` too unless `--credentials-mode PROVIDED` (Oracle only), where each member saves their own | `--database-type`, `--port`, `--database` | `--password`, `--wallet-password` (`HOPSWORKS_DS_SQL_<OPTION>`) |
 | unity-catalog | Databricks Unity Catalog | `--workspace-url` | `--access-token`, `--client-secret` (`HOPSWORKS_DS_UNITY_CATALOG_<OPTION>`) |
 

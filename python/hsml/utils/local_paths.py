@@ -79,7 +79,7 @@ def _resolve_serving_file(
     if path is None:
         return path
 
-    project_name = client._get_instance()._project_name
+    project_name = client._get_instance()._project_backing_name
 
     # 1. Absolute local — may be a FUSE mount.
     if os.path.isabs(path) and os.path.exists(path):
@@ -152,9 +152,14 @@ def _resolve_local_or_mount(
     # backslashes); the FUSE-mount check needs forward slashes, so use a
     # local variant for that comparison only.
     abs_path = os.path.normpath(abs_path)
-    mount_relative = _normalize_hopsfs_mount_path(abs_path.replace(os.sep, "/"))
+    posix_path = abs_path.replace(os.sep, "/")
+    mount_relative = _normalize_hopsfs_mount_path(posix_path)
     if mount_relative is not None:
         return f"/Projects/{project_name}/{mount_relative}"
+    if project_name and posix_path.startswith(f"/Projects/{project_name}/"):
+        # The project's HopsFS mounted at its own path: uploading the file
+        # would overwrite it with itself, and the overwrite removes it first.
+        return posix_path
 
     remote_dir = (
         f"{MODEL_SERVING.DEPLOYMENTS_DATASET}/{deployment_name}/"

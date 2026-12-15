@@ -44,7 +44,7 @@ def _group(name: str, version: int):
 
 
 @pytest.fixture
-def cluster(tmp_path, monkeypatch, authed_config):
+def cluster(tmp_path, monkeypatch, authed_config, tty):
     """The project the interview lists, the commands it runs, and the registrations it makes.
 
     `hops` subcommands the interview runs are recorded and answered with `.returncode`; other subprocesses run.
@@ -270,7 +270,7 @@ def test_a_failed_upload_stops_the_interview(tmp_path, cluster):
     data.write_text("id\n")
     result = _interview(tmp_path, ["1", str(data), ""], slug="late-orders", **ONLY_DATA)
     assert result.exit_code != 0
-    assert f"uploading {data} failed" in result.output
+    assert f"Could not upload {data}" in result.output
 
 
 def test_a_feature_group_of_a_shared_store_is_recorded_with_its_store(

@@ -13,13 +13,14 @@ import re
 from typing import Any
 
 import click
+import requests
 from hopsworks.cli import output, session
 from hopsworks_common import util
 
 
 @click.group("superset")
 def superset_group() -> None:
-    """Superset commands (datasets, charts, dashboards)."""
+    """Superset datasets, charts and dashboards."""
 
 
 # region Datasets ----------------------------------------------------------
@@ -27,7 +28,7 @@ def superset_group() -> None:
 
 @superset_group.group("dataset")
 def superset_dataset_group() -> None:
-    """Superset dataset subcommands."""
+    """Superset datasets."""
 
 
 @superset_dataset_group.command("list")
@@ -35,6 +36,7 @@ def superset_dataset_group() -> None:
 def superset_dataset_list(ctx: click.Context) -> None:
     """List every Superset dataset visible to the current user.
 
+    \f
     Args:
         ctx: Click context.
     """
@@ -48,12 +50,12 @@ def superset_dataset_list(ctx: click.Context) -> None:
 def superset_dataset_info(ctx: click.Context, dataset_id: int) -> None:
     """Show details for a Superset dataset.
 
+    \f
     Args:
         ctx: Click context.
         dataset_id: Superset dataset ID.
     """
-    result = _api(ctx).get_dataset(dataset_id)
-    output.print_json(result)
+    output.print_json(_get(_api(ctx).get_dataset, "dataset", dataset_id))
 
 
 @superset_dataset_group.command("create")
@@ -84,6 +86,7 @@ def superset_dataset_create(
 ) -> None:
     """Create a Superset dataset.
 
+    \f
     Args:
         ctx: Click context.
         database_id: Superset database ID.
@@ -98,7 +101,9 @@ def superset_dataset_create(
             database_id=database_id, table_name=table_name, schema=schema, sql=sql
         )
     except Exception as exc:  # noqa: BLE001
-        raise click.ClickException(f"Create dataset failed: {exc}") from exc
+        raise click.ClickException(
+            f"Could not create Superset dataset '{table_name}': {exc}"
+        ) from exc
     if description is not None:
         # Superset refuses a description on create, so it is set on the new dataset.
         try:
@@ -112,6 +117,8 @@ def superset_dataset_create(
         output.print_json(result)
         return
     output.success("✓ Created Superset dataset (id=%s)", _id(result))
+    if output.JSON_MODE:
+        output.print_json(result)
 
 
 @superset_dataset_group.command("delete")
@@ -121,17 +128,20 @@ def superset_dataset_create(
 def superset_dataset_delete(ctx: click.Context, dataset_id: int, yes: bool) -> None:
     """Delete a Superset dataset.
 
+    \f
     Args:
         ctx: Click context.
         dataset_id: Superset dataset ID.
         yes: Skip confirmation when True.
     """
-    if not yes and not output.JSON_MODE:
-        click.confirm(f"Delete Superset dataset {dataset_id}?", abort=True)
+    if not yes:
+        output.confirm(f"Delete Superset dataset {dataset_id}?")
     try:
         _api(ctx).delete_dataset(dataset_id)
     except Exception as exc:  # noqa: BLE001
-        raise click.ClickException(f"Delete failed: {exc}") from exc
+        raise click.ClickException(
+            f"Could not delete Superset dataset {dataset_id}: {exc}"
+        ) from exc
     output.success("✓ Deleted Superset dataset %s", dataset_id)
 
 
@@ -140,7 +150,7 @@ def superset_dataset_delete(ctx: click.Context, dataset_id: int, yes: bool) -> N
 
 @superset_group.group("chart")
 def superset_chart_group() -> None:
-    """Superset chart (slice) subcommands."""
+    """Superset charts."""
 
 
 @superset_chart_group.command("list")
@@ -148,6 +158,7 @@ def superset_chart_group() -> None:
 def superset_chart_list(ctx: click.Context) -> None:
     """List every Superset chart visible to the current user.
 
+    \f
     Args:
         ctx: Click context.
     """
@@ -161,17 +172,21 @@ def superset_chart_list(ctx: click.Context) -> None:
 def superset_chart_info(ctx: click.Context, chart_id: int) -> None:
     """Show details for a Superset chart.
 
+    \f
     Args:
         ctx: Click context.
         chart_id: Superset chart ID.
     """
-    output.print_json(_api(ctx).get_chart(chart_id))
+    output.print_json(_get(_api(ctx).get_chart, "chart", chart_id))
 
 
 @superset_chart_group.command("create")
 @click.option("--name", "slice_name", required=True, help="Slice (chart) name.")
 @click.option(
-    "--viz-type", "viz_type", required=True, help="Viz type, e.g. bar, pie, table."
+    "--viz-type",
+    "viz_type",
+    required=True,
+    help="Viz type, e.g. echarts_timeseries_bar, pie, table.",
 )
 @click.option(
     "--datasource-id",
@@ -181,7 +196,7 @@ def superset_chart_info(ctx: click.Context, chart_id: int) -> None:
     help="Superset dataset ID.",
 )
 @click.option("--params", required=True, help="JSON-string of viz parameters.")
-@click.option("--description", default="", help="Free-form description.")
+@click.option("--description", help="Free-form description.")
 @click.pass_context
 def superset_chart_create(
     ctx: click.Context,
@@ -189,10 +204,11 @@ def superset_chart_create(
     viz_type: str,
     datasource_id: int,
     params: str,
-    description: str,
+    description: str | None,
 ) -> None:
     """Create a Superset chart (slice).
 
+    \f
     Args:
         ctx: Click context.
         slice_name: Slice name.
@@ -210,11 +226,15 @@ def superset_chart_create(
             description=description,
         )
     except Exception as exc:  # noqa: BLE001
-        raise click.ClickException(f"Create chart failed: {exc}") from exc
+        raise click.ClickException(
+            f"Could not create Superset chart '{slice_name}': {exc}"
+        ) from exc
     if output.JSON_MODE:
         output.print_json(result)
         return
     output.success("✓ Created Superset chart (id=%s)", _id(result))
+    if output.JSON_MODE:
+        output.print_json(result)
 
 
 @superset_chart_group.command(
@@ -308,8 +328,11 @@ def superset_chart_generate(
     name: str | None,
     preview: bool,
 ) -> None:
-    """Create a Superset chart from a typed config, which Superset validates against the dataset.
+    """Create a Superset chart from a typed config.
 
+    Create a Superset chart from a typed config, which Superset validates against the dataset.
+
+    \f
     Args:
         ctx: Click context.
         dataset_id: Superset dataset ID or UUID.
@@ -344,7 +367,7 @@ def superset_chart_generate(
     try:
         result = _api(ctx).generate_chart(dataset, config, name=name, save=not preview)
     except Exception as exc:  # noqa: BLE001
-        raise click.ClickException(f"Generate chart failed: {exc}") from exc
+        raise click.ClickException(f"Could not generate chart: {exc}") from exc
     chart = result.get("chart") or {}
     if preview:
         url = _superset_link(f"explore/?form_data_key={result.get('form_data_key')}")
@@ -370,8 +393,11 @@ def superset_chart_generate(
 @click.argument("chart_type", required=False)
 @click.pass_context
 def superset_chart_types(ctx: click.Context, chart_type: str | None) -> None:
-    """List the chart types generate takes, or print one type's config schema with examples.
+    """List the chart types, or one type's schema.
 
+    List the chart types generate takes, or print one type's config schema with examples.
+
+    \f
     Args:
         ctx: Click context.
         chart_type: Chart type to describe.
@@ -395,17 +421,20 @@ def superset_chart_types(ctx: click.Context, chart_type: str | None) -> None:
 def superset_chart_delete(ctx: click.Context, chart_id: int, yes: bool) -> None:
     """Delete a Superset chart.
 
+    \f
     Args:
         ctx: Click context.
         chart_id: Superset chart ID.
         yes: Skip confirmation when True.
     """
-    if not yes and not output.JSON_MODE:
-        click.confirm(f"Delete Superset chart {chart_id}?", abort=True)
+    if not yes:
+        output.confirm(f"Delete Superset chart {chart_id}?")
     try:
         _api(ctx).delete_chart(chart_id)
     except Exception as exc:  # noqa: BLE001
-        raise click.ClickException(f"Delete failed: {exc}") from exc
+        raise click.ClickException(
+            f"Could not delete Superset chart {chart_id}: {exc}"
+        ) from exc
     output.success("✓ Deleted Superset chart %s", chart_id)
 
 
@@ -414,7 +443,7 @@ def superset_chart_delete(ctx: click.Context, chart_id: int, yes: bool) -> None:
 
 @superset_group.group("dashboard")
 def superset_dashboard_group() -> None:
-    """Superset dashboard subcommands."""
+    """Superset dashboards."""
 
 
 @superset_dashboard_group.command("list")
@@ -422,6 +451,7 @@ def superset_dashboard_group() -> None:
 def superset_dashboard_list(ctx: click.Context) -> None:
     """List every Superset dashboard visible to the current user.
 
+    \f
     Args:
         ctx: Click context.
     """
@@ -435,11 +465,12 @@ def superset_dashboard_list(ctx: click.Context) -> None:
 def superset_dashboard_info(ctx: click.Context, dashboard_id: int) -> None:
     """Show details for a Superset dashboard.
 
+    \f
     Args:
         ctx: Click context.
         dashboard_id: Superset dashboard ID.
     """
-    output.print_json(_api(ctx).get_dashboard(dashboard_id))
+    output.print_json(_get(_api(ctx).get_dashboard, "dashboard", dashboard_id))
 
 
 @superset_dashboard_group.command("create")
@@ -452,6 +483,7 @@ def superset_dashboard_create(
 ) -> None:
     """Create a Superset dashboard.
 
+    \f
     Args:
         ctx: Click context.
         title: Dashboard title.
@@ -463,11 +495,15 @@ def superset_dashboard_create(
             dashboard_title=title, published=published, slug=slug
         )
     except Exception as exc:  # noqa: BLE001
-        raise click.ClickException(f"Create dashboard failed: {exc}") from exc
+        raise click.ClickException(
+            f"Could not create Superset dashboard '{title}': {exc}"
+        ) from exc
     if output.JSON_MODE:
         output.print_json(result)
         return
     output.success("✓ Created Superset dashboard %s (id=%s)", title, _id(result))
+    if output.JSON_MODE:
+        output.print_json(result)
 
 
 @superset_dashboard_group.command("delete")
@@ -477,17 +513,20 @@ def superset_dashboard_create(
 def superset_dashboard_delete(ctx: click.Context, dashboard_id: int, yes: bool) -> None:
     """Delete a Superset dashboard.
 
+    \f
     Args:
         ctx: Click context.
         dashboard_id: Superset dashboard ID.
         yes: Skip confirmation when True.
     """
-    if not yes and not output.JSON_MODE:
-        click.confirm(f"Delete Superset dashboard {dashboard_id}?", abort=True)
+    if not yes:
+        output.confirm(f"Delete Superset dashboard {dashboard_id}?")
     try:
         _api(ctx).delete_dashboard(dashboard_id)
     except Exception as exc:  # noqa: BLE001
-        raise click.ClickException(f"Delete failed: {exc}") from exc
+        raise click.ClickException(
+            f"Could not delete Superset dashboard {dashboard_id}: {exc}"
+        ) from exc
     output.success("✓ Deleted Superset dashboard %s", dashboard_id)
 
 
@@ -495,17 +534,21 @@ def superset_dashboard_delete(ctx: click.Context, dashboard_id: int, yes: bool) 
 
 
 def _api(ctx: click.Context) -> Any:
-    project = session.get_project(ctx)
-    from hopsworks_common import client
+    return session.get_project(ctx).get_superset_api()
 
-    # The SDK reaches Superset over in-cluster service DNS, so from outside it
-    # fails on the first request with a traceback; say so before trying.
-    if client._is_external():
+
+def _get(get: Any, kind: str, item_id: int) -> dict[str, Any]:
+    """`get(item_id)` for the Superset `kind` (dataset, chart, dashboard), or a one-line error."""
+    try:
+        return get(item_id)
+    except requests.HTTPError as exc:
+        if getattr(exc.response, "status_code", None) == 404:
+            raise click.ClickException(
+                f"Superset {kind} {item_id} not found."
+            ) from None
         raise click.ClickException(
-            "Superset is reachable only inside the cluster: run this in a "
-            "Hopsworks terminal, or as a Hopsworks job from an external client."
-        )
-    return project.get_superset_api()
+            f"Could not get Superset {kind} {item_id}: {exc}"
+        ) from exc
 
 
 def _items(payload: Any) -> list[dict[str, Any]]:

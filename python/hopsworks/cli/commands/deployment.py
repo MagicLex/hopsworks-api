@@ -8,18 +8,25 @@ Create, start, stop, predict, logs, and delete are all served by the SDK's
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
+import re
+import sys
+import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
 import click
-from hopsworks.cli import lineage, output, session, versions
+from hopsworks.cli import lineage, output, session, versions, waits
+from hopsworks.cli.commands.files import makedirs
+from hopsworks.cli.commands.job import _ts_label, _ts_or_none
 
 
 @click.group("deployment")
 def deployment_group() -> None:
-    """Model serving deployment commands."""
+    """Deployments: models served behind an endpoint."""
 
 
 @deployment_group.command("list")
@@ -27,15 +34,18 @@ def deployment_group() -> None:
 def deployment_list(ctx: click.Context) -> None:
     """List every deployment in the active project.
 
+    \f
     Args:
         ctx: Click context.
     """
-    project = session.get_project(ctx)
-    ms = project.get_model_serving()
     try:
-        deployments = ms.get_deployments()
+        deployments = session.get_model_serving(ctx).get_deployments()
+    except click.ClickException:
+        raise
     except Exception as exc:  # noqa: BLE001
-        raise click.ClickException(f"Could not list deployments: {exc}") from exc
+        if not session.no_models_dataset(exc):
+            raise click.ClickException(f"Could not list deployments: {exc}") from exc
+        deployments = []
 
     rows = []
     for d in deployments or []:
@@ -47,32 +57,58 @@ def deployment_list(ctx: click.Context) -> None:
                 getattr(d, "model_version", "?"),
                 getattr(d, "serving_tool", "-"),
                 _deployment_status_live(d),
+                _ts_label(getattr(d, "created_at", None)),
             ]
         )
-    output.print_table(["ID", "NAME", "MODEL", "VERSION", "TOOL", "STATUS"], rows)
+    output.print_table(
+        ["ID", "NAME", "MODEL", "VERSION", "TOOL", "STATUS", "CREATED"], rows
+    )
 
 
 @deployment_group.command("info")
 @click.argument("name")
+@click.option(
+    "--stable",
+    type=click.IntRange(min=1),
+    metavar="SECONDS",
+    help="Watch the deployment this long; exit non-zero unless it stays Running "
+    "with no container restart in that window.",
+)
 @click.pass_context
-def deployment_info(ctx: click.Context, name: str) -> None:
+def deployment_info(ctx: click.Context, name: str, stable: int | None) -> None:
     """Show details for a single deployment.
 
+    With `--stable`, the deployment is read every few seconds for that long, and
+    the command fails as soon as it leaves Running or a container restarts: a
+    deployment that answers one request and then crashes is flapping, not served.
+
+    \f
     Args:
         ctx: Click context.
         name: Deployment name.
+        stable: Seconds to watch for a status change or a restart.
     """
     project = session.get_project(ctx)
     ms = project.get_model_serving()
     try:
         deployment = ms.get_deployment(name)
     except Exception as exc:  # noqa: BLE001
-        raise click.ClickException(f"Deployment '{name}' not found: {exc}") from exc
+        raise click.ClickException(
+            f"Could not find deployment '{name}': {exc}"
+        ) from exc
     if deployment is None:
         raise click.ClickException(f"Deployment '{name}' not found.")
 
+    status, restarts = (
+        _watch_stable(deployment, name, stable)
+        if stable
+        else (_deployment_status_live(deployment), _restarts(deployment))
+    )
+
     if output.JSON_MODE:
-        output.print_json(_deployment_to_dict(deployment))
+        output.print_json(
+            {**_deployment_to_dict(deployment), "status": status, "restarts": restarts}
+        )
         return
 
     rows = [
@@ -85,9 +121,55 @@ def deployment_info(ctx: click.Context, name: str) -> None:
         ["Model server", getattr(deployment, "model_server", "-")],
         ["Schema", _schema_label(deployment)],
         ["Schema id", getattr(deployment, "schema_id", None) or "-"],
-        ["Status", _deployment_status_live(deployment)],
+        ["Created", _ts_label(getattr(deployment, "created_at", None))],
+        ["Status", status],
+        ["Restarts", "-" if restarts is None else restarts],
     ]
     output.print_table(["FIELD", "VALUE"], rows)
+    if stable:
+        output.success("✓ %s stayed Running for %ds with no restart", name, stable)
+
+
+_STABLE_POLL_SECONDS = 5
+
+
+def _restarts(d: Any) -> int | None:
+    """Container restarts of the predictor's live pods; None when none is reported."""
+    try:
+        logs = d._serving_engine._serving_api._get_logs(d, "predictor", 1)
+    except Exception:  # noqa: BLE001 - a stopped deployment has no live pod
+        return None
+    counts = [
+        log.restart_count
+        for log in logs or []
+        if getattr(log, "restart_count", None) is not None
+    ]
+    return sum(counts) if counts else None
+
+
+def _watch_stable(d: Any, name: str, seconds: int) -> tuple[str, int | None]:
+    """Status and restarts after `seconds` of Running with no new restart, or fail."""
+    import time
+
+    deadline = time.monotonic() + seconds
+    first = None
+    while True:
+        status, restarts = _deployment_status_live(d), _restarts(d)
+        if status.lower() != "running":
+            raise click.ClickException(
+                f"Deployment '{name}' is {status}, not Running. "
+                f"Read `hops deployment logs {name}`."
+            )
+        first = restarts if first is None else first
+        if first is not None and restarts is not None and restarts > first:
+            raise click.ClickException(
+                f"Deployment '{name}' restarted {restarts - first} time(s) while "
+                f"watched: it is flapping, not served. Read `hops deployment logs {name}`."
+            )
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return status, restarts
+        time.sleep(min(_STABLE_POLL_SECONDS, left))
 
 
 @deployment_group.command("schema")
@@ -110,6 +192,7 @@ def deployment_schema(
 ) -> None:
     """Show the request contract of a deployment.
 
+    \f
     Args:
         ctx: Click context.
         name: Deployment name.
@@ -172,29 +255,11 @@ def _schema_label(d: Any) -> str:
         return "-"
     try:
         schema = d.schema
-    except Exception:  # noqa: BLE001 - info must not fail on a missing file
-        return "unreadable"
+    except Exception as exc:  # noqa: BLE001 - info must not fail on a missing file
+        return "-" if versions.not_found(exc) else f"could not be read: {exc}"
     if schema is None:
         return "-"
     return "inferred" if schema.inferred else "manual"
-
-
-@deployment_group.command("status")
-@click.argument("name")
-@click.pass_context
-def deployment_status(ctx: click.Context, name: str) -> None:
-    """Show the current status of a deployment.
-
-    Args:
-        ctx: Click context.
-        name: Deployment name.
-    """
-    deployment = _get_deployment(ctx, name)
-    status = _deployment_status_live(deployment)
-    if output.JSON_MODE:
-        output.print_json({"name": name, "status": status})
-        return
-    click.echo(status)
 
 
 def _deployment_status(d: Any) -> str:
@@ -249,15 +314,14 @@ def _deployment_to_dict(d: Any) -> dict[str, Any]:
         "serving_tool": getattr(d, "serving_tool", None),
         "model_server": getattr(d, "model_server", None),
         "schema_id": getattr(d, "schema_id", None),
+        "created": _ts_or_none(getattr(d, "created_at", None)),
         "status": _deployment_status_live(d),
     }
 
 
 # region Write commands
 
-# The backend's default limits for a predictor instance.
-DEFAULT_CORES = 1.0
-DEFAULT_MEMORY_MB = 1024
+# GPUs an instance takes when --gpus is unset.
 DEFAULT_GPUS = 0
 
 
@@ -307,21 +371,22 @@ DEFAULT_GPUS = 0
     "Only with the default predictor.",
 )
 @click.option(
-    "--no-default-predictor",
-    "no_default_predictor",
-    is_flag=True,
-    help="Never use the library's default predictor.",
+    "--default-predictor/--no-default-predictor",
+    "default_predictor",
+    default=None,
+    help="Serve with the library's default predictor (no script). Unset: on for a Python or "
+    "scikit-learn model registered with a feature view and deployed without a script.",
 )
 @click.option(
     "--cores",
     type=click.FloatRange(min=0, min_open=True),
     help="CPU cores each instance may use; half of them are requested. "
-    f"Default {DEFAULT_CORES:g}.",
+    "Unset means the backend default.",
 )
 @click.option(
     "--memory",
     type=click.IntRange(min=1),
-    help=f"Memory in MB each instance may use, all of it requested. Default {DEFAULT_MEMORY_MB}.",
+    help="Memory in MB each instance may use, all of it requested. Unset means the backend default.",
 )
 @click.option(
     "--gpus",
@@ -341,18 +406,19 @@ def deployment_create(
     loading_strategy: str | None,
     description: str,
     passed_features: tuple[str, ...],
-    no_default_predictor: bool,
+    default_predictor: bool | None,
     cores: float | None,
     memory: int | None,
     gpus: int | None,
 ) -> None:
     """Deploy a model from the registry.
 
-    A local ``--script`` is uploaded to HopsFS first (the backend needs a
-    HopsFS path); an existing HopsFS path is passed through. ``--env`` selects
+    A local `--script` is uploaded to HopsFS first (the backend needs a
+    HopsFS path); an existing HopsFS path is passed through. `--env` selects
     the inference environment. Without a script, a Python model registered
     with a feature view gets the default predictor and a deployment schema.
 
+    \f
     Args:
         ctx: Click context.
         model_name: Model registry name.
@@ -360,44 +426,69 @@ def deployment_create(
         name: Deployment name; defaults to the model name.
         script_file: Predictor script, local or HopsFS.
         environment: Inference environment name.
-        serving_tool: ``KSERVE`` or ``DEFAULT``.
+        serving_tool: `KSERVE` or `DEFAULT`.
         knative_mode: KServe Knative (True) vs Standard (False) mode; None lets the backend decide.
         loading_strategy: How the model server reads the model files; None lets the backend decide.
         description: Deployment description.
         passed_features: Features clients send with each request.
-        no_default_predictor: Disable the default predictor.
+        default_predictor: Serve with the default predictor; None decides from the model.
         cores: CPU cores per instance; None keeps the backend's default resources.
         memory: Memory per instance in MB; None keeps the backend's default resources.
         gpus: GPUs per instance; None keeps the backend's default resources.
     """
+    deploy_name = name or model_name
+    # The backend's rule (hopsworks-ee ServingUtil): no leading digit ("Serving name cannot start
+    # with a number"), then letters and digits only ("Serving name must follow regex [a-zA-Z0-9]+").
+    if not re.fullmatch(r"[a-zA-Z][a-zA-Z0-9]*", deploy_name):
+        kept = re.sub(r"[^a-zA-Z0-9]", "", deploy_name)
+        suggested = f"m{kept}" if kept[:1].isdigit() else kept or "<name>"
+        raise click.UsageError(
+            f"Deployment name '{deploy_name}' must be a letter first, then letters and digits "
+            f"([a-zA-Z][a-zA-Z0-9]*): pass --name {suggested}."
+        )
+    if script_file and Path(script_file).is_file():
+        # model.deploy only sees the uploaded path, so check the local file here.
+        from hsml.utils.predict_init import check_predict_init
+
+        try:
+            check_predict_init(script_file)
+        except ValueError as exc:
+            raise click.ClickException(str(exc)) from exc
     project = session.get_project(ctx)
     mr = project.get_model_registry()
     try:
         model = versions.model(mr, model_name, version)
     except Exception as exc:  # noqa: BLE001
-        raise click.ClickException(f"Model '{model_name}' not found: {exc}") from exc
+        raise click.ClickException(
+            f"Could not find model '{model_name}': {exc}"
+        ) from exc
     if model is None:
         raise click.ClickException(f"Model '{model_name}' not found.")
 
-    deploy_name = name or model_name
+    if default_predictor is None and not script_file:
+        default_predictor = _serves_by_default(model, serving_tool) or None
     # Upload a local predictor to HopsFS (the backend needs a HopsFS path);
-    # an existing HopsFS path passes through untouched.
-    if script_file and Path(script_file).is_file():
+    # an existing HopsFS path passes through untouched. So does a file under
+    # the project's HopsFS mounted at its own path: it is that HopsFS path, and
+    # an upload onto itself removes it.
+    mounted = bool(script_file) and os.path.normpath(script_file).startswith(
+        f"/Projects/{project.backing_name}/"
+    )
+    if script_file and not mounted and Path(script_file).is_file():
         dataset = project.get_dataset_api()
         dest_dir = f"Resources/deployments/{deploy_name}"
-        with contextlib.suppress(Exception):  # directory may already exist
-            dataset.mkdir(dest_dir)
         try:
+            makedirs(dataset, dest_dir)
             uploaded = dataset.upload(
                 local_path=script_file, upload_path=dest_dir, overwrite=True
             )
         except Exception as exc:  # noqa: BLE001
             raise click.ClickException(f"Could not upload predictor: {exc}") from exc
         script_file = uploaded or f"{dest_dir}/{Path(script_file).name}"
-        # Serving needs an absolute /Projects/<project>/... path; dataset
+        # Serving needs an absolute /Projects/<backing name>/... path; dataset
         # upload returns one relative to the project root.
         if not script_file.startswith("/"):
-            script_file = f"/Projects/{project.name}/{script_file}"
+            script_file = f"/Projects/{project.backing_name}/{script_file}"
         output.success("✓ Uploaded predictor -> %s", script_file)
 
     if knative_mode:
@@ -416,13 +507,15 @@ def deployment_create(
             environment=environment,
             serving_tool=(serving_tool or "").upper() or None,
             passed_features=list(passed_features) or None,
-            default_predictor=False if no_default_predictor else None,
+            default_predictor=default_predictor,
             knative_mode=knative_mode,
             loading_strategy=loading_strategy.upper() if loading_strategy else None,
             resources=_resources(cores, memory, gpus),
         )
     except Exception as exc:  # noqa: BLE001
-        raise click.ClickException(f"Deployment creation failed: {exc}") from exc
+        raise click.ClickException(
+            f"Could not create deployment '{name or model_name}': {exc}"
+        ) from exc
 
     output.success(
         "✓ Deployed model %s v%s as %s",
@@ -433,21 +526,44 @@ def deployment_create(
     _report_schema(deployment)
 
 
+def _serves_by_default(model: Any, serving_tool: str | None) -> bool:
+    """Whether the default predictor can serve the model with no script.
+
+    The library turns it on by itself only for Python models; a scikit-learn model with a
+    feature view is served the same way once asked.
+    """
+    if (serving_tool or "kserve").lower() != "kserve":
+        return False
+    if str(getattr(model, "framework", "") or "").upper() not in ("PYTHON", "SKLEARN"):
+        return False
+    try:
+        return model.get_feature_view(init=False) is not None
+    except Exception as exc:  # noqa: BLE001
+        if versions.not_found(exc):
+            return False
+        # Never a predictor picked on a read that failed for another reason.
+        raise click.ClickException(
+            f"The model's feature view could not be read: {exc}. Pass --default-predictor or "
+            "--no-default-predictor to choose without it."
+        ) from exc
+
+
 def _resources(cores: float | None, memory: int | None, gpus: int | None) -> Any:
     """One instance with `cores`, `memory` and `gpus` as its limits, or None for the backend's defaults.
 
-    Requests follow the defaults' shape: half the cores, all the memory and all the GPUs.
+    Requests are half the cores, all the memory and all the GPUs. Cores or memory left unset
+    are not sent, so the backend fills them; unset GPUs are DEFAULT_GPUS.
     """
     if cores is None and memory is None and gpus is None:
         return None
     from hsml.resources import PredictorResources, Resources
 
-    cores = DEFAULT_CORES if cores is None else cores
-    memory = DEFAULT_MEMORY_MB if memory is None else memory
     gpus = DEFAULT_GPUS if gpus is None else gpus
     return PredictorResources(
         num_instances=1,
-        requests=Resources(cores=cores / 2, memory=memory, gpus=gpus),
+        requests=Resources(
+            cores=None if cores is None else cores / 2, memory=memory, gpus=gpus
+        ),
         limits=Resources(cores=cores, memory=memory, gpus=gpus),
     )
 
@@ -471,53 +587,138 @@ def _report_schema(deployment: Any) -> None:
 @deployment_group.command("start")
 @click.argument("name")
 @click.option(
-    "--wait",
+    "--wait/--no-wait",
+    default=True,
+    show_default=True,
+    help="Wait until the deployment is RUNNING.",
+)
+@click.option(
+    "--timeout",
     type=int,
     default=600,
     show_default=True,
-    help="Seconds to wait for RUNNING.",
+    help="Seconds to wait.",
 )
 @click.pass_context
-def deployment_start(ctx: click.Context, name: str, wait: int) -> None:
-    """Start a deployment and optionally wait for the RUNNING state.
+def deployment_start(ctx: click.Context, name: str, wait: bool, timeout: int) -> None:
+    """Start a deployment.
 
+    Start a deployment and optionally wait for the RUNNING state.
+
+    \f
     Args:
         ctx: Click context.
         name: Deployment name.
-        wait: Seconds to wait for the deployment to become RUNNING.
+        wait: Whether to wait for RUNNING.
+        timeout: Seconds to wait.
     """
+    from hopsworks_common.constants import PREDICTOR_STATE
+
     deployment = _get_deployment(ctx, name)
+    watch = waits.Watch(f"Deployment {name}", timeout, _DEPLOYMENT_POLL_SECONDS)
+    # The backend starts a deployment only once it is created.
+    if wait and _state(deployment, name).status == PREDICTOR_STATE.STATUS_CREATING:
+        _await_deployment(deployment, name, watch, {PREDICTOR_STATE.STATUS_CREATED})
     try:
-        deployment.start(await_running=wait)
+        deployment.start(await_running=0)
     except Exception as exc:  # noqa: BLE001
-        raise click.ClickException(f"Start failed: {exc}") from exc
+        raise click.ClickException(
+            f"Could not start deployment '{name}': {exc}"
+        ) from exc
+    if wait:
+        _await_deployment(
+            deployment,
+            name,
+            watch,
+            {PREDICTOR_STATE.STATUS_RUNNING, PREDICTOR_STATE.STATUS_IDLE},
+            failed=PREDICTOR_STATE.STATUS_FAILED,
+        )
+        # A prediction sent before the gateway routes to the deployment gets a 404; this only warns.
+        deployment._serving_engine._await_route(deployment, watch.left())
     output.success("✓ Started deployment %s", name)
 
 
 @deployment_group.command("stop")
 @click.argument("name")
 @click.option(
-    "--wait",
+    "--wait/--no-wait",
+    default=True,
+    show_default=True,
+    help="Wait until the deployment is STOPPED.",
+)
+@click.option(
+    "--timeout",
     type=int,
     default=600,
     show_default=True,
-    help="Seconds to wait for STOPPED.",
+    help="Seconds to wait.",
 )
 @click.pass_context
-def deployment_stop(ctx: click.Context, name: str, wait: int) -> None:
+def deployment_stop(ctx: click.Context, name: str, wait: bool, timeout: int) -> None:
     """Stop a running deployment.
 
+    \f
     Args:
         ctx: Click context.
         name: Deployment name.
-        wait: Seconds to wait for the deployment to stop.
+        wait: Whether to wait for STOPPED.
+        timeout: Seconds to wait.
     """
+    from hopsworks_common.constants import PREDICTOR_STATE
+
     deployment = _get_deployment(ctx, name)
     try:
-        deployment.stop(await_stopped=wait)
+        deployment.stop(await_stopped=0)
     except Exception as exc:  # noqa: BLE001
-        raise click.ClickException(f"Stop failed: {exc}") from exc
+        raise click.ClickException(
+            f"Could not stop deployment '{name}': {exc}"
+        ) from exc
+    if wait:
+        watch = waits.Watch(f"Deployment {name}", timeout, _DEPLOYMENT_POLL_SECONDS)
+        _await_deployment(deployment, name, watch, {PREDICTOR_STATE.STATUS_STOPPED})
     output.success("✓ Stopped deployment %s", name)
+
+
+_DEPLOYMENT_POLL_SECONDS = 5
+
+
+def _state(deployment: Any, name: str) -> Any:
+    state = deployment.get_state()
+    if state is None:
+        raise click.ClickException(f"Deployment '{name}' not found.")
+    return state
+
+
+def _await_deployment(
+    deployment: Any,
+    name: str,
+    watch: waits.Watch,
+    done: set[str],
+    failed: str | None = None,
+) -> None:
+    """Poll the deployment until its status is in `done`, printing each status and its reason."""
+    from hsml.engine.serving_engine import _no_reason, _predictor_log_tail
+
+    while True:
+        state = _state(deployment, name)
+        condition = state.condition
+        reason = condition.reason if condition is not None else None
+        watch.see(state.status, None if _no_reason(reason) else reason)
+        if state.status in done:
+            return
+        if state.status == failed:
+            detail = (
+                f": {watch.reason.rstrip('.')}"
+                if watch.reason
+                else f" (condition {getattr(condition, 'type', None)})"
+            )
+            raise click.ClickException(
+                f"Deployment {name} failed{detail}. Read `hops deployment logs {name}`."
+                + _predictor_log_tail(deployment._serving_engine, deployment)
+            )
+        if watch.expired():
+            watch.fail(f"Read `hops deployment logs {name}`, or raise --timeout.")
+        watch.sleep()
 
 
 @deployment_group.command("predict")
@@ -538,6 +739,21 @@ def deployment_stop(ctx: click.Context, name: str, wait: int) -> None:
     is_flag=True,
     help="Skip client-side validation against the deployment schema.",
 )
+@click.option(
+    "--via-api",
+    "via_api",
+    is_flag=True,
+    help="Send the request through the Hopsworks API "
+    "(/hopsworks-api/api/project/<id>/inference/models/<name>:predict), for "
+    "callers that reach Hopsworks but not the model serving ingress. The body "
+    "goes as given; the deployment validates it.",
+)
+@click.option(
+    "--timing",
+    is_flag=True,
+    help="Report the HTTP status and the call's milliseconds; with --json the "
+    "output is {status, ms, response}, also when the call fails.",
+)
 @click.pass_context
 def deployment_predict(
     ctx: click.Context,
@@ -545,15 +761,20 @@ def deployment_predict(
     data: str | None,
     file_path: str | None,
     no_validate: bool,
+    via_api: bool,
+    timing: bool,
 ) -> None:
     """Send an inference request to a running deployment.
 
+    \f
     Args:
         ctx: Click context.
         name: Deployment name.
         data: Inline JSON body.
         file_path: Alternative JSON file source.
         no_validate: Skip client-side schema validation.
+        via_api: Send through the Hopsworks API instead of the ingress.
+        timing: Report the status and milliseconds of the call.
     """
     if not data and not file_path:
         raise click.UsageError("Provide --data or --file.")
@@ -566,15 +787,78 @@ def deployment_predict(
         raise click.BadParameter(f"Invalid JSON: {exc}") from exc
 
     deployment = _get_deployment(ctx, name)
+    started = time.monotonic()
+    status: int | None = 200
     try:
-        response = deployment.predict(data=payload, validate=not no_validate)
+        if via_api:
+            response = _predict_via_api(deployment, payload)
+        else:
+            response = deployment.predict(data=payload, validate=not no_validate)
     except Exception as exc:  # noqa: BLE001
-        raise click.ClickException(f"Predict failed: {exc}") from exc
+        if not timing:
+            raise click.ClickException(
+                f"Could not predict with deployment '{name}': {exc}"
+            ) from exc
+        ms = round((time.monotonic() - started) * 1000)
+        error_response = getattr(exc, "response", None)
+        status = getattr(error_response, "status_code", None)
+        body = _response_body(error_response)
+        if output.JSON_MODE:
+            from hopsworks.cli.main import _explain_rest_error  # noqa: PLC0415
 
+            error = (
+                _explain_rest_error(exc) or (str(exc).splitlines() or [repr(exc)])[0]
+            )
+            output.print_json(
+                {"status": status, "ms": ms, "response": body, "error": error}
+            )
+            ctx.exit(1)
+        raise click.ClickException(
+            f"Prediction returned status {status or 'none'} in {ms} ms: "
+            f"{body if body is not None else exc}"
+        ) from exc
+    ms = round((time.monotonic() - started) * 1000)
+
+    if timing and output.JSON_MODE:
+        output.print_json({"status": status, "ms": ms, "response": response})
+        return
     if output.JSON_MODE:
         output.print_json(response)
         return
     click.echo(json.dumps(response, indent=2, default=str))
+    if timing:
+        click.echo(f"status {status} in {ms} ms", err=True)
+
+
+# A prediction through Hopsworks that has not answered by then has stalled.
+_VIA_API_SECONDS = 60
+
+
+def _predict_via_api(deployment: Any, payload: Any) -> Any:
+    """POST the body to the deployment through the Hopsworks API, which forwards it to the model."""
+    from hopsworks_common import client  # noqa: PLC0415
+
+    _client = client._get_instance()
+    path = deployment._serving_api._get_hopsworks_inference_path(
+        _client._project_id, deployment
+    )
+    return _client._send_request(
+        "POST",
+        path,
+        headers={"content-type": "application/json"},
+        data=json.dumps(payload),
+        deadline=time.monotonic() + _VIA_API_SECONDS,
+    )
+
+
+def _response_body(response: Any) -> Any:
+    """An error response's body: its JSON when it has one, else its text."""
+    if response is None:
+        return None
+    try:
+        return response.json()
+    except Exception:  # noqa: BLE001 - an HTML page from a proxy
+        return getattr(response, "text", None)
 
 
 @deployment_group.command("logs")
@@ -601,6 +885,11 @@ def deployment_predict(
 )
 @click.option("--since", help="ISO-8601 lower bound on log timestamp.")
 @click.option("--until", help="ISO-8601 upper bound on log timestamp.")
+@click.option(
+    "--previous",
+    is_flag=True,
+    help="Read the previous, terminated container: the crash of a predictor that restarted.",
+)
 @click.option(
     "-f",
     "--follow",
@@ -640,6 +929,7 @@ def deployment_logs(
     source: str,
     since: str | None,
     until: str | None,
+    previous: bool,
     follow: bool,
     interval: float,
     download: bool,
@@ -647,24 +937,26 @@ def deployment_logs(
 ) -> None:
     """Read or follow logs from a deployment component.
 
-    Without ``--follow``: prints the last ``--tail`` lines and exits.
-    With ``--follow``: yields new chunks every ``--interval`` seconds
+    Without `--follow`: prints the last `--tail` lines and exits.
+    With `--follow`: yields new chunks every `--interval` seconds
     until interrupted with Ctrl-C.
-    With ``--download``: downloads the HopsFS log archives of a stopped
+    With `--download`: downloads the HopsFS log archives of a stopped
     or deleted deployment and prints the local paths.
 
+    \f
     Args:
         ctx: Click context.
         name: Deployment name.
-        component: Component to query (e.g. ``predictor``, ``transformer``).
+        component: Component to query (e.g. `predictor`, `transformer`).
         tail: Number of lines.
-        source: ``kubernetes`` or ``opensearch`` (deprecated).
+        source: `kubernetes` or `opensearch` (deprecated).
         since: ISO-8601 lower bound on log timestamp.
         until: ISO-8601 upper bound on log timestamp.
+        previous: Read the previous, terminated container.
         follow: Stream new lines instead of returning a one-shot tail.
         interval: Seconds between polls when following.
         download: Download the HopsFS log archives instead of reading pods.
-        log_dir: With ``--download``, the directory to download into.
+        log_dir: With `--download`, the directory to download into.
     """
     deployment = _get_deployment(ctx, name)
 
@@ -683,7 +975,9 @@ def deployment_logs(
                 os.makedirs(path, exist_ok=True)
             local_paths = deployment.download_logs(path=path)
         except Exception as exc:  # noqa: BLE001
-            raise click.ClickException(f"Log download failed: {exc}") from exc
+            raise click.ClickException(
+                f"Could not download the logs of deployment '{name}': {exc}"
+            ) from exc
         if output.JSON_MODE:
             output.print_json({"paths": local_paths})
             return
@@ -691,6 +985,8 @@ def deployment_logs(
             click.echo(local_path)
         return
 
+    if follow and previous:
+        raise click.UsageError("--previous cannot be combined with --follow.")
     if follow:
         try:
             for chunk in deployment.tail_logs(
@@ -707,7 +1003,9 @@ def deployment_logs(
             # GeneratorExit and ``time.sleep`` is interruptible.
             return
         except Exception as exc:  # noqa: BLE001
-            raise click.ClickException(f"Log follow failed: {exc}") from exc
+            raise click.ClickException(
+                f"Could not follow the logs of deployment '{name}': {exc}"
+            ) from exc
         return
 
     try:
@@ -717,11 +1015,19 @@ def deployment_logs(
             source=source,
             since=since,
             until=until,
+            previous=previous,
         )
     except Exception as exc:  # noqa: BLE001
-        raise click.ClickException(f"Log fetch failed: {exc}") from exc
+        raise click.ClickException(
+            f"Could not read the logs of deployment '{name}': {exc}"
+        ) from exc
     if output.JSON_MODE:
         output.print_json({"component": component, "logs": text})
+        return
+    if not text and not previous:
+        click.echo(
+            "<no logs> (a restarted container starts empty: --previous reads the last one)"
+        )
         return
     click.echo(text or "<no logs>")
 
@@ -729,24 +1035,29 @@ def deployment_logs(
 @deployment_group.command("delete")
 @click.argument("name")
 @click.option("--yes", is_flag=True, help="Skip confirmation prompt.")
-@click.option("--force", is_flag=True, help="Force-delete even when running.")
+@click.option(
+    "--force", is_flag=True, help="Stop a running deployment, then delete it."
+)
 @click.pass_context
 def deployment_delete(ctx: click.Context, name: str, yes: bool, force: bool) -> None:
     """Delete a deployment.
 
+    \f
     Args:
         ctx: Click context.
         name: Deployment name.
         yes: Skip confirmation when True.
-        force: Pass ``force=True`` to the SDK.
+        force: Pass `force=True` to the SDK.
     """
     deployment = _get_deployment(ctx, name)
-    if not yes and not output.JSON_MODE:
-        click.confirm(f"Delete deployment '{name}'?", abort=True)
+    if not yes:
+        output.confirm(f"Delete deployment '{name}'?")
     try:
         deployment.delete(force=force)
     except Exception as exc:  # noqa: BLE001
-        raise click.ClickException(f"Delete failed: {exc}") from exc
+        raise click.ClickException(
+            f"Could not delete deployment '{name}': {exc}"
+        ) from exc
     output.success("✓ Deleted deployment %s", name)
 
 
@@ -759,10 +1070,12 @@ def deployment_lineage(ctx: click.Context, name: str) -> None:
     A deployment serves a model, so its upstream lineage is that model plus
     the model's own feature view and training dataset provenance.
 
+    \f
     Args:
         ctx: Click context.
         name: Deployment name.
     """
+    session.get_project(ctx)  # the model registry needs the full login
     deployment = _get_deployment(ctx, name)
     model = lineage.fetch(deployment.get_model)
     label = f"deployment {getattr(deployment, 'name', name)}"
@@ -784,12 +1097,1105 @@ def deployment_lineage(ctx: click.Context, name: str) -> None:
 
 
 def _get_deployment(ctx: click.Context, name: str) -> Any:
-    project = session.get_project(ctx)
-    ms = project.get_model_serving()
+    ms = session.get_model_serving(ctx)
     try:
         deployment = ms.get_deployment(name)
     except Exception as exc:  # noqa: BLE001
-        raise click.ClickException(f"Deployment '{name}' not found: {exc}") from exc
+        raise click.ClickException(
+            f"Could not find deployment '{name}': {exc}"
+        ) from exc
     if deployment is None:
         raise click.ClickException(f"Deployment '{name}' not found.")
     return deployment
+
+
+# region Environment and versions
+
+# A rollout counts as ready in these states; Idle is a scaled-to-zero deployment.
+_READY = ("Running", "Idle")
+# A save or rollback in these states changes the stored version and starts nothing.
+_AT_REST = ("Stopped", "Created", "Creating")
+# The SDK refuses a save in these states before it writes anything.
+_BUSY = ("Starting", "Stopping", "Updating")
+_POLL_SECONDS = 5
+# The end of --timeout kept for the read after the write, so a write that
+# stalls still leaves time to read what it did.
+_READ_RESERVE_SECONDS = 10
+
+
+def _reserved_env_vars() -> tuple[str, ...]:
+    from hopsworks_common.constants import MODEL_SERVING  # noqa: PLC0415
+
+    return MODEL_SERVING.RESERVED_ENV_VARS
+
+
+def _env_digest(env: dict[str, str] | None) -> str:
+    """SHA-256 of the user's variables, sorted: the names Hopsworks sets are left out, values never printed."""
+    reserved = _reserved_env_vars()
+    user = {k: v for k, v in (env or {}).items() if k not in reserved}
+    return hashlib.sha256(
+        json.dumps(user, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+
+
+def _version_env(version: Any) -> dict[str, str]:
+    pairs = getattr(version, "predictor_env_vars", None) or []
+    return dict(p.split("=", 1) if "=" in p else (p, "") for p in pairs)
+
+
+def _budget(timeout: int) -> tuple[float, float]:
+    """The command's deadline, and the earlier one its login, reads and write run under."""
+    deadline = time.monotonic() + timeout
+    return deadline - min(_READ_RESERVE_SECONDS, timeout / 2), deadline
+
+
+def _live(ms: Any, name: str) -> dict[str, Any]:
+    """Read the deployment, its state and its versions fresh from Hopsworks."""
+    deployment = ms.get_deployment(name)
+    if deployment is None:
+        raise click.ClickException(f"Deployment '{name}' not found.")
+    state = deployment.get_state()
+    versions = deployment.get_versions()
+    active = next((v for v in versions if v.active), None)
+    condition = getattr(state, "condition", None) if state is not None else None
+    available = None
+    if state is not None and state.available_predictor_instances is not None:
+        available = state.available_predictor_instances + (
+            state.available_transformer_instances or 0
+        )
+    return {
+        "deployment": deployment,
+        "versions": versions,
+        "version": active.version if active is not None else None,
+        "latest": max((v.version for v in versions), default=None),
+        "digest": _env_digest(_version_env(active)) if active is not None else None,
+        "status": getattr(state, "status", None) if state is not None else None,
+        "revision": getattr(state, "revision", None) if state is not None else None,
+        "available_instances": available,
+        "reason": getattr(condition, "reason", None) if condition else None,
+    }
+
+
+def _public(live: dict[str, Any] | None) -> dict[str, Any] | None:
+    if live is None:
+        return None
+    return {k: v for k, v in live.items() if k not in ("deployment", "versions")}
+
+
+def _rolled(live: dict[str, Any], prior_revision: str | None) -> bool:
+    return live["status"] in _READY and live["revision"] != prior_revision
+
+
+def _wait_ready(
+    ms: Any,
+    name: str,
+    prior_revision: str | None,
+    live: dict[str, Any],
+    until: float,
+) -> dict[str, Any]:
+    """Poll from ``live`` until a new rollout is ready (a revision other than the prior one) or failed, or ``until`` passes."""
+    while not _rolled(live, prior_revision) and live["status"] != "Failed":
+        remaining = until - time.monotonic()
+        if remaining <= 0:
+            break
+        time.sleep(min(_POLL_SECONDS, remaining))
+        live = _live(ms, name)
+    return live
+
+
+def _never_connected(exc: BaseException) -> bool:
+    """Whether a transport error came before any byte of the request could reach the server."""
+    import requests  # noqa: PLC0415
+    import urllib3  # noqa: PLC0415
+
+    if isinstance(exc, requests.exceptions.ConnectTimeout):
+        return True
+    if not isinstance(exc, requests.exceptions.ConnectionError):
+        return False
+    reason = exc.args[0] if exc.args else None
+    return isinstance(
+        getattr(reason, "reason", reason), urllib3.exceptions.NewConnectionError
+    )
+
+
+@contextlib.contextmanager
+def _watched_write(is_write: Any):
+    """Record what became of the write request sent inside the block.
+
+    The outcome is ``not_sent`` (no write request left this process, or it
+    never connected), ``rejected`` (Hopsworks answered with an error of its
+    own: an error code in the body), ``sent`` (the request went out and no
+    answer from Hopsworks says what became of it: a reset, a timeout, a
+    proxy's error page) or ``ok`` (a 2xx answer).
+    """
+    import requests  # noqa: PLC0415
+    from hopsworks_common import client  # noqa: PLC0415
+    from hopsworks_common.client import base  # noqa: PLC0415
+    from hopsworks_common.client.exceptions import RestAPIError  # noqa: PLC0415
+
+    _client = client._get_instance()
+    send = _client._send_request
+    seen = {"outcome": "not_sent"}
+
+    def watched(method: str, path_params: list, *args: Any, **kwargs: Any) -> Any:
+        if not is_write(method, [str(p) for p in path_params]):
+            return send(method, path_params, *args, **kwargs)
+        deadline = base._request_deadline.get()
+        if deadline is not None and time.monotonic() >= deadline:
+            raise requests.exceptions.Timeout(
+                "the time ran out before the write was sent"
+            )
+        seen["outcome"] = "sent"
+        try:
+            response = send(method, path_params, *args, **kwargs)
+        except RestAPIError as exc:
+            if getattr(exc, "error_code", None) not in (None, ""):
+                seen["outcome"] = "rejected"
+            raise
+        except Exception as exc:
+            if _never_connected(exc):
+                seen["outcome"] = "not_sent"
+            raise
+        seen["outcome"] = "ok"
+        return response
+
+    _client._send_request = watched
+    try:
+        yield seen
+    finally:
+        del _client._send_request
+
+
+def _finish(ctx: click.Context, result: dict[str, Any], text: str) -> None:
+    """Print a write verb's result: the JSON contract with --json, a line otherwise; non-zero unless done."""
+    ok = result["result"] in ("unchanged", "applied")
+    if output.JSON_MODE:
+        output.print_json(result)
+        if not ok:
+            ctx.exit(1)
+        return
+    if not ok:
+        raise click.ClickException(text)
+    click.echo(text)
+
+
+def _apply_write(
+    ms: Any,
+    name: str,
+    before: dict[str, Any],
+    write: Any,
+    is_write: Any,
+    is_target: Any,
+    budget: tuple[float, float],
+    result: dict[str, Any],
+) -> dict[str, Any]:
+    """Run a save or rollback, wait for it, and judge it from what Hopsworks answered and a fresh read.
+
+    ``accepted`` is True once a read shows the target. A write is
+    ``refused`` (``accepted`` False) only when it was never sent or
+    Hopsworks answered it with an error. A write that was sent and not
+    answered (a reset, a timeout) and is not seen in the read is ``unknown``
+    (``accepted`` None): Hopsworks may still be applying it.
+    """
+    from hopsworks_common.client.base import request_deadline  # noqa: PLC0415
+
+    work_end, deadline = budget
+    result["phase"] = "save"
+    with _watched_write(is_write) as seen:
+        try:
+            # The SDK prints progress to stdout, which carries the --json payload.
+            with request_deadline(work_end), contextlib.redirect_stdout(sys.stderr):
+                write()
+        except Exception as exc:  # noqa: BLE001 - judged below
+            from hopsworks.cli.main import _explain_rest_error  # noqa: PLC0415
+
+            response = getattr(exc, "response", None)
+            result["http_status"] = getattr(response, "status_code", None)
+            result["error"] = (
+                _explain_rest_error(exc) or (str(exc).splitlines() or [repr(exc)])[0]
+            )[:500]
+    result["write"] = seen["outcome"]
+    if seen["outcome"] == "sent" and result["http_status"] is not None:
+        result["error"] = (
+            f"HTTP {result['http_status']} without an answer from Hopsworks "
+            "(no error code: a proxy or gateway page)"
+        )
+    proven_not_applied = seen["outcome"] in ("not_sent", "rejected")
+
+    result["phase"] = "read"
+    with request_deadline(deadline):
+        try:
+            after = _live(ms, name)
+        except Exception as exc:  # noqa: BLE001
+            result["after"] = None
+            if proven_not_applied:
+                result.update(result="refused", accepted=False)
+            else:
+                result.update(result="unknown", accepted=None)
+                result["error"] = result.get("error") or f"read failed: {exc}"
+            return result
+        result["after"] = _public(after)
+        if not is_target(after):
+            if proven_not_applied:
+                result.update(result="refused", accepted=False)
+            else:
+                result.update(result="unknown", accepted=None)
+                result["error"] = (
+                    result.get("error")
+                    or "the write was sent, the read does not show it"
+                )
+            return result
+        result["accepted"] = True
+
+        if before["status"] not in _AT_REST:
+            result["phase"] = "wait"
+            try:
+                after = _wait_ready(ms, name, before["revision"], after, work_end)
+            except Exception as exc:  # noqa: BLE001
+                result["result"] = "unknown"
+                result["error"] = f"read failed: {exc}"
+                return result
+    ready = before["status"] in _AT_REST or _rolled(after, before["revision"])
+    result["after"] = _public(after)
+    result["result"] = "applied" if is_target(after) and ready else "not_ready"
+    result["phase"] = "done" if result["result"] == "applied" else "wait"
+    return result
+
+
+def _read_before(
+    ctx: click.Context, name: str, work_end: float, result: dict[str, Any]
+) -> tuple[Any, dict[str, Any]]:
+    """Log in and read the deployment as it is before the write, within the command's time."""
+    from hopsworks_common.client.base import request_deadline  # noqa: PLC0415
+
+    with request_deadline(work_end):
+        ms = session.get_model_serving(ctx)
+        result["phase"] = "read"
+        try:
+            before = _live(ms, name)
+        except click.ClickException:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise click.ClickException(
+                f"Could not read deployment '{name}': {exc}"
+            ) from exc
+    result["before"] = _public(before)
+    return ms, before
+
+
+def _unknown_words(name: str, result: dict[str, Any]) -> str:
+    return (
+        f"Outcome unknown: {result['error']}. Hopsworks may still apply it. "
+        f"Read it with `hops deployment versions {name}`."
+    )
+
+
+def _state_words(live: dict[str, Any] | None) -> str:
+    if live is None:
+        return "state unknown"
+    words = f"version {live['version']} active, {live['status']}"
+    if live.get("reason") and live["status"] not in _READY:
+        words += f" ({live['reason']})"
+    return words
+
+
+_TIMEOUT_HELP = (
+    "Seconds the whole command may take: login, reads, the write and the wait "
+    "for Running. No request starts after it, and a request still running "
+    "then (connecting, waiting for its answer or reading it) is cut off; the "
+    f"last {_READ_RESERVE_SECONDS} s are kept for reading the outcome."
+)
+
+
+@deployment_group.command("env")
+@click.argument("name")
+@click.pass_context
+def deployment_env(ctx: click.Context, name: str) -> None:
+    """Print the predictor's environment variables.
+
+    One KEY=VALUE per line; with --json, an object of names to values.
+    Values are printed as stored.
+
+    \f
+    Args:
+        ctx: Click context.
+        name: Deployment name.
+    """
+    env = _get_deployment(ctx, name).env_vars or {}
+    if output.JSON_MODE:
+        output.print_json(env)
+        return
+    if not env:
+        click.echo(f"{name} has no environment variables.", err=True)
+    for key in sorted(env):
+        click.echo(f"{key}={env[key]}")
+
+
+def _parse_assignments(pairs: tuple[str, ...]) -> dict[str, str]:
+    env: dict[str, str] = {}
+    for pair in pairs:
+        key, sep, value = pair.partition("=")
+        if not sep or not key.strip():
+            raise click.BadParameter(
+                f"'{pair}' is not KEY=VALUE.", param_hint="KEY=VALUE"
+            )
+        env[key.strip()] = value
+    return env
+
+
+@deployment_group.command("set-env")
+@click.argument("name")
+@click.argument("assignments", nargs=-1, metavar="[KEY=VALUE]...")
+@click.option(
+    "--unset", "unset", multiple=True, metavar="KEY", help="Remove KEY (repeatable)."
+)
+@click.option(
+    "--timeout",
+    type=click.IntRange(min=1),
+    default=300,
+    show_default=True,
+    help=_TIMEOUT_HELP,
+)
+@click.pass_context
+def deployment_set_env(
+    ctx: click.Context,
+    name: str,
+    assignments: tuple[str, ...],
+    unset: tuple[str, ...],
+    timeout: int,
+) -> None:
+    """Set or remove predictor variables, as a new version.
+
+    The given variables are merged into the current ones. Nothing differs:
+    "unchanged", nothing is written. A running deployment rolls to the new
+    version without stopping; the old instances serve until it is Running.
+    A stopped one is saved and stays stopped. Hopsworks refuses a version
+    that does not fit in the project's quota; the refusal is passed on.
+    Undo with `hops deployment rollback NAME <previous version>`.
+
+    With --json: {name, result, accepted, write, phase, set, unset, before,
+    after, http_status, error}. result is unchanged, applied, refused,
+    not_ready or unknown. refused means nothing was saved: the save was never
+    sent or Hopsworks answered it with an error. unknown means the save was
+    sent and its outcome is not known; it may still be applied. accepted is
+    True once a read shows the new version. Values are never printed, only
+    key names and digests.
+
+    \f
+    Args:
+        ctx: Click context.
+        name: Deployment name.
+        assignments: KEY=VALUE pairs to set.
+        unset: Keys to remove.
+        timeout: Seconds the command may take.
+    """
+    sets = _parse_assignments(assignments)
+    if not sets and not unset:
+        raise click.UsageError("Give KEY=VALUE pairs to set, --unset KEY, or both.")
+    both = sorted(set(sets) & set(unset))
+    if both:
+        raise click.UsageError(f"Set and unset at once: {', '.join(both)}.")
+    reserved = sorted((set(sets) | set(unset)) & set(_reserved_env_vars()))
+    if reserved:
+        raise click.UsageError(
+            f"Environment variables {reserved} are set by Hopsworks for this "
+            "deployment and cannot be changed."
+        )
+
+    budget = _budget(timeout)
+    result: dict[str, Any] = {
+        "name": name,
+        "result": None,
+        "accepted": False,
+        "write": "not_sent",
+        "phase": "login",
+        "set": sorted(sets),
+        "unset": sorted(unset),
+        "before": None,
+        "after": None,
+        "http_status": None,
+        "error": None,
+    }
+    ms, before = _read_before(ctx, name, budget[0], result)
+    deployment = before["deployment"]
+    current = dict(deployment.env_vars or {})
+    merged = {**current, **sets}
+    for key in unset:
+        merged.pop(key, None)
+    if merged == current:
+        result.update(result="unchanged", phase="done")
+        _finish(ctx, result, f"Unchanged: {name} already has these variables.")
+        return
+    result["target_digest"] = _env_digest(merged)
+
+    if before["status"] in _BUSY:
+        result.update(result="refused", error=f"deployment is {before['status']}")
+        _finish(
+            ctx,
+            result,
+            f"Refused, nothing saved: {name} is {before['status']}; "
+            "try again once it is Running or Stopped.",
+        )
+        return
+
+    def write() -> None:
+        deployment.env_vars = merged
+        # On a save the SDK uploads a file in the working directory named like
+        # the stored script (a bare basename) in place of that script. This
+        # save changes the variables only, so it runs from an empty directory.
+        cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as empty:
+            os.chdir(empty)
+            try:
+                deployment.save(await_update=0, new_version=True)
+            finally:
+                os.chdir(cwd)
+
+    _apply_write(
+        ms,
+        name,
+        before,
+        write,
+        lambda method, path: method == "PUT" and path[-1:] == ["serving"],
+        lambda live: (
+            live["version"] is not None
+            and live["version"] > before["latest"]
+            and live["digest"] == result["target_digest"]
+        ),
+        budget,
+        result,
+    )
+    after = result["after"]
+    if result["result"] == "applied":
+        text = f"Saved {name} as version {after['version']}; {_state_words(after)}."
+    elif result["result"] == "refused":
+        text = (
+            f"Refused, nothing saved: {result['error'] or 'the save was not applied'}."
+        )
+    elif result["result"] == "not_ready":
+        text = (
+            f"Saved {name} as version {after['version']}, not ready after "
+            f"{timeout} s: {_state_words(after)}. The previous version "
+            f"{before['version']} is `hops deployment rollback {name} "
+            f"{before['version']}`."
+        )
+    else:
+        text = _unknown_words(name, result)
+    _finish(ctx, result, text)
+
+
+@deployment_group.command("versions")
+@click.argument("name")
+@click.pass_context
+def deployment_versions(ctx: click.Context, name: str) -> None:
+    """List the deployment's versions, newest first.
+
+    Each row has the active flag, the environment key names and a digest.
+
+    \f
+    Args:
+        ctx: Click context.
+        name: Deployment name.
+    """
+    deployment = _get_deployment(ctx, name)
+    try:
+        versions = deployment.get_versions()
+    except Exception as exc:  # noqa: BLE001
+        raise click.ClickException(f"Could not read the versions: {exc}") from exc
+    rows = []
+    for v in versions:
+        env = _version_env(v)
+        rows.append(
+            {
+                "version": v.version,
+                "active": bool(v.active),
+                "created": v.created,
+                "created_by": v.created_by,
+                "env_keys": sorted(env),
+                "env_digest": _env_digest(env),
+            }
+        )
+    if output.JSON_MODE:
+        output.print_json(rows)
+        return
+    output.print_table(
+        ["VERSION", "ACTIVE", "CREATED", "CREATED BY", "ENV KEYS", "ENV DIGEST"],
+        [
+            [
+                r["version"],
+                "yes" if r["active"] else "",
+                r["created"] or "-",
+                r["created_by"] or "-",
+                ",".join(r["env_keys"]) or "-",
+                r["env_digest"][:12],
+            ]
+            for r in rows
+        ],
+    )
+
+
+@deployment_group.command("rollback")
+@click.argument("name")
+@click.argument("version", type=int)
+@click.option(
+    "--timeout",
+    type=click.IntRange(min=1),
+    default=120,
+    show_default=True,
+    help=_TIMEOUT_HELP,
+)
+@click.pass_context
+def deployment_rollback(
+    ctx: click.Context, name: str, version: int, timeout: int
+) -> None:
+    """Make an earlier version of the deployment the active one again.
+
+    Accepted while a new version is updating or has failed; the serving
+    instances keep serving until the version is ready. A stopped deployment
+    stays stopped. With --json, the same contract as set-env.
+
+    \f
+    Args:
+        ctx: Click context.
+        name: Deployment name.
+        version: The version to activate.
+        timeout: Seconds the command may take.
+    """
+    budget = _budget(timeout)
+    result: dict[str, Any] = {
+        "name": name,
+        "result": None,
+        "accepted": False,
+        "write": "not_sent",
+        "phase": "login",
+        "version": version,
+        "before": None,
+        "after": None,
+        "http_status": None,
+        "error": None,
+    }
+    ms, before = _read_before(ctx, name, budget[0], result)
+    if before["version"] == version:
+        result.update(result="unchanged", phase="done")
+        _finish(ctx, result, f"Unchanged: version {version} of {name} is active.")
+        return
+    if version not in {v.version for v in before["versions"]}:
+        result.update(result="refused", error=f"no version {version}")
+        _finish(
+            ctx, result, f"Refused, nothing changed: {name} has no version {version}."
+        )
+        return
+    if before["status"] in ("Starting", "Stopping"):
+        result.update(result="refused", error=f"deployment is {before['status']}")
+        _finish(
+            ctx,
+            result,
+            f"Refused, nothing changed: {name} is {before['status']}.",
+        )
+        return
+
+    deployment = before["deployment"]
+    _apply_write(
+        ms,
+        name,
+        before,
+        lambda: deployment.rollback(version, await_update=0),
+        lambda method, path: method == "POST" and path[-1:] == ["rollback"],
+        lambda live: live["version"] == version,
+        budget,
+        result,
+    )
+    after = result["after"]
+    if result["result"] == "applied":
+        text = f"Rolled {name} back to version {version}; {_state_words(after)}."
+    elif result["result"] == "refused":
+        text = f"Refused, nothing changed: {result['error'] or 'the rollback was not applied'}."
+    elif result["result"] == "not_ready":
+        text = (
+            f"Rolled {name} back to version {version}, not ready after {timeout} s: "
+            f"{_state_words(after)}."
+        )
+    else:
+        text = _unknown_words(name, result)
+    _finish(ctx, result, text)
+
+
+def _config(d: Any) -> dict[str, Any]:
+    """The parts of a deployment `update` changes, as read."""
+    resources = getattr(d, "resources", None)
+    limits = getattr(resources, "limits", None)
+    scaling = getattr(d, "scaling_configuration", None)
+    script = getattr(d, "script_file", None)
+    return {
+        "script": script.rsplit("/", 1)[-1] if script else None,
+        "default_predictor": bool(getattr(d.predictor, "default_predictor", False)),
+        "model_version": getattr(d, "model_version", None),
+        "environment": getattr(d, "environment", None),
+        "cores": getattr(limits, "cores", None),
+        "memory": getattr(limits, "memory", None),
+        "gpus": getattr(limits, "gpus", None),
+        "min_instances": getattr(scaling, "min_instances", None),
+        "max_instances": getattr(scaling, "max_instances", None),
+        "schema_id": (getattr(d, "env_vars", None) or {}).get("SERVING_SCHEMA_ID"),
+    }
+
+
+def _schema_env_vars() -> tuple[str, ...]:
+    """The variables a published request schema sets; dropping the schema drops them."""
+    from hopsworks_common.constants import MODEL_SERVING  # noqa: PLC0415
+
+    return (
+        MODEL_SERVING.DEPLOYMENT_SCHEMA_ID_ENV_VAR,
+        MODEL_SERVING.SCHEMA_ENFORCER_ENV_VAR,
+        MODEL_SERVING.FEATURE_VIEW_NAME_ENV_VAR,
+        MODEL_SERVING.FEATURE_VIEW_VERSION_ENV_VAR,
+        MODEL_SERVING.TRAINING_DATASET_VERSION_ENV_VAR,
+    )
+
+
+@deployment_group.command("update")
+@click.argument("name")
+@click.option(
+    "--script",
+    "script_file",
+    help="New predictor script: a local file (uploaded to HopsFS) or an existing "
+    "HopsFS path. A deployment on the default predictor moves to this script and "
+    "drops that predictor's request schema and the variables it set (SERVING_SCHEMA_ID, SERVING_SCHEMA_ENFORCER, SERVING_FEATURE_VIEW_NAME, SERVING_FEATURE_VIEW_VERSION and SERVING_TRAINING_DATASET_VERSION), "
+    "as `create --script` makes none.",
+)
+@click.option(
+    "--no-schema",
+    "no_schema",
+    is_flag=True,
+    help="Drop the request schema and the variables it set (SERVING_SCHEMA_ID, SERVING_SCHEMA_ENFORCER, SERVING_FEATURE_VIEW_NAME, SERVING_FEATURE_VIEW_VERSION and SERVING_TRAINING_DATASET_VERSION), so "
+    "requests reach the predictor unchecked.",
+)
+@click.option(
+    "--model-version",
+    type=click.IntRange(min=1),
+    help="Serve this version of the same model.",
+)
+@click.option("--env", "environment", help="Inference environment name.")
+@click.option(
+    "--cores",
+    type=click.FloatRange(min=0, min_open=True),
+    help="CPU cores each instance may use; half of them are requested.",
+)
+@click.option(
+    "--memory",
+    type=click.IntRange(min=1),
+    help="Memory in MB each instance may use, all of it requested.",
+)
+@click.option(
+    "--gpus",
+    type=click.IntRange(min=0),
+    help="GPUs each instance requests and may use.",
+)
+@click.option(
+    "--min-instances", type=click.IntRange(min=0), help="Fewest instances to run."
+)
+@click.option(
+    "--max-instances", type=click.IntRange(min=1), help="Most instances to run."
+)
+@click.option(
+    "--timeout",
+    type=click.IntRange(min=1),
+    default=600,
+    show_default=True,
+    help=_TIMEOUT_HELP,
+)
+@click.pass_context
+def deployment_update(
+    ctx: click.Context,
+    name: str,
+    script_file: str | None,
+    no_schema: bool,
+    model_version: int | None,
+    environment: str | None,
+    cores: float | None,
+    memory: int | None,
+    gpus: int | None,
+    min_instances: int | None,
+    max_instances: int | None,
+    timeout: int,
+) -> None:
+    """Change a deployment, saved as a new version.
+
+    `--script`, `--model-version`, `--env`, `--cores`, `--memory`, `--gpus`,
+    `--min-instances` and `--max-instances` change what they name.
+
+    The change is saved as a new version of the same deployment: its id, URL
+    and history stay, and `hops deployment rollback NAME <version>` undoes
+    it. Options left out keep their current values; a change that matches
+    what is there writes nothing ("unchanged"). A running deployment rolls
+    to the new version without stopping: the old instances serve until it
+    is Running. A stopped one is saved and stays stopped; start it with
+    `hops deployment start NAME`. Hopsworks refuses a version that does not
+    fit in the project's quota; the refusal is passed on.
+
+    With --json: {name, result, accepted, write, phase, changes,
+    removed_env_vars, before, after, http_status, error}. changes maps each
+    changed field to [before, after]; removed_env_vars names the schema
+    variables a dropped schema takes out. result is unchanged, applied, refused, not_ready or
+    unknown, as for set-env.
+
+    \f
+    Args:
+        ctx: Click context.
+        name: Deployment name.
+        script_file: New predictor script, local or HopsFS.
+        no_schema: Drop the request schema.
+        model_version: Model version to serve.
+        environment: Inference environment name.
+        cores: CPU cores per instance.
+        memory: Memory per instance in MB.
+        gpus: GPUs per instance.
+        min_instances: Fewest instances.
+        max_instances: Most instances.
+        timeout: Seconds the command may take.
+    """  # noqa: D301
+    given = (
+        script_file,
+        model_version,
+        environment,
+        cores,
+        memory,
+        gpus,
+        min_instances,
+        max_instances,
+    )
+    if all(v is None for v in given) and not no_schema:
+        raise click.UsageError(
+            "Give at least one of --script, --no-schema, --model-version, --env, "
+            "--cores, --memory, --gpus, --min-instances, --max-instances."
+        )
+    if (
+        min_instances is not None
+        and max_instances is not None
+        and min_instances > max_instances
+    ):
+        raise click.UsageError("--min-instances is above --max-instances.")
+    if script_file and Path(script_file).is_file():
+        from hsml.utils.predict_init import check_predict_init
+
+        try:
+            check_predict_init(script_file)
+        except ValueError as exc:
+            raise click.ClickException(str(exc)) from exc
+        # The save runs from an empty directory (see write below).
+        script_file = str(Path(script_file).resolve())
+
+    budget = _budget(timeout)
+    result: dict[str, Any] = {
+        "name": name,
+        "result": None,
+        "accepted": False,
+        "write": "not_sent",
+        "phase": "login",
+        "changes": {},
+        "removed_env_vars": [],
+        "before": None,
+        "after": None,
+        "http_status": None,
+        "error": None,
+    }
+    ms, before = _read_before(ctx, name, budget[0], result)
+    deployment = before["deployment"]
+    current = _config(deployment)
+    result["before"]["config"] = current
+
+    target = dict(current)
+    if script_file:
+        target["script"] = script_file.rsplit("/", 1)[-1]
+        target["default_predictor"] = False
+    drop_schema = no_schema or bool(script_file and current["default_predictor"])
+    if drop_schema:
+        target["schema_id"] = None
+        result["removed_env_vars"] = [
+            k for k in _schema_env_vars() if k in (deployment.env_vars or {})
+        ]
+    if environment is not None:
+        target["environment"] = environment
+    for key, value in (
+        ("cores", cores),
+        ("memory", memory),
+        ("gpus", gpus),
+        ("min_instances", min_instances),
+        ("max_instances", max_instances),
+    ):
+        if value is not None:
+            target[key] = value
+    if (
+        target["min_instances"] is not None
+        and target["max_instances"] is not None
+        and target["min_instances"] > target["max_instances"]
+    ):
+        raise click.UsageError(
+            f"--min-instances {target['min_instances']} is above the max instances "
+            f"{target['max_instances']}: pass --max-instances too."
+        )
+
+    model = None
+    if model_version is not None and model_version != current["model_version"]:
+        from hopsworks_common.client.base import request_deadline  # noqa: PLC0415
+
+        with request_deadline(budget[0]):
+            try:
+                model = deployment._model_api._get(
+                    deployment.model_name, model_version, deployment.model_registry_id
+                )
+            except Exception as exc:  # noqa: BLE001
+                if versions.not_found(exc):
+                    model = None
+                else:
+                    raise click.ClickException(
+                        f"Could not read model '{deployment.model_name}' "
+                        f"v{model_version}: {exc}"
+                    ) from exc
+        if model is None:
+            raise click.ClickException(
+                f"Model '{deployment.model_name}' has no version {model_version}: "
+                f"`hops model list` lists its versions."
+            )
+        framework = getattr(deployment.predictor, "model_framework", None)
+        if framework and getattr(model, "framework", None) != framework:
+            raise click.ClickException(
+                f"Model '{deployment.model_name}' v{model_version} is "
+                f"{model.framework}, the deployment serves {framework}: its model "
+                "server cannot change. Create a new deployment for it."
+            )
+        target["model_version"] = model_version
+
+    changes = {
+        k: [current[k], target[k]]
+        for k in target
+        if target[k] != current[k] or (k == "script" and script_file)
+    }
+    result["changes"] = changes
+    if not changes:
+        result.update(result="unchanged", phase="done")
+        _finish(ctx, result, f"Unchanged: {name} already has these settings.")
+        return
+
+    if before["status"] in _BUSY:
+        result.update(result="refused", error=f"deployment is {before['status']}")
+        _finish(
+            ctx,
+            result,
+            f"Refused, nothing saved: {name} is {before['status']}; "
+            "try again once it is Running or Stopped.",
+        )
+        return
+    if (
+        min_instances is not None or max_instances is not None
+    ) and deployment.scaling_configuration is None:
+        result.update(result="refused", error="no scaling configuration")
+        _finish(
+            ctx,
+            result,
+            f"Refused, nothing saved: {name} has no scaling configuration to set "
+            "instances on.",
+        )
+        return
+
+    def write() -> None:
+        if script_file:
+            deployment.script_file = script_file
+        if drop_schema:
+            deployment.predictor.schema = None
+            deployment.env_vars = {
+                k: v
+                for k, v in (deployment.env_vars or {}).items()
+                if k not in _schema_env_vars()
+            }
+        if model is not None:
+            deployment.model_version = model.version
+            deployment.model_path = model.model_path
+        if environment is not None:
+            deployment.environment = environment
+        if any(v is not None for v in (cores, memory, gpus)):
+            from hsml.resources import PredictorResources, Resources  # noqa: PLC0415
+
+            res = deployment.resources
+            if res is None:
+                res = deployment.resources = PredictorResources()
+            limits = res.limits or Resources(cores=None, memory=None, gpus=None)
+            requests = res.requests or Resources(cores=None, memory=None, gpus=None)
+            if cores is not None:
+                limits.cores, requests.cores = cores, cores / 2
+            if memory is not None:
+                limits.memory = requests.memory = memory
+            if gpus is not None:
+                limits.gpus = requests.gpus = gpus
+            res.limits, res.requests = limits, requests
+        if min_instances is not None:
+            deployment.scaling_configuration.min_instances = min_instances
+        if max_instances is not None:
+            deployment.scaling_configuration.max_instances = max_instances
+        # On a save the SDK uploads a file in the working directory named like
+        # the stored script (a bare basename) in place of that script, so it
+        # runs from an empty directory; a new script is an absolute path here.
+        cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as empty:
+            os.chdir(empty)
+            try:
+                deployment.save(await_update=0, new_version=True)
+            finally:
+                os.chdir(cwd)
+
+    def is_target(live: dict[str, Any]) -> bool:
+        live["config"] = _config(live["deployment"])
+        return (
+            live["version"] is not None
+            and live["version"] > before["latest"]
+            and all(live["config"][k] == v[1] for k, v in changes.items())
+        )
+
+    _apply_write(
+        ms,
+        name,
+        before,
+        write,
+        lambda method, path: method == "PUT" and path[-1:] == ["serving"],
+        is_target,
+        budget,
+        result,
+    )
+    after = result["after"]
+    fields = ", ".join(sorted(changes))
+    if result["result"] == "applied":
+        text = (
+            f"Saved {name} as version {after['version']} ({fields}); "
+            f"{_state_words(after)}."
+        )
+        if after["status"] not in _READY:
+            text += f" Start it with `hops deployment start {name}`."
+    elif result["result"] == "refused":
+        text = (
+            f"Refused, nothing saved: {result['error'] or 'the save was not applied'}."
+        )
+    elif result["result"] == "not_ready":
+        text = (
+            f"Saved {name} as version {after['version']} ({fields}), not ready after "
+            f"{timeout} s: {_state_words(after)}. Read `hops deployment logs {name}`; "
+            f"the previous version {before['version']} is "
+            f"`hops deployment rollback {name} {before['version']}`."
+        )
+    else:
+        text = _unknown_words(name, result)
+    if result["result"] in ("applied", "not_ready") and result["removed_env_vars"]:
+        text += f" Removed {', '.join(result['removed_env_vars'])}."
+    _finish(ctx, result, text)
+
+
+# endregion
+
+
+@deployment_group.group("platform")
+def deployment_platform_group() -> None:
+    """Deployments an administrator opened to every user.
+
+    \f
+    A platform deployment answers the predict calls of any user, each under
+    the caller's own key and a per-caller rate; `hops fg embed` and agent
+    search use one without project membership.
+    """
+
+
+@deployment_platform_group.command("list")
+@click.pass_context
+def deployment_platform_list(ctx: click.Context) -> None:
+    """List the deployments that answer every user.
+
+    \f
+    Args:
+        ctx: Click context.
+    """  # noqa: D301
+    from hopsworks_common.core import rest
+
+    session.get_project(ctx)
+    try:
+        listed = rest._send_request("GET", ["serving", "platform"]) or []
+    except Exception as exc:  # noqa: BLE001
+        raise click.ClickException(
+            f"Could not list platform deployments: {exc}"
+        ) from exc
+    if output.JSON_MODE:
+        output.print_json(listed)
+        return
+    output.print_table(
+        ["ID", "NAME", "PROJECT", "PROJECT ID", "MODEL", "VERSION", "RATE/S", "BURST"],
+        [
+            [
+                d.get("id"),
+                d.get("name"),
+                d.get("projectName"),
+                d.get("projectId"),
+                d.get("modelName") or "-",
+                d.get("modelVersion") or "-",
+                d.get("rate"),
+                d.get("burst"),
+            ]
+            for d in listed
+        ],
+    )
+
+
+@deployment_platform_group.command("set")
+@click.argument("serving_id", type=int)
+@click.option(
+    "--on/--off",
+    "enabled",
+    required=True,
+    help="Open the deployment to every user, or close it.",
+)
+@click.option(
+    "--rate",
+    type=click.IntRange(min=1),
+    help="Predict calls per second per caller (with --on).",
+)
+@click.option(
+    "--burst",
+    type=click.IntRange(min=1),
+    help="Calls a caller may send at once (with --on).",
+)
+@click.pass_context
+def deployment_platform_set(
+    ctx: click.Context,
+    serving_id: int,
+    enabled: bool,
+    rate: int | None,
+    burst: int | None,
+) -> None:
+    """Open a deployment to every user, or close it. Administrators only.
+
+    \f
+    The deployment must log no inference. Its id is the ID column of
+    `hops deployment list` in its project.
+
+    Args:
+        ctx: Click context.
+        serving_id: The deployment's id.
+        enabled: On or off.
+        rate: Calls per second per caller.
+        burst: Burst per caller.
+    """
+    from hopsworks_common.core import rest
+
+    if enabled and (rate is None or burst is None):
+        raise click.UsageError("--on takes --rate and --burst.")
+    session.get_project(ctx)
+    body = {"enabled": enabled, "callsPerSecond": rate, "burst": burst}
+    try:
+        result = rest._send_request(
+            "PUT", ["admin", "serving", serving_id, "platform"], json_body=body
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise click.ClickException(
+            f"Could not set platform inference of deployment {serving_id}: {exc}"
+        ) from exc
+    if output.JSON_MODE:
+        output.print_json(result)
+        return
+    state = f"on, {rate}/s per caller, burst {burst}" if enabled else "off"
+    output.success(f"Deployment {serving_id}: platform inference {state}.")

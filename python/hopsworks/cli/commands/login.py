@@ -51,19 +51,21 @@ def login_cmd(
     The key is validated against the host before it is saved. If validation
     fails, the config file is left untouched so the user can retry.
 
+    \f
     Args:
         ctx: Click context with the root connection options.
-        host_flag: Value of ``--host``; prompted if neither flag, env, nor config has it.
-        api_key_flag: Value of ``--api-key``; prompted with hidden input if absent.
-        project_flag: Value of ``--project``; may be None.
-        verify_flag: True for ``--verify``, False for ``--no-verify``, None if neither was passed.
-        save_key: When True, persist the validated key to ``~/.hops.toml``.
+        host_flag: Value of `--host`; prompted if neither flag, env, nor config has it.
+        api_key_flag: Value of `--api-key`; prompted with hidden input if absent.
+        project_flag: Value of `--project`; may be None.
+        verify_flag: True for `--verify`, False for `--no-verify`, None if neither was passed.
+        save_key: When True, persist the validated key to `~/.hops.toml`.
     """
     cfg = session.get_config(ctx)
     if host_flag is not None:
         cfg.use_host(host_flag)
     if api_key_flag is not None:
         cfg.api_key = api_key_flag
+        cfg.api_key_source = "--api-key"
     if project_flag is not None:
         cfg.project = project_flag
     if verify_flag is not None:
@@ -84,6 +86,7 @@ def login_cmd(
 
     host = cfg.host or click.prompt("Hopsworks host", default=config.DEFAULT_HOST)
     host = auth.normalize_host(host)
+    source = cfg.api_key_source
     api_key = cfg.api_key or click.prompt("API key", hide_input=True)
     project = cfg.project
 
@@ -93,9 +96,10 @@ def login_cmd(
             api_key_value=api_key,
             project=project,
             hostname_verification=cfg.hostname_verification,
+            project_id=cfg.project_id,
         )
     except Exception as exc:  # noqa: BLE001
-        raise click.ClickException(f"Login failed: {exc}") from exc
+        auth.login_failed(exc, source)
 
     project_name = getattr(project_obj, "name", project or None)
 
@@ -103,6 +107,7 @@ def login_cmd(
         cfg.host = host
         cfg.api_key = api_key
         cfg.project = project_name
+        cfg.project_id = getattr(project_obj, "id", None)
         config.save(cfg)
         output.info("Saved credentials to %s", config.CONFIG_PATH)
 

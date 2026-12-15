@@ -17,6 +17,21 @@ def _packaged_skills_dir() -> Path | None:
     return packaged if packaged.is_dir() else None
 
 
+def _scalar(value: str) -> str:
+    """Strip a YAML scalar's surrounding quotes.
+
+    Args:
+        value: The raw value after the key's colon.
+
+    Returns:
+        The value without its quotes.
+    """
+    value = value.strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        return value[1:-1]
+    return value
+
+
 def _parse_frontmatter(skill_md: Path) -> dict[str, str]:
     """Extract ``name`` and ``description`` from a ``SKILL.md`` YAML header.
 
@@ -51,14 +66,18 @@ def _parse_frontmatter(skill_md: Path) -> dict[str, str]:
         key, sep, value = block[i].partition(":")
         field = key.strip()
         if sep and field == "name":
-            name = value.strip()
+            name = _scalar(value)
         elif sep and field == "description":
-            parts = [value.strip()]
+            parts = (
+                []
+                if value.strip() in (">", "|", ">-", "|-", ">+", "|+")
+                else [value.strip()]
+            )
             j = i + 1
             while j < len(block) and block[j][:1] in (" ", "\t") and block[j].strip():
                 parts.append(block[j].strip())
                 j += 1
-            description = " ".join(p for p in parts if p)
+            description = _scalar(" ".join(p for p in parts if p))
             i = j
             continue
         i += 1

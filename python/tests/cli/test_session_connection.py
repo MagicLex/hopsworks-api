@@ -59,6 +59,7 @@ def test_get_project_logs_in_once_with_the_resolved_config(logins):
             "host": "https://c.app.hopsworks.ai",
             "api_key_value": "AAA.BBB",
             "project": "demo",
+            "project_id": None,
             "internal": False,
             "hostname_verification": False,
         }
@@ -84,7 +85,9 @@ def test_get_project_turns_a_login_error_into_a_clean_message(
         raise RuntimeError("401 unauthorized")
 
     monkeypatch.setattr(session.auth, "login", login)
-    with pytest.raises(click.ClickException, match="Login failed: 401 unauthorized"):
+    with pytest.raises(
+        click.ClickException, match="Could not log in: 401 unauthorized"
+    ):
         session.get_project(_ctx())
 
 

@@ -24,6 +24,8 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import click
+
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator, Sequence
@@ -202,6 +204,13 @@ def set_json_mode(enabled: bool) -> None:
     """
     global JSON_MODE
     JSON_MODE = enabled
+
+
+def sdk_quiet() -> contextlib.AbstractContextManager[None]:
+    """Discard the SDK's own prints while ``--json`` keeps stdout for the payload."""
+    from hopsworks.cli import auth  # noqa: PLC0415 - auth imports the SDK client
+
+    return auth.quiet() if JSON_MODE else contextlib.nullcontext()
 
 
 @contextlib.contextmanager
@@ -1265,6 +1274,13 @@ def print_table(headers: Sequence[str], rows: Iterable[Sequence[Any]]) -> None:
     sys.stdout.flush()
 
 
+def _status(line: str) -> None:
+    # The SDK prints progress to stdout, which a pipe buffers until exit; flushing it
+    # first keeps a status line after the progress it reports on, in merged output.
+    sys.stdout.flush()
+    sys.stderr.write(line + "\n")
+
+
 def success(msg: str, *args: Any) -> None:
     """Print a success message; silent in JSON mode.
 
@@ -1274,7 +1290,7 @@ def success(msg: str, *args: Any) -> None:
     """
     if JSON_MODE:
         return
-    sys.stderr.write(_wrap(_GREEN, msg % args if args else msg) + "\n")
+    _status(_wrap(_GREEN, msg % args if args else msg))
 
 
 def info(msg: str, *args: Any) -> None:
@@ -1286,7 +1302,7 @@ def info(msg: str, *args: Any) -> None:
     """
     if JSON_MODE:
         return
-    sys.stderr.write((msg % args if args else msg) + "\n")
+    _status(msg % args if args else msg)
 
 
 def warn(msg: str, *args: Any, always: bool = False) -> None:
@@ -1299,7 +1315,36 @@ def warn(msg: str, *args: Any, always: bool = False) -> None:
     """
     if JSON_MODE and not always:
         return
-    sys.stderr.write(_wrap(_YELLOW, msg % args if args else msg) + "\n")
+    _status(_wrap(_YELLOW, msg % args if args else msg))
+
+
+def _stdin_tty() -> bool:
+    return sys.stdin.isatty()
+
+
+def no_input() -> bool:
+    """Whether no one can answer a prompt: HOPS_NO_INPUT=1, or stdin is not a terminal."""
+    return os.environ.get("HOPS_NO_INPUT") == "1" or not _stdin_tty()
+
+
+def confirm(question: str, action: str | None = None) -> None:
+    """Ask `question` before something that cannot be undone; exit 1 unless the answer is yes.
+
+    With no one to answer, fails naming --yes instead of asking. `action` names what needs the
+    answer; the question without its `?` by default. Ctrl-C or a no aborts.
+    """
+    if no_input():
+        raise click.ClickException(
+            f"{action or question.rstrip('?')} needs confirmation: pass --yes."
+        )
+    click.confirm(question, abort=True, err=True)
+
+
+def ask(question: str, default: bool) -> bool:
+    """A yes/no question; its `default` when no one can answer."""
+    if no_input():
+        return default
+    return click.confirm(question, default=default, err=True)
 
 
 def error(msg: str, *args: Any) -> None:

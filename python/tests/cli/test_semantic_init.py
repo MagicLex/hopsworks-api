@@ -1041,7 +1041,7 @@ class TestInitInANewRepository:
         return SimpleNamespace(find=find, register=register)
 
     def test_creates_pushes_registers_the_token_clones_and_registers(
-        self, sl, datasets, feature_groups, git_api, providers, mocker
+        self, sl, datasets, feature_groups, git_api, providers, mocker, tty
     ):
         shell = FakeShell(taken={"octo/hops-semantic-sales"})
         mocker.patch.object(semantic, "_sh", shell)
@@ -1164,7 +1164,7 @@ class TestInitInANewRepository:
         git_api._clone.assert_not_called()
 
     def test_a_registered_provider_is_kept_and_not_asked_about(
-        self, sl, datasets, feature_groups, git_api, providers, mocker
+        self, sl, datasets, feature_groups, git_api, providers, mocker, tty
     ):
         providers.find.return_value = SimpleNamespace(username="octo")
         shell = FakeShell(email=True)
