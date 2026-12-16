@@ -193,16 +193,17 @@ hops fg preview <name> --online --limit 5         # the newest event time has mo
 ```
 
 `platformClass` is always set, and only at creation (`--new`): the class is what lets a job run
-nonstop, an account runs one live table at a time by default, and Hopsworks runs a set number in
+nonstop, an account runs a set number of live tables at once, and Hopsworks runs a set number in
 all. A run that fails at start shows its cause with `hops job logs <name>-live`. A start the
 compute quota refuses is said to the user with the refusal, never retried with another size.
 
 A start the class refuses starts nothing, and `--run` prints Hopsworks' own words. Say them, then:
 
-- "The creator of job ... has 1 executions of platform class live in flight": pause this job's
+- "The creator of job ... has N executions of platform class live in flight": pause this job's
   schedule (`hops job schedule pause <name>-live`), so it does not start by itself later, and say
-  "This account runs its 1 live table (<job> in <project>). Stop that one, or ask Hopsable support
-  for more; I stopped nothing." `hops job list` in each project names the running `-live` job.
+  "This account runs N live tables, the most it may run at once (<jobs> in <projects>). Stop one,
+  or ask Hopsable support for more; I stopped nothing." N is the number in Hopsworks' words, never
+  one you assume. `hops job list` in each project names the running `-live` jobs.
 - "Platform class live has ... executions in flight": leave the schedule on and say "Hopsworks
   runs as many live tables as it takes now; this one starts when a place is free. I stopped
   nothing."
