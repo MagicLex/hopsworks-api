@@ -2511,6 +2511,7 @@ class Engine:
             headers=headers,
             acked=acked,
             debug_kafka=offline_write_options.get("debug_kafka", False),
+            producer_config=offline_write_options.get("kafka_producer_config"),
         )
 
     @staticmethod
@@ -2531,6 +2532,7 @@ class Engine:
             headers=headers,
             acked=acked,
             debug_kafka=offline_write_options.get("debug_kafka", False),
+            producer_config=offline_write_options.get("kafka_producer_config"),
         )
 
     def _write_dataframe_kafka(
