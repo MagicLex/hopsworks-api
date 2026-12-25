@@ -31,6 +31,7 @@ from hsfs.core import (
     hudi_engine,
     iceberg_engine,
     job_api,
+    kafka_engine,
     partition_transforms,
     transformation_execution_dag,
     transformation_function_engine,
@@ -375,6 +376,71 @@ class FeatureGroupEngine(feature_group_base_engine.FeatureGroupBaseEngine):
             ),
             ge_report,
         )
+
+    def _publish_replace(
+        self,
+        feature_group: fg.FeatureGroup,
+        folder: str,
+        rows: int,
+        commit_properties: dict[str, Any],
+        merge: bool = False,
+        allow_empty: bool = False,
+        write_options: dict[str, Any] | None = None,
+    ):
+        """Replace the rows of the feature group with the batches that `insert` staged in `folder`.
+
+        `insert(df, write_options={"stage": folder})` checks and stages one batch and changes nothing a reader sees.
+        The offline table changes in one commit.
+        The online table is never emptied: each new row is written over its old one, then the keys that are gone are deleted.
+        """
+        delta = delta_engine.DeltaEngine(
+            feature_group.feature_store_id,
+            feature_group.feature_store_name,
+            feature_group,
+            None,
+            None,
+        )
+        commit = delta._publish_replace(
+            folder, rows, commit_properties, merge, allow_empty
+        )
+        if feature_group.online_enabled:
+            self._replace_online(feature_group, delta, folder, write_options or {})
+        return commit
+
+    @staticmethod
+    def _replace_online(feature_group, delta, folder, write_options):
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+
+        python_engine = engine._get_instance()
+        keys = feature_group.primary_key
+        before = delta._keys_before_replace()
+        new_keys = before.slice(0, 0)
+        for file in delta._staged_files(folder):
+            batch = pq.read_table(file)
+            new_keys = pa.concat_tables([new_keys, batch.select(keys)])
+            python_engine._write_dataframe_kafka(
+                feature_group,
+                batch.to_pandas(),
+                write_options,
+                kafka_engine._STORAGE_ONLINE,
+            )
+        # The online table itself says what a run that ended early left there.
+        # The version before covers rows of the last run that OnlineFS had not written yet at this read.
+        online = pa.Table.from_pandas(
+            feature_group.select(keys).read(online=True, dataframe_type="pandas"),
+            preserve_index=False,
+        )
+        gone = (
+            pa.concat_tables([before, online.select(keys).cast(before.schema)])
+            .group_by(keys)
+            .aggregate([])
+            .join(new_keys, keys, join_type="left anti")
+        )
+        if gone.num_rows:
+            python_engine._delete_dataframe_kafka(
+                feature_group, gone.to_pandas(), write_options
+            )
 
     def _commit_details(self, feature_group, wallclock_time, limit):
         if (
