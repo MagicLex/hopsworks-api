@@ -381,6 +381,7 @@ class FeatureGroupEngine(feature_group_base_engine.FeatureGroupBaseEngine):
 
     _ONLINE_KEYS_A_READ = 50_000
     _ONLINE_KEYS_A_LOOKUP = 1_000
+    _ONLINE_KEYS_A_UNION = 100
     # The most rows and bytes of one step of an online replace.
     _ONLINE_STEP = (50_000, 64 * 1024 * 1024)
 
@@ -440,24 +441,6 @@ class FeatureGroupEngine(feature_group_base_engine.FeatureGroupBaseEngine):
                 feature_group, pa.concat_tables([schema.empty_table(), *tables])
             )
 
-        new = stored(
-            pq.read_table(file, columns=names).select(names).cast(schema)
-            for file in delta._staged_files(folder)
-        )
-        if feature_group.embedding_index:
-            online = stored(
-                page.select(names).cast(schema)
-                for page in VectorDbClient._key_pages(feature_group)
-            )
-        else:
-            with feature_group.select(names).read_batches(
-                online=True, batch_size=FeatureGroupEngine._ONLINE_KEYS_A_READ
-            ) as batches:
-                online = stored(
-                    pa.Table.from_batches([batch]).select(names).cast(schema)
-                    for batch in batches
-                )
-
         # In one thread: with a thread for each core the join of a million keys took 1.2 GB in place of 0.5, and no less time.
         def distinct(table):
             return table.group_by(names, use_threads=False).aggregate([])
@@ -465,28 +448,58 @@ class FeatureGroupEngine(feature_group_base_engine.FeatureGroupBaseEngine):
         def without(table, other):
             return table.join(other, names, join_type="left anti", use_threads=False)
 
+        new = pa.concat_tables(
+            [
+                schema.empty_table(),
+                *(
+                    pq.read_table(file, columns=names).select(names).cast(schema)
+                    for file in delta._staged_files(folder)
+                ),
+            ]
+        )
+        if feature_group.embedding_index:
+            online = stored(
+                page.select(names).cast(schema)
+                for page in VectorDbClient._key_pages(feature_group)
+            )
+            # A document's id has the key uncut, so a key of the version before is deleted as it stands there.
+            # Of a key that the index alone knows there are the milliseconds of its field, which delete it if it has no more digits.
+            gone = [
+                without(distinct(before), new),
+                without(distinct(online), stored([before, new])),
+            ]
+            return pa.concat_tables(gone).drop_null().combine_chunks()
+        with feature_group.select(names).read_batches(
+            online=True, batch_size=FeatureGroupEngine._ONLINE_KEYS_A_READ
+        ) as batches:
+            online = stored(
+                pa.Table.from_batches([batch]).select(names).cast(schema)
+                for batch in batches
+            )
+        new = stored([new])
+
         held = distinct(pa.concat_tables([stored([before]), online]))
         # A null equals nothing, so it would stay, and the online store holds no null key.
         gone = without(held, new).drop_null()
-        if (
-            gone.num_rows
-            and not feature_group.embedding_index
-            and any(
-                pa.types.is_string(t) or pa.types.is_large_string(t)
-                for t in schema.types
-            )
+        if gone.num_rows and any(
+            pa.types.is_string(t) or pa.types.is_large_string(t) for t in schema.types
         ):
-            unknown = without(distinct(new), held)
-            gone = without(
-                gone, FeatureGroupEngine._online_keys_equal_to(feature_group, unknown)
+            # The online read decides, and not the version before: after a run that ended early that one has the new spelling already.
+            taken = FeatureGroupEngine._online_keys_equal_to(
+                feature_group, without(distinct(new), online)
             )
+            # A key of the version before alone can be the new spelling of an online row, whose own key says whether it is gone.
+            respelled = FeatureGroupEngine._keys_with_an_online_row(
+                feature_group, without(gone, online)
+            )
+            gone = without(without(gone, taken), respelled)
         return gone.select(names).combine_chunks()
 
     @staticmethod
     def _keys_as_stored_online(feature_group, keys: pa.Table) -> pa.Table:
         """The keys with each timestamp cut as the online store cuts it.
 
-        A `timestamp` column holds whole seconds, a `timestamp(n)` one n digits more, and a vector index milliseconds.
+        A `timestamp` column holds whole seconds, a `timestamp(n)` one n digits more, and the field of a vector index milliseconds.
         Compared uncut, 12:00:01.250 looks like another key than the 12:00:01 that its own row has online.
         """
         import pyarrow as pa
@@ -543,22 +556,67 @@ class FeatureGroupEngine(feature_group_base_engine.FeatureGroupBaseEngine):
         return pa.concat_tables(found)
 
     @staticmethod
+    def _keys_with_an_online_row(feature_group, keys: pa.Table) -> pa.Table:
+        """Those of the keys that the online table takes for the key of one of its rows.
+
+        `_online_keys_equal_to` answers with the rows' own keys, and this with the ones that were asked about.
+        """
+        import pyarrow as pa
+        from sqlalchemy import text
+
+        names = feature_group.primary_key
+        select, connector = feature_group.select(names)._prep_read(True, {})
+        found = [keys.schema.empty_table()]
+        size = FeatureGroupEngine._ONLINE_KEYS_A_UNION
+        for start in range(0, keys.num_rows, size):
+            chunk = keys.slice(start, size)
+            values = [chunk.column(name).to_pylist() for name in names]
+            lookup = text(
+                " UNION ALL ".join(
+                    f"SELECT {row} AS asked FROM ({select}) held WHERE "
+                    + " AND ".join(
+                        f"`{name}` = :key_{row}_{column}"
+                        for column, name in enumerate(names)
+                    )
+                    for row in range(chunk.num_rows)
+                )
+            ).bindparams(
+                **{
+                    f"key_{row}_{column}": value
+                    for column, of_column in enumerate(values)
+                    for row, value in enumerate(of_column)
+                }
+            )
+            found.extend(
+                chunk.take(batch.column("asked"))
+                for batch in engine._get_instance()._stream_batches(
+                    lookup, connector, {}, True, size
+                )
+            )
+        return pa.concat_tables(found)
+
+    @staticmethod
     def _replace_online(feature_group, delta, folder, gone: pa.Table, write_options):
         """Write the staged rows online, and delete the keys that are gone in step with them.
 
         Keys leave before the rows of their step come. With every key new the online table would otherwise hold the old rows and the new ones at once, which a project near its memory limit has no room for.
+        Each step takes its share of them, so that the table is not empty before the last rows are written.
         """
         import pyarrow as pa
         import pyarrow.parquet as pq
 
         python_engine = engine._get_instance()
 
-        sent = 0
+        files = delta._staged_files(folder)
+        staged = sum(pq.read_metadata(file).num_rows for file in files)
+        written = sent = 0
 
         def step(rows, batches):
-            nonlocal sent
-            deleted = gone.slice(sent, rows)
-            sent += rows
+            nonlocal written, sent
+            written += rows
+            due = gone.num_rows * written // staged if staged else gone.num_rows
+            deleted = gone.slice(sent, due - sent)
+            sent = due
             if deleted.num_rows:
                 python_engine._delete_dataframe_kafka(
                     feature_group, deleted.to_pandas(), write_options
@@ -571,11 +629,9 @@ class FeatureGroupEngine(feature_group_base_engine.FeatureGroupBaseEngine):
                     kafka_engine._STORAGE_ONLINE,
                 )
 
-        files = delta._staged_files(folder)
         most, most_bytes = FeatureGroupEngine._ONLINE_STEP
         if gone.num_rows:
             # Ten steps or more, so that few of the rows are away at once.
-            staged = sum(pq.read_metadata(file).num_rows for file in files)
             most = min(most, max(1, staged // 10))
         batches, rows, size = [], 0, 0
         _, schema = delta._replace_target()
@@ -588,9 +644,8 @@ class FeatureGroupEngine(feature_group_base_engine.FeatureGroupBaseEngine):
                 if rows >= most or size >= most_bytes:
                     step(rows, batches)
                     batches, rows, size = [], 0, 0
-        if batches:
+        if batches or not staged:
             step(rows, batches)
-        step(gone.num_rows, [])
 
     def _commit_details(self, feature_group, wallclock_time, limit):
         if (

@@ -1232,7 +1232,7 @@ class VectorDbClient:
         sources, dates = [], set()
         for name in feature_group.primary_key:
             field, kind = index.col_prefix + name, feature_group.get_feature(name).type
-            if kind == "string":
+            if kind.startswith(("string", "varchar", "char")):
                 field = f"{field}.{VectorDbClient._EXACT_SUBFIELD}"
             elif kind in ("timestamp", "date"):
                 dates.add(name)
@@ -1248,7 +1248,9 @@ class VectorDbClient:
                     "aggs": {"keys": {"composite": composite}},
                 },
                 index=index.index_name,
-            )["aggregations"]["keys"]
+            )
+            VectorDbClient._check_complete(answer, index.index_name)
+            answer = answer["aggregations"]["keys"]
             if not answer["buckets"]:
                 return
             rows = [bucket["key"] for bucket in answer["buckets"]]

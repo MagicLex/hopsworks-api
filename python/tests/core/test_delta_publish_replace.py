@@ -219,10 +219,11 @@ def test_an_upsert_of_batches_keeps_the_last_row_of_a_key(delta, stage):
 
 
 class _Online:
-    """An online table behind the engine's own calls: the key read, the lookup, and the writes and deletes in the order they are sent."""
+    """An online table behind the engine's own calls: the key read, the lookups, and the writes and deletes in the order they are sent."""
 
-    def __init__(self, group, rows, stored=lambda key: key):
+    def __init__(self, group, rows, stored=lambda key: key, keeps_spelling=False):
         self.names, self.stored = group.primary_key, stored
+        self.keeps_spelling = keeps_spelling
         self.rows = {self._key(row): row for row in rows}
         self.seen, self.steps = [set(self.rows)], []
 
@@ -230,19 +231,34 @@ class _Online:
         return self.stored(tuple(row[name] for name in self.names))
 
     def _stream_batches(self, statement, *_, **__):
-        written = getattr(statement, "_bindparams", {}).get("written")
+        bound = {
+            name: parameter.value
+            for name, parameter in getattr(statement, "_bindparams", {}).items()
+        }
         keys = [tuple(row[name] for name in self.names) for row in self.rows.values()]
-        if written is not None:
-            asked = [v if isinstance(v, tuple) else (v,) for v in written.value]
+        if "written" in bound:
+            asked = [v if isinstance(v, tuple) else (v,) for v in bound["written"]]
             asked = {self.stored(key) for key in asked}
             keys = [key for key in keys if self.stored(key) in asked]
+        elif bound:
+            asked = {}
+            for name, value in sorted(bound.items(), key=lambda b: b[0].split("_")[2]):
+                asked.setdefault(int(name.split("_")[1]), []).append(value)
+            rows = [n for n, k in asked.items() if self.stored(tuple(k)) in self.rows]
+            if rows:
+                yield pa.RecordBatch.from_pydict({"asked": rows})
+            return
         for start in range(0, len(keys), 3):
             yield pa.RecordBatch.from_pylist(
                 [dict(zip(self.names, k, strict=True)) for k in keys[start : start + 3]]
             )
 
     def _write_dataframe_kafka(self, _group, rows, *_):
-        self.rows.update((self._key(row), row) for row in rows.to_dict("records"))
+        for row in rows.to_dict("records"):
+            key = self._key(row)
+            if self.keeps_spelling and key in self.rows:
+                row |= {name: self.rows[key][name] for name in self.names}
+            self.rows[key] = row
         self.steps.append(("write", len(rows)))
         self.seen.append(set(self.rows))
 
@@ -303,7 +319,9 @@ def test_the_online_keys_that_are_gone_are_deleted(delta, stage, group, online):
     assert {key[0]: row["v"] for key, row in table.rows.items()} == {2: "new", 3: "new"}
 
 
-@pytest.mark.parametrize(("kept", "rows"), [(0, 100), (40, 100), (10, 30)])
+@pytest.mark.parametrize(
+    ("kept", "rows"), [(0, 100), (40, 100), (10, 30), (0, 1000), (0, 5)]
+)
 def test_the_online_table_never_holds_the_old_rows_and_the_new_ones(
     delta, stage, group, online, kept, rows
 ):
@@ -317,8 +335,8 @@ def test_the_online_table_never_holds_the_old_rows_and_the_new_ones(
     _publish(group, stage, rows)
 
     assert _ids(table) == sorted(new)
-    assert max(map(len, table.seen)) <= 100
-    # In steps of a tenth, so that a table whose keys all change is never empty.
+    assert max(map(len, table.seen)) <= max(rows, 100)
+    # Each step takes its share of the old keys, so that a table whose keys all change is never empty.
     assert min(map(len, table.seen)) > 0
     assert all({(key,) for key in range(kept)} <= keys for keys in table.seen)
 
@@ -380,33 +398,140 @@ def test_a_key_with_a_fraction_of_a_second_keeps_its_online_row(
     assert {row["v"] for row in table.rows.values()} == {"new"}
 
 
-def test_a_key_that_the_online_table_takes_for_another_keeps_its_row(
+def _collated(key):
+    """As utf8mb4_unicode_ci compares letters: without their case and accents."""
+    plain = unicodedata.normalize("NFD", key[0]).encode("ascii", "ignore").decode()
+    return plain.lower(), *key[1:]
+
+
+@pytest.mark.parametrize("keeps_spelling", [False, True])
+@pytest.mark.parametrize(
+    ("before", "held", "staged"),
+    [
+        ("Rene", "Rene", "ren\u00e9"),
+        # The run before made its offline commit and died, so the online table has the old spelling.
+        ("rene", "Rene", "rene"),
+        ("rene", "Rene", "ren\u00e9"),
+    ],
+)
+def test_a_new_spelling_of_an_online_key_keeps_its_row(
+    delta, stage, group, online, before, held, staged, keeps_spelling
+):
+    """The usual collation takes all three for one key, so the delete of one meets the row of another."""
+    group._primary_key = ["v"]
+    count = 30
+
+    def rows(name, numbers, gen):
+        return pa.table(
+            {"id": [gen] * len(numbers), "v": [f"{name}{i}" for i in numbers]}
+        )
+
+    # The last of the old keys are gone, and the others stand in the opposite order to the load's.
+    old = list(range(count + 5))[::-1]
+    deltalake.write_deltalake(delta._get_delta_rs_location(), rows(before, old, 1))
+    delta._stage_batch(rows(staged, range(count), 2), stage)
+    table = online(
+        rows(held, old, 1).to_pylist(), stored=_collated, keeps_spelling=keeps_spelling
+    )
+
+    _publish(group, stage, count)
+
+    assert set(table.rows) == {(f"rene{i}",) for i in range(count)}
+    assert {row["id"] for row in table.rows.values()} == {2}
+    assert min(map(len, table.seen)) >= count
+
+
+def test_a_spelling_that_is_not_online_yet_is_still_deleted(
     delta, stage, group, online
 ):
-    """The usual collation ignores case and accents, so a new spelling is written over the row of the old one."""
+    """OnlineFS has not written the rows of the last run, so the version before alone knows their keys."""
     group._primary_key = ["v"]
-
-    def rows(names):
-        return pa.table({"id": range(len(names)), "v": names})
-
-    def collated(key):
-        plain = unicodedata.normalize("NFD", key[0]).encode("ascii", "ignore")
-        return (plain.decode().lower(),)
-
-    # In this order the delete of an old spelling would come after the write of the new one.
-    old = rows(["Gone", "Bo", "ANNA", "Rene"])
+    old = pa.table({"id": [1, 1], "v": ["late", "stays"]})
     deltalake.write_deltalake(delta._get_delta_rs_location(), old)
-    delta._stage_batch(rows(["ren\u00e9", "Anna", "Bo", "Cleo"]), stage)
-    table = online(old.to_pylist(), stored=collated)
+    delta._stage_batch(pa.table({"id": [2, 2], "v": ["stays", "comes"]}), stage)
+    table = online([], stored=_collated)
+    _publish(group, stage, 2)
+    assert ("delete", 1) in table.steps
 
-    _publish(group, stage, 4)
 
-    assert {row["v"] for row in table.rows.values()} == {
-        "ren\u00e9",
-        "Anna",
-        "Bo",
-        "Cleo",
-    }
+def test_a_timestamp_with_digits_is_cut_to_them(group):
+    """What the user set as the online type says how many digits of a second the online column holds."""
+    group._features.append(
+        Feature("at", "timestamp", primary=True, online_type="timestamp(3)")
+    )
+    at = pa.array([1_797_768_001_123_987], pa.timestamp("us", tz="UTC"))
+    keys = pa.table({"id": [1], "at": at})
+    cut = feature_group_engine.FeatureGroupEngine._keys_as_stored_online(group, keys)
+    assert cut["at"].cast(pa.int64()).to_pylist() == [1_797_768_001_123_000]
+    group._embedding_index = EmbeddingIndex("vectors", [EmbeddingFeature("vec", 2)])
+    group._features[-1]._online_type = None
+    cut = feature_group_engine.FeatureGroupEngine._keys_as_stored_online(group, keys)
+    assert cut["at"].cast(pa.int64()).to_pylist() == [1_797_768_001_123_000]
+
+
+def test_a_time_in_the_key_of_a_vector_index_is_deleted_as_it_was_written(
+    delta, stage, group, online, mocker
+):
+    """The id of a document has the microseconds of its key, and its field, which the pages give, the milliseconds."""
+    group._features.append(Feature("at", "timestamp", primary=True))
+    group._primary_key = ["id", "at"]
+    group._embedding_index = EmbeddingIndex("vectors", [EmbeddingFeature("vec", 2)])
+
+    def rows(ids, micros=123_987):
+        at = pa.array([i * 1_000_000 + micros for i in ids], pa.int64())
+        at = at.cast(pa.timestamp("us", tz="UTC"))
+        return _rows(ids).append_column("at", at)
+
+    deltalake.write_deltalake(delta._get_delta_rs_location(), rows(range(10)))
+    delta._stage_batch(rows(range(3, 12)), stage)
+    # Of a run that died there are 20 and 21 in the index, and the version before does not know them.
+    documents = pa.concat_tables([rows(range(10)), rows([20, 21], 123_000)])
+    table = online(documents.to_pylist())
+    pages = [
+        documents.select(["id", "at"]).cast(
+            pa.schema([("id", pa.int64()), ("at", pa.timestamp("ms", tz="UTC"))]),
+            safe=False,
+        )
+    ]
+    mocker.patch.object(VectorDbClient, "_key_pages", return_value=pages)
+
+    _publish(group, stage, 9)
+
+    assert _ids(table) == list(range(3, 12))
+    # 0, 1, 2, 20 and 21, and no mark for a key that lives.
+    assert sum(n for step, n in table.steps if step == "delete") == 5
+
+
+def test_the_pages_of_a_vector_index_hold_strings_and_times(group, mocker):
+    group._features += [Feature("who", "string"), Feature("at", "timestamp")]
+    group._primary_key = ["who", "at"]
+    group._embedding_index = EmbeddingIndex(
+        "vectors", [EmbeddingFeature("vec", 2)], col_prefix="7_"
+    )
+    key = {"who": "Ada", "at": 1_797_768_001_123}
+    full = {"keys": {"buckets": [{"key": key}], "after_key": key}}
+    client = mocker.patch("hsfs.core.vector_db_client.OpenSearchClientSingleton")
+    search = client.return_value._search
+    search.side_effect = [
+        {"aggregations": full},
+        {"aggregations": {"keys": {"buckets": []}}},
+    ]
+
+    (page,) = VectorDbClient._key_pages(group)
+
+    sources = search.call_args.kwargs["body"]["aggs"]["keys"]["composite"]["sources"]
+    assert sources == [
+        {"who": {"terms": {"field": "7_who.keyword"}}},
+        {"at": {"terms": {"field": "7_at"}}},
+    ]
+    assert page["who"].to_pylist() == ["Ada"]
+    assert page["at"].cast(pa.int64()).to_pylist() == [1_797_768_001_123]
+
+    # Keys that a missing shard holds would stay for good.
+    shards = {"total": 2, "successful": 1, "failed": 1}
+    search.side_effect = [{"_shards": shards, "aggregations": full}]
+    with pytest.raises(FeatureStoreException, match="1 of 2 shards"):
+        list(VectorDbClient._key_pages(group))
 
 
 def test_an_online_read_that_fails_leaves_both_stores(delta, stage, group, online):
