@@ -572,7 +572,11 @@ class VectorDbClient:
         return response
 
     @staticmethod
-    def _check_complete(response: dict[str, Any], index_name: str) -> None:
+    def _check_complete(
+        response: dict[str, Any],
+        index_name: str,
+        purpose: str = "tell the true nearest neighbors",
+    ) -> None:
         """Raise when a search response covers only some of the index, which OpenSearch reports without an error."""
         shards = response.get("_shards") or {}
         total = shards.get("total", 0)
@@ -585,7 +589,7 @@ class VectorDbClient:
                     if response.get("timed_out")
                     else f"reached {shards.get('successful')} of {total} shards"
                 )
-                + ", so it cannot tell the true nearest neighbors. "
+                + f", so it cannot {purpose}. "
                 "Retry when the index is healthy, or with a longer timeout in options."
             )
 
@@ -1249,7 +1253,9 @@ class VectorDbClient:
                 },
                 index=index.index_name,
             )
-            VectorDbClient._check_complete(answer, index.index_name)
+            VectorDbClient._check_complete(
+                answer, index.index_name, "tell which keys are gone"
+            )
             answer = answer["aggregations"]["keys"]
             if not answer["buckets"]:
                 return

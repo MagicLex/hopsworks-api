@@ -17,6 +17,7 @@
 """A staged replace on a real Delta table on disk; only the backend's commit call is recorded."""
 
 import datetime
+import json
 import os
 import signal
 import subprocess
@@ -219,39 +220,45 @@ def test_an_upsert_of_batches_keeps_the_last_row_of_a_key(delta, stage):
 
 
 class _Online:
-    """An online table behind the engine's own calls: the key read, the lookups, and the writes and deletes in the order they are sent."""
+    """An online table behind the engine's own calls: the key read, what its column compares of a text, and the writes and deletes in the order they are sent.
 
-    def __init__(self, group, rows, stored=lambda key: key, keeps_spelling=False):
-        self.names, self.stored = group.primary_key, stored
-        self.keeps_spelling = keeps_spelling
+    `arrives` are rows of the last run, which OnlineFS writes right after the key read.
+    """
+
+    def __init__(
+        self,
+        group,
+        rows,
+        stored=lambda key: key,
+        compares=lambda text: text,
+        keeps_spelling=False,
+        arrives=(),
+    ):
+        self.names, self.stored, self.compares = group.primary_key, stored, compares
+        self.keeps_spelling, self.arrives = keeps_spelling, arrives
         self.rows = {self._key(row): row for row in rows}
         self.seen, self.steps = [set(self.rows)], []
 
     def _key(self, row):
-        return self.stored(tuple(row[name] for name in self.names))
+        key = self.stored(tuple(row[name] for name in self.names))
+        return tuple(self.compares(k) if isinstance(k, str) else k for k in key)
 
     def _stream_batches(self, statement, *_, **__):
-        bound = {
-            name: parameter.value
-            for name, parameter in getattr(statement, "_bindparams", {}).items()
-        }
-        keys = [tuple(row[name] for name in self.names) for row in self.rows.values()]
-        if "written" in bound:
-            asked = [v if isinstance(v, tuple) else (v,) for v in bound["written"]]
-            asked = {self.stored(key) for key in asked}
-            keys = [key for key in keys if self.stored(key) in asked]
-        elif bound:
-            asked = {}
-            for name, value in sorted(bound.items(), key=lambda b: b[0].split("_")[2]):
-                asked.setdefault(int(name.split("_")[1]), []).append(value)
-            rows = [n for n, k in asked.items() if self.stored(tuple(k)) in self.rows]
-            if rows:
-                yield pa.RecordBatch.from_pydict({"asked": rows})
+        if not isinstance(statement, str):
+            keys = statement._bindparams.get("keys")
+            if keys is None:
+                texts = range(statement.text.count(" AS charset_"))
+                answer = {f"charset_{n}": ["utf8mb4"] for n in texts}
+                answer |= {f"collation_{n}": ["of_this_table"] for n in texts}
+            else:
+                assert "COLLATE `of_this_table`" in statement.text
+                answer = {"digest": [self.compares(k) for k in json.loads(keys.value)]}
+            yield pa.RecordBatch.from_pydict(answer)
             return
+        keys = [{name: row[name] for name in self.names} for row in self.rows.values()]
         for start in range(0, len(keys), 3):
-            yield pa.RecordBatch.from_pylist(
-                [dict(zip(self.names, k, strict=True)) for k in keys[start : start + 3]]
-            )
+            yield pa.RecordBatch.from_pylist(keys[start : start + 3])
+        self.rows.update((self._key(row), row) for row in self.arrives)
 
     def _write_dataframe_kafka(self, _group, rows, *_):
         for row in rows.to_dict("records"):
@@ -398,60 +405,96 @@ def test_a_key_with_a_fraction_of_a_second_keeps_its_online_row(
     assert {row["v"] for row in table.rows.values()} == {"new"}
 
 
-def _collated(key):
-    """As utf8mb4_unicode_ci compares letters: without their case and accents."""
-    plain = unicodedata.normalize("NFD", key[0]).encode("ascii", "ignore").decode()
-    return plain.lower(), *key[1:]
+def _collated(text):
+    """As utf8mb4_unicode_ci compares letters: without their case and accents, and without the spaces at the end."""
+    plain = unicodedata.normalize("NFD", text).encode("ascii", "ignore").decode()
+    return plain.lower().rstrip()
+
+
+def _named(name, numbers, load):
+    return pa.table({"id": [load] * len(numbers), "v": [f"{name}{i}" for i in numbers]})
 
 
 @pytest.mark.parametrize("keeps_spelling", [False, True])
 @pytest.mark.parametrize(
-    ("before", "held", "staged"),
+    ("before", "held", "arrives", "staged"),
     [
-        ("Rene", "Rene", "ren\u00e9"),
+        ("Rene", "Rene", None, "ren\u00e9"),
         # The run before made its offline commit and died, so the online table has the old spelling.
-        ("rene", "Rene", "rene"),
-        ("rene", "Rene", "ren\u00e9"),
+        ("rene", "Rene", None, "rene"),
+        ("rene", "Rene", None, "ren\u00e9"),
+        # The online row has reached its time to live, or was never written.
+        ("Rene", None, None, "rene"),
+        # OnlineFS writes the rows of the last run while the keys are compared.
+        ("rene", "Rene", "rene", "ren\u00e9"),
+        ("rene", None, "rene", "ren\u00e9"),
     ],
 )
 def test_a_new_spelling_of_an_online_key_keeps_its_row(
-    delta, stage, group, online, before, held, staged, keeps_spelling
+    delta, stage, group, online, before, held, arrives, staged, keeps_spelling
 ):
-    """The usual collation takes all three for one key, so the delete of one meets the row of another."""
+    """The usual collation takes all of them for one key, so the delete of one meets the row of another."""
     group._primary_key = ["v"]
     count = 30
-
-    def rows(name, numbers, gen):
-        return pa.table(
-            {"id": [gen] * len(numbers), "v": [f"{name}{i}" for i in numbers]}
-        )
-
-    # The last of the old keys are gone, and the others stand in the opposite order to the load's.
+    # The first of the old keys are gone, and the others stand in the opposite order to the load's.
     old = list(range(count + 5))[::-1]
-    deltalake.write_deltalake(delta._get_delta_rs_location(), rows(before, old, 1))
-    delta._stage_batch(rows(staged, range(count), 2), stage)
+    deltalake.write_deltalake(delta._get_delta_rs_location(), _named(before, old, 1))
+    delta._stage_batch(_named(staged, range(count), 2), stage)
     table = online(
-        rows(held, old, 1).to_pylist(), stored=_collated, keeps_spelling=keeps_spelling
+        _named(held, old, 1).to_pylist() if held else [],
+        compares=_collated,
+        keeps_spelling=keeps_spelling,
+        arrives=_named(arrives, old, 1).to_pylist() if arrives else [],
     )
 
     _publish(group, stage, count)
 
     assert set(table.rows) == {(f"rene{i}",) for i in range(count)}
     assert {row["id"] for row in table.rows.values()} == {2}
-    assert min(map(len, table.seen)) >= count
 
 
-def test_a_spelling_that_is_not_online_yet_is_still_deleted(
+def test_a_key_of_two_texts_is_compared_as_a_whole(delta, stage, group, online):
+    group._features[1:] = [Feature("place", "string"), Feature("letters", "string")]
+    group._primary_key = ["place", "letters"]
+
+    def rows(load, *keys):
+        places, letters = zip(*keys, strict=True)
+        ids = [load] * len(keys)
+        return pa.table({"id": ids, "place": places, "letters": letters})
+
+    old = rows(1, ("Oslo", "a"), ("Oslo", "b"), ("Bergen", "a"))
+    deltalake.write_deltalake(delta._get_delta_rs_location(), old)
+    delta._stage_batch(rows(2, ("Bergen", "c"), ("OSLO", "A")), stage)
+    table = online(old.to_pylist(), compares=_collated)
+    _publish(group, stage, 2)
+    assert set(table.rows) == {("oslo", "a"), ("bergen", "c")}
+
+
+def test_a_column_that_tells_spellings_apart_loses_the_old_one(
     delta, stage, group, online
 ):
-    """OnlineFS has not written the rows of the last run, so the version before alone knows their keys."""
+    group._primary_key = ["v"]
+    old = _named("Rene", range(30), 1)
+    deltalake.write_deltalake(delta._get_delta_rs_location(), old)
+    delta._stage_batch(_named("rene", range(30), 2), stage)
+    table = online(old.to_pylist())
+    _publish(group, stage, 30)
+    assert set(table.rows) == {(f"rene{i}",) for i in range(30)}
+
+
+@pytest.mark.parametrize("arrives", [True, False])
+def test_a_key_that_is_not_online_yet_is_still_deleted(
+    delta, stage, group, online, arrives
+):
+    """OnlineFS has not written the rows of the last run at the key read, so the version before alone knows their keys."""
     group._primary_key = ["v"]
     old = pa.table({"id": [1, 1], "v": ["late", "stays"]})
     deltalake.write_deltalake(delta._get_delta_rs_location(), old)
     delta._stage_batch(pa.table({"id": [2, 2], "v": ["stays", "comes"]}), stage)
-    table = online([], stored=_collated)
+    table = online([], compares=_collated, arrives=old.to_pylist() if arrives else [])
     _publish(group, stage, 2)
     assert ("delete", 1) in table.steps
+    assert set(table.rows) == {("stays",), ("comes",)}
 
 
 def test_a_timestamp_with_digits_is_cut_to_them(group):
@@ -530,7 +573,9 @@ def test_the_pages_of_a_vector_index_hold_strings_and_times(group, mocker):
     # Keys that a missing shard holds would stay for good.
     shards = {"total": 2, "successful": 1, "failed": 1}
     search.side_effect = [{"_shards": shards, "aggregations": full}]
-    with pytest.raises(FeatureStoreException, match="1 of 2 shards"):
+    with pytest.raises(
+        FeatureStoreException, match="1 of 2 shards, so it cannot tell which keys"
+    ):
         list(VectorDbClient._key_pages(group))
 
 

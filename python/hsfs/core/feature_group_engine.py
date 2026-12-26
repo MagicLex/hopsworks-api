@@ -14,6 +14,7 @@
 #
 from __future__ import annotations
 
+import json
 import re
 import warnings
 from typing import TYPE_CHECKING, Any
@@ -380,8 +381,7 @@ class FeatureGroupEngine(feature_group_base_engine.FeatureGroupBaseEngine):
         )
 
     _ONLINE_KEYS_A_READ = 50_000
-    _ONLINE_KEYS_A_LOOKUP = 1_000
-    _ONLINE_KEYS_A_UNION = 100
+    _ONLINE_KEYS_A_DIGEST = 10_000
     # The most rows and bytes of one step of an online replace.
     _ONLINE_STEP = (50_000, 64 * 1024 * 1024)
 
@@ -480,20 +480,25 @@ class FeatureGroupEngine(feature_group_base_engine.FeatureGroupBaseEngine):
 
         held = distinct(pa.concat_tables([stored([before]), online]))
         # A null equals nothing, so it would stay, and the online store holds no null key.
-        gone = without(held, new).drop_null()
-        if gone.num_rows and any(
-            pa.types.is_string(t) or pa.types.is_large_string(t) for t in schema.types
-        ):
-            # The online read decides, and not the version before: after a run that ended early that one has the new spelling already.
-            taken = FeatureGroupEngine._online_keys_equal_to(
-                feature_group, without(distinct(new), online)
-            )
-            # A key of the version before alone can be the new spelling of an online row, whose own key says whether it is gone.
-            respelled = FeatureGroupEngine._keys_with_an_online_row(
-                feature_group, without(gone, online)
-            )
-            gone = without(without(gone, taken), respelled)
-        return gone.select(names).combine_chunks()
+        gone = without(held, new).drop_null().select(names).combine_chunks()
+        texts = [
+            field.name
+            for field in schema
+            if pa.types.is_string(field.type) or pa.types.is_large_string(field.type)
+        ]
+        if not gone.num_rows or not texts:
+            return gone
+        # A key that a staged row has in another spelling is no key that is gone: its delete would meet that row.
+        # Only the load says so, and not the online rows, which change while OnlineFS writes the rows of the last run.
+        compared = FeatureGroupEngine._keys_as_compared_online
+        place = "__place"
+        kept = without(
+            compared(feature_group, gone, texts).append_column(
+                place, pa.array(range(gone.num_rows))
+            ),
+            compared(feature_group, distinct(new).select(names), texts),
+        )
+        return gone.take(kept[place]).combine_chunks()
 
     @staticmethod
     def _keys_as_stored_online(feature_group, keys: pa.Table) -> pa.Table:
@@ -520,80 +525,69 @@ class FeatureGroupEngine(feature_group_base_engine.FeatureGroupBaseEngine):
         return keys
 
     @staticmethod
-    def _online_keys_equal_to(feature_group, keys: pa.Table) -> pa.Table:
-        """The keys of the online rows that rows with these keys would be written over.
+    def _keys_as_compared_online(
+        feature_group, keys: pa.Table, texts: list[str]
+    ) -> pa.Table:
+        """The keys with each of the `texts` replaced by a digest of what its online column compares of it.
 
-        The online table compares strings by its collation, and the usual one takes `Rene`, `rene` and `rené` for one key.
-        So the table is asked.
-        """
-        import pyarrow as pa
-        from sqlalchemy import bindparam, text
-
-        names = feature_group.primary_key
-        query = feature_group.select(names)
-        select, connector = query._prep_read(True, {})
-        columns = ", ".join(f"`{name}`" for name in names)
-        lookup = text(
-            f"SELECT {columns} FROM ({select}) held WHERE ({columns}) IN :written"
-        ).bindparams(bindparam("written", expanding=True))
-        found = [keys.schema.empty_table()]
-        for chunk in keys.to_batches(
-            max_chunksize=FeatureGroupEngine._ONLINE_KEYS_A_LOOKUP
-        ):
-            values = [chunk.column(name).to_pylist() for name in names]
-            written = values[0] if len(names) == 1 else list(zip(*values, strict=True))
-            found.extend(
-                pa.Table.from_batches([batch]).select(names).cast(keys.schema)
-                for batch in engine._get_instance()._stream_batches(
-                    lookup.bindparams(written=written),
-                    connector,
-                    {},
-                    True,
-                    FeatureGroupEngine._ONLINE_KEYS_A_LOOKUP,
-                    schema=query._output_features(),
-                )
-            )
-        return pa.concat_tables(found)
-
-    @staticmethod
-    def _keys_with_an_online_row(feature_group, keys: pa.Table) -> pa.Table:
-        """Those of the keys that the online table takes for the key of one of its rows.
-
-        `_online_keys_equal_to` answers with the rows' own keys, and this with the ones that were asked about.
+        A column compares strings by its collation, and the usual one takes `Rene`, `rene` and `ren\u00e9 ` for one key.
+        MySQL gives what it compares of a string, the weights of its letters.
+        Where the collation ignores trailing spaces their weights go, as `=` pads the shorter string with them.
         """
         import pyarrow as pa
         from sqlalchemy import text
 
-        names = feature_group.primary_key
-        select, connector = feature_group.select(names)._prep_read(True, {})
-        found = [keys.schema.empty_table()]
-        size = FeatureGroupEngine._ONLINE_KEYS_A_UNION
-        for start in range(0, keys.num_rows, size):
-            chunk = keys.slice(start, size)
-            values = [chunk.column(name).to_pylist() for name in names]
-            lookup = text(
-                " UNION ALL ".join(
-                    f"SELECT {row} AS asked FROM ({select}) held WHERE "
-                    + " AND ".join(
-                        f"`{name}` = :key_{row}_{column}"
-                        for column, name in enumerate(names)
-                    )
-                    for row in range(chunk.num_rows)
-                )
-            ).bindparams(
-                **{
-                    f"key_{row}_{column}": value
-                    for column, of_column in enumerate(values)
-                    for row, value in enumerate(of_column)
-                }
-            )
-            found.extend(
-                chunk.take(batch.column("asked"))
-                for batch in engine._get_instance()._stream_batches(
-                    lookup, connector, {}, True, size
+        select, connector = feature_group.select(texts)._prep_read(True, {})
+
+        def answer(statement, **values):
+            return pa.Table.from_batches(
+                engine._get_instance()._stream_batches(
+                    text(statement).bindparams(**values),
+                    connector,
+                    {},
+                    True,
+                    FeatureGroupEngine._ONLINE_KEYS_A_READ,
                 )
             )
-        return pa.concat_tables(found)
+
+        # The join gives a row for an empty table too.
+        columns = answer(
+            "SELECT "
+            + ", ".join(
+                f"CHARSET(`{name}`) AS charset_{n}, COLLATION(`{name}`) AS collation_{n}"
+                for n, name in enumerate(texts)
+            )
+            + f" FROM (SELECT 1) one LEFT JOIN (SELECT * FROM ({select}) held LIMIT 1) held ON TRUE"
+        ).to_pylist()[0]
+        for n, name in enumerate(texts):
+
+            def as_column(value, n=n):
+                return f"CONVERT({value} USING `{columns[f'charset_{n}']}`) COLLATE `{columns[f'collation_{n}']}`"
+
+            weights = f"WEIGHT_STRING({as_column('letters')})"
+            digest = (
+                f"MD5(IF({as_column(repr(''))} = {as_column(repr(' '))}, "
+                f"TRIM(TRAILING WEIGHT_STRING({as_column(repr(' '))}) FROM {weights}), {weights}))"
+            )
+            values = keys[name].to_pylist()
+            size = FeatureGroupEngine._ONLINE_KEYS_A_DIGEST
+            digests = [
+                answer(
+                    f"SELECT {digest} AS digest FROM JSON_TABLE(:keys, '$[*]' COLUMNS ("
+                    "place FOR ORDINALITY, letters LONGTEXT CHARACTER SET utf8mb4 PATH '$')) texts ORDER BY place",
+                    keys=json.dumps(values[start : start + size]),
+                )["digest"].cast(pa.string())
+                for start in range(0, len(values), size)
+            ]
+            keys = keys.set_column(
+                keys.schema.get_field_index(name),
+                name,
+                pa.chunked_array(
+                    [chunk for column in digests for chunk in column.chunks],
+                    pa.string(),
+                ),
+            )
+        return keys
 
     @staticmethod
     def _replace_online(feature_group, delta, folder, gone: pa.Table, write_options):
@@ -614,7 +608,10 @@ class FeatureGroupEngine(feature_group_base_engine.FeatureGroupBaseEngine):
         def step(rows, batches):
             nonlocal written, sent
             written += rows
-            due = gone.num_rows * written // staged if staged else gone.num_rows
+            # The last step takes all that are left.
+            due = (
+                gone.num_rows * written // staged if written < staged else gone.num_rows
+            )
             deleted = gone.slice(sent, due - sent)
             sent = due
             if deleted.num_rows:
