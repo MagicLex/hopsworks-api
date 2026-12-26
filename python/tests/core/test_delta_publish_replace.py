@@ -102,15 +102,43 @@ def test_the_first_write_makes_the_table(delta, stage):
     assert _table(delta).version() == 0
 
 
-def test_a_publish_writes_small_compressed_row_groups(delta, stage):
-    """The writer holds a row group in memory, so its rows go down as the columns go up."""
-    delta.PUBLISH_ROW_GROUP_VALUES = 4000
+def test_a_publish_holds_few_bytes_at_once(delta, stage):
+    """A document is a row like any other, so rows alone bound no memory."""
+    delta.STAGE_ROW_GROUP = (1000, 100_000)
+    delta.PUBLISH_BATCH = (1000, 20_000)
+    delta.PUBLISH_ROW_GROUP = (1000, 250_000)
+    documents = pa.table(
+        {"id": range(100), "v": [f"{i:05d}" * 2000 for i in range(100)]}
+    )
+    delta._stage_batch(documents, stage)
+    (staged,) = delta._staged_files(stage)
+    groups = pq.read_metadata(staged)
+    assert {groups.row_group(i).num_rows for i in range(groups.num_row_groups)} <= {
+        9,
+        1,
+    }
+    batches = list(delta._staged_rows([staged], documents.schema))
+    assert max(batch.num_rows for batch in batches) == 1
+
+    delta._publish_replace(stage, 100, RUN)
+
+    (file,) = _table(delta).file_uris()
+    written = pq.read_metadata(file)
+    rows = [written.row_group(i).num_rows for i in range(written.num_row_groups)]
+    assert max(rows) <= 25 and sum(rows) == 100
+    assert written.row_group(0).column(0).compression == "SNAPPY"
+    assert _read(delta) == dict(
+        zip(range(100), documents["v"].to_pylist(), strict=True)
+    )
+
+
+def test_narrow_rows_are_bounded_by_their_number(delta, stage):
+    delta.PUBLISH_ROW_GROUP = (2000, 64 * 1024 * 1024)
     delta._stage_batch(_rows(range(5000)), stage)
     delta._publish_replace(stage, 5000, RUN)
     (file,) = _table(delta).file_uris()
     written = pq.read_metadata(file)
     assert [written.row_group(i).num_rows for i in range(3)] == [2000, 2000, 1000]
-    assert written.row_group(0).column(0).compression == "SNAPPY"
 
 
 def test_a_column_without_a_value_is_refused_unless_allowed(delta, stage):
