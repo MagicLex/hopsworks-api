@@ -147,6 +147,25 @@ def test_documents_after_many_short_rows_are_bounded_too(delta, stage):
     assert max(rows) <= 25 and sum(rows) == 20100
 
 
+def test_a_last_batch_of_one_row_keeps_the_row_groups(delta, stage):
+    """Each column of a row group has headers of its own, so one row alone looks ten times as wide as it is."""
+    names = [f"c{i}" for i in range(100)]
+    delta._feature_group.features.extend(Feature(name, "bigint") for name in names)
+
+    def numbers(ids):
+        columns = {name: [i * 7919 for i in ids] for name in names}
+        return pa.table({"id": list(ids), "v": ["x"] * len(ids), **columns})
+
+    delta.PUBLISH_ROW_GROUP = (128 * 1024, 4 * 1024 * 1024)
+    delta._stage_batch(numbers(range(20000)), stage)
+    delta._stage_batch(numbers([20000]), stage)
+    delta._publish_replace(stage, 20001, RUN)
+    (file,) = _table(delta).file_uris()
+    written = pq.read_metadata(file)
+    assert written.row_group(0).num_rows > 3000
+    assert written.num_rows == 20001
+
+
 def test_narrow_rows_are_bounded_by_their_number(delta, stage):
     delta.PUBLISH_ROW_GROUP = (2000, 64 * 1024 * 1024)
     delta._stage_batch(_rows(range(5000)), stage)

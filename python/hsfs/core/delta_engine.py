@@ -151,6 +151,8 @@ class DeltaEngine:
     STAGE_ROW_GROUP = (16 * 1024, 16 * 1024 * 1024)
     PUBLISH_BATCH = (1024, 1024 * 1024)
     PUBLISH_ROW_GROUP = (128 * 1024, 64 * 1024 * 1024)
+    # What Parquet adds to a row group for each column, however few its rows: 94 bytes for a column of numbers.
+    COLUMN_HEADERS_BYTES = 128
     RETENTION_CHECK_CONF = "spark.databricks.delta.retentionDurationCheck.enabled"
     OPTIMIZE_THREADS_CONF = "spark.databricks.delta.optimize.maxThreads"
     OPTIMIZE_FILE_SIZE_CONF = "spark.databricks.delta.optimize.maxFileSize"
@@ -1806,7 +1808,8 @@ class DeltaEngine:
                             self._rows_within(
                                 self.PUBLISH_ROW_GROUP,
                                 group.num_rows,
-                                group.total_byte_size,
+                                group.total_byte_size
+                                - group.num_columns * self.COLUMN_HEADERS_BYTES,
                             )
                             for group in groups
                         ),
