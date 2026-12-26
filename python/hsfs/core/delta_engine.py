@@ -1747,12 +1747,14 @@ class DeltaEngine:
         commit_properties: dict[str, Any],
         merge: bool = False,
         allow_empty: bool = False,
+        allow_empty_columns: bool = False,
     ) -> feature_group_commit.FeatureGroupCommit:
         """Replace every row of the table with the batches staged in `folder`, in one commit.
 
         A reader sees the old rows until that commit and the new rows from it on.
         `rows` is what the caller staged; a folder that holds another number is refused before the table is touched.
-        So is a load without one value in a column that holds values now, or without any row, unless `allow_empty`.
+        So is a load without any row while the table holds some, unless `allow_empty`.
+        So is a load with rows but without one value in a column that holds values now, unless `allow_empty_columns`.
         A call that is made again with the same `commit_properties` commits no second time: it finds the first commit by its transaction, counts it and registers it.
         With `merge` a key that was staged more than once, in one batch or in several, keeps its last row.
         """
@@ -1782,8 +1784,17 @@ class DeltaEngine:
             rows = kept.true_count
         own = self._version_of(table, commit_properties)
         if own is None:
-            if table is not None and not allow_empty:
-                self._refuse_lost_values(table, files)
+            if table is not None and staged:
+                self._check_lost_values(table, files, allow_empty_columns)
+            elif (
+                table is not None
+                and not allow_empty
+                and table.to_pyarrow_dataset().count_rows()
+            ):
+                raise FeatureStoreException(
+                    f"The load has no rows, and {self._label()} holds some. "
+                    "Its rows were not changed. If that is right, allow an empty source on this load."
+                )
             if table is None:
                 layout = {
                     "partition_by": self._feature_group.partition_key or None,
@@ -1865,8 +1876,8 @@ class DeltaEngine:
             version -= 1
         return version
 
-    def _refuse_lost_values(self, table, files: list[str]) -> None:
-        """Refuse a replace that would leave a column, or the whole table, without the values it holds now.
+    def _check_lost_values(self, table, files: list[str], allowed: bool) -> None:
+        """Refuse a replace that would leave a column without the values it holds now, or name the column when that is `allowed`.
 
         The footers clear almost every column. The rows are read for the others alone, since a list column of empty lists has no value in its footer either.
         """
@@ -1893,13 +1904,16 @@ class DeltaEngine:
             for name in current.schema.names
             if name not in filled
             and current.count_rows(filter=ds.field(name).is_valid())
-            and not (files and staged.count_rows(filter=ds.field(name).is_valid()))
+            and not staged.count_rows(filter=ds.field(name).is_valid())
         ]
-        if lost:
+        if not lost:
+            return
+        message = f"No row of the load has a value in {', '.join(lost)}, and {self._label()} holds values there."
+        if not allowed:
             raise FeatureStoreException(
-                f"No row of the load has a value in {', '.join(lost)}, and {self._label()} holds values there. "
-                "Its rows were not changed. If that is right, allow an empty source on this load."
+                f"{message} Its rows were not changed. If that is right, allow empty columns on this load."
             )
+        _logger.warning(f"{message} The load allows that, so they go.")
 
     @staticmethod
     def _staged_files(folder: str) -> list[str]:

@@ -180,23 +180,53 @@ def test_narrow_rows_are_bounded_by_their_number(delta, stage):
     assert [written.row_group(i).num_rows for i in range(3)] == [2000, 2000, 1000]
 
 
-def test_a_column_without_a_value_is_refused_unless_allowed(delta, stage):
+def test_a_column_without_a_value_is_refused_unless_allowed(delta, stage, caplog):
     deltalake.write_deltalake(delta._get_delta_rs_location(), _rows([1], "old"))
     delta._stage_batch(pa.table({"id": [1, 2]}), stage)
-    with pytest.raises(FeatureStoreException, match="has a value in v"):
-        delta._publish_replace(stage, 2, RUN)
-    assert _read(delta) == {1: "old"}
+    # A source that may be empty is no source whose columns may go.
+    for allow_empty in (False, True):
+        with pytest.raises(
+            FeatureStoreException, match="has a value in v, .* empty columns"
+        ):
+            delta._publish_replace(stage, 2, RUN, allow_empty=allow_empty)
+    assert _read(delta) == {1: "old"} and "so they go" not in caplog.text
 
-    delta._publish_replace(stage, 2, RUN, allow_empty=True)
+    delta._publish_replace(stage, 2, RUN, allow_empty_columns=True)
     assert _read(delta) == {1: None, 2: None}
+    assert "has a value in v, " in caplog.text and "so they go" in caplog.text
 
 
 def test_no_rows_are_refused_unless_allowed(delta, stage):
     deltalake.write_deltalake(delta._get_delta_rs_location(), _rows([1], "old"))
-    with pytest.raises(FeatureStoreException, match="has a value in id, v"):
-        delta._publish_replace(stage, 0, RUN)
+    for allow_empty_columns in (False, True):
+        with pytest.raises(FeatureStoreException, match="no rows, .* an empty source"):
+            delta._publish_replace(
+                stage, 0, RUN, allow_empty_columns=allow_empty_columns
+            )
+    assert _read(delta) == {1: "old"}
     delta._publish_replace(stage, 0, RUN, allow_empty=True)
     assert _read(delta) == {}
+    # An empty table loses nothing.
+    delta._publish_replace(stage, 0, {**RUN, "version": 2})
+    assert _read(delta) == {}
+
+
+@pytest.mark.parametrize("vector_index", [False, True])
+def test_an_allowed_empty_load_empties_the_online_table_too(
+    delta, stage, group, online, mocker, vector_index
+):
+    deltalake.write_deltalake(delta._get_delta_rs_location(), _rows(range(30), "old"))
+    table = online(_rows(range(30), "old").to_pylist())
+    if vector_index:
+        group._embedding_index = mocker.Mock()
+        mocker.patch.object(
+            VectorDbClient, "_key_pages", return_value=[_rows(range(30)).select(["id"])]
+        )
+    with pytest.raises(FeatureStoreException, match="an empty source"):
+        _publish(group, stage, 0)
+    assert len(table.rows) == 30 and not table.steps
+    _publish(group, stage, 0, allow_empty=True)
+    assert not table.rows and _read(delta) == {}
 
 
 def test_a_field_that_may_not_be_null_takes_a_staged_batch(delta, stage):

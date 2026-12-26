@@ -393,6 +393,7 @@ class FeatureGroupEngine(feature_group_base_engine.FeatureGroupBaseEngine):
         commit_properties: dict[str, Any],
         merge: bool = False,
         allow_empty: bool = False,
+        allow_empty_columns: bool = False,
         write_options: dict[str, Any] | None = None,
     ):
         """Replace the rows of the feature group with the batches that `insert` staged in `folder`.
@@ -415,7 +416,7 @@ class FeatureGroupEngine(feature_group_base_engine.FeatureGroupBaseEngine):
             else None
         )
         commit = delta._publish_replace(
-            folder, rows, commit_properties, merge, allow_empty
+            folder, rows, commit_properties, merge, allow_empty, allow_empty_columns
         )
         if gone is not None:
             self._replace_online(
