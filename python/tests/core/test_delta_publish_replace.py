@@ -132,6 +132,21 @@ def test_a_publish_holds_few_bytes_at_once(delta, stage):
     )
 
 
+def test_documents_after_many_short_rows_are_bounded_too(delta, stage):
+    delta.STAGE_ROW_GROUP = (1000, 100_000)
+    delta.PUBLISH_ROW_GROUP = (100_000, 250_000)
+    documents = pa.table(
+        {"id": range(20000, 20100), "v": [f"{i:05d}" * 2000 for i in range(100)]}
+    )
+    delta._stage_batch(_rows(range(20000)), stage)
+    delta._stage_batch(documents, stage)
+    delta._publish_replace(stage, 20100, RUN)
+    (file,) = _table(delta).file_uris()
+    written = pq.read_metadata(file)
+    rows = [written.row_group(i).num_rows for i in range(written.num_row_groups)]
+    assert max(rows) <= 25 and sum(rows) == 20100
+
+
 def test_narrow_rows_are_bounded_by_their_number(delta, stage):
     delta.PUBLISH_ROW_GROUP = (2000, 64 * 1024 * 1024)
     delta._stage_batch(_rows(range(5000)), stage)

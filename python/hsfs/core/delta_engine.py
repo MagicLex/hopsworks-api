@@ -1762,11 +1762,11 @@ class DeltaEngine:
         files = self._staged_files(folder)
         footers = [pq.read_metadata(file) for file in files]
         staged = sum(footer.num_rows for footer in footers)
-        size = sum(
-            footer.row_group(group).total_byte_size
+        groups = [
+            footer.row_group(group)
             for footer in footers
             for group in range(footer.num_row_groups)
-        )
+        ]
         if staged != rows:
             raise FeatureStoreException(
                 f"The load staged {rows} rows and {staged} are there. "
@@ -1800,8 +1800,17 @@ class DeltaEngine:
                 ),
                 writer_properties=WriterProperties(
                     compression="SNAPPY",
-                    max_row_group_size=self._rows_within(
-                        self.PUBLISH_ROW_GROUP, staged, size
+                    # By the widest rows of the load, as they may all come together.
+                    max_row_group_size=min(
+                        (
+                            self._rows_within(
+                                self.PUBLISH_ROW_GROUP,
+                                group.num_rows,
+                                group.total_byte_size,
+                            )
+                            for group in groups
+                        ),
+                        default=self.PUBLISH_ROW_GROUP[0],
                     ),
                 ),
                 **layout,
