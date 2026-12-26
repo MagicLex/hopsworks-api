@@ -21,7 +21,6 @@ import json
 import logging
 import os
 import re
-import tempfile
 import uuid
 import warnings
 from typing import TYPE_CHECKING, Any
@@ -1655,7 +1654,10 @@ class DeltaEngine:
         """The Delta table that a replace writes to, `None` before the first write, and its Arrow schema.
 
         The fields are nullable, as a staged batch may lack a feature.
+        A feature group that delta-rs may not write to is refused, as in `_write_delta_rs_dataset`.
         """
+        partition_transforms._require_writable(self._feature_group)
+        self._require_spark_for_clustered("write to")
         import pyarrow as pa
         from deltalake import DeltaTable as DeltaRsTable
         from deltalake.exceptions import TableNotFoundError
@@ -1738,9 +1740,8 @@ class DeltaEngine:
         `rows` is what the caller staged; a folder that holds another number is refused before the table is touched.
         So is a load without one value in a column that holds values now, or without any row, unless `allow_empty`.
         A call that is made again with the same `commit_properties` commits no second time: it finds the first commit by its transaction, counts it and registers it.
-        With `merge` a key that was staged more than once keeps its last row, as an upsert of the batches one after the other would.
+        With `merge` a key that was staged more than once, in one batch or in several, keeps its last row.
         """
-        import pyarrow.dataset as ds
         import pyarrow.parquet as pq
         from deltalake import DeltaTable as DeltaRsTable
         from deltalake import write_deltalake as deltars_write
@@ -1749,19 +1750,19 @@ class DeltaEngine:
         staged = sum(pq.read_metadata(file).num_rows for file in files)
         if staged != rows:
             raise FeatureStoreException(
-                f"The load staged {rows} rows and {staged} are there. The rows of {self._label()} were not changed."
+                f"The load staged {rows} rows and {staged} are there. "
+                f"The rows of {self._label()} were not changed. Run the load again."
             )
         location = self._get_delta_rs_location()
         options = self._get_delta_rs_storage_options() or None
         table, schema = self._replace_target()
-        if merge and files:
-            rows = self._staged_keys(files)
+        kept = self._last_of_each_key(files, schema) if merge and files else None
+        if kept is not None:
+            rows = kept.true_count
         own = self._version_of(table, commit_properties)
         if own is None:
             if table is not None and not allow_empty:
                 self._refuse_lost_values(table, files)
-            if merge and files:
-                files = self._merge_staged(folder, files)
             if table is None:
                 layout = {
                     "partition_by": self._feature_group.partition_key or None,
@@ -1771,15 +1772,7 @@ class DeltaEngine:
                 layout = {"mode": "overwrite"}
             deltars_write(
                 location,
-                # As one dataset: a batch that was staged before a column was added gets nulls for it.
-                ds.dataset(files, schema=schema, format="parquet")
-                .scanner(
-                    batch_size=self.PUBLISH_BATCH_ROWS,
-                    # The writer is the slow side, so reading ahead only fills the memory of the job.
-                    batch_readahead=1,
-                    fragment_readahead=1,
-                )
-                .to_reader()
+                self._staged_rows(files, schema, kept)
                 if files
                 else schema.empty_table(),
                 storage_options=options,
@@ -1804,7 +1797,9 @@ class DeltaEngine:
             )
         return self._feature_group_api._commit(
             self._feature_group,
-            self._get_last_commit_metadata(None, location, storage_options=options),
+            self._get_last_commit_metadata(
+                None, location, storage_options=options, version=own
+            ),
         )
 
     @staticmethod
@@ -1834,7 +1829,10 @@ class DeltaEngine:
         return version
 
     def _refuse_lost_values(self, table, files: list[str]) -> None:
-        """Refuse a replace that would leave a column, or the whole table, without the values it holds now."""
+        """Refuse a replace that would leave a column, or the whole table, without the values it holds now.
+
+        The footers clear almost every column. The rows are read for the others alone, since a list column of empty lists has no value in its footer either.
+        """
         import pyarrow.dataset as ds
         import pyarrow.parquet as pq
 
@@ -1852,11 +1850,13 @@ class DeltaEngine:
                     ):
                         filled.add(chunk.path_in_schema.split(".")[0])
         current = table.to_pyarrow_dataset()
+        staged = ds.dataset(files, schema=current.schema, format="parquet")
         lost = [
             name
             for name in current.schema.names
             if name not in filled
             and current.count_rows(filter=ds.field(name).is_valid())
+            and not (files and staged.count_rows(filter=ds.field(name).is_valid()))
         ]
         if lost:
             raise FeatureStoreException(
@@ -1882,54 +1882,69 @@ class DeltaEngine:
             )
         )
 
-    def _staged_keys(self, files: list[str]) -> int:
-        """How many different keys were staged, which is what an upsert of the batches leaves."""
+    def _last_of_each_key(self, files: list[str], schema) -> pa.BooleanArray:
+        """Which of the staged rows, in the order they were staged, is the last of its key.
+
+        A null is a key like any other value here, so no key stands twice.
+        """
+        import numpy as np
+        import pyarrow as pa
         import pyarrow.dataset as ds
 
         keys = self._upsert_keys()
-        return (
-            ds.dataset(files)
-            .to_table(columns=keys)
-            .group_by(keys)
-            .aggregate([])
-            .num_rows
+        staged = ds.dataset(files, schema=schema, format="parquet").to_table(
+            columns=keys
         )
+        row = "__staged_row"
+        last = (
+            staged.append_column(row, pa.array(np.arange(staged.num_rows)))
+            .group_by(keys)
+            .aggregate([(row, "max")])
+        )
+        kept = np.zeros(staged.num_rows, dtype=bool)
+        kept[last[f"{row}_max"].to_numpy()] = True
+        return pa.array(kept)
+
+    def _staged_rows(self, files: list[str], schema, kept=None) -> pa.RecordBatchReader:
+        """The staged rows in the order they were staged, only the `kept` ones where given."""
+        import pyarrow as pa
+        import pyarrow.dataset as ds
+
+        # As one dataset: a batch that was staged before a column was added gets nulls for it.
+        scanner = ds.dataset(files, schema=schema, format="parquet").scanner(
+            batch_size=self.PUBLISH_BATCH_ROWS,
+            # The writer is the slow side, so reading ahead only fills the memory of the job.
+            batch_readahead=1,
+            fragment_readahead=1,
+        )
+        if kept is None:
+            return scanner.to_reader()
+
+        def batches():
+            start = 0
+            for batch in scanner.to_batches():
+                yield batch.filter(kept.slice(start, batch.num_rows))
+                start += batch.num_rows
+
+        return pa.RecordBatchReader.from_batches(schema, batches())
 
     def _keys_before_replace(self) -> pa.Table:
         """The primary keys of the version before the latest one."""
-        from deltalake import DeltaTable as DeltaRsTable
+        import pyarrow as pa
+        from deltalake import QueryBuilder
 
-        location = self._get_delta_rs_location()
-        options = self._get_delta_rs_storage_options() or None
-        version = DeltaRsTable(location, storage_options=options).version()
-        return DeltaRsTable(
-            location, version=max(version - 1, 0), storage_options=options
-        ).to_pyarrow_table(columns=self._feature_group.primary_key)
-
-    def _merge_staged(self, folder: str, files: list[str]) -> list[str]:
-        """The files of a local table that the staged batches were upserted into, one after the other."""
-        import pyarrow.parquet as pq
-        from deltalake import DeltaTable as DeltaRsTable
-        from deltalake import write_deltalake as deltars_write
-
-        local = tempfile.mkdtemp(prefix="merged-", dir=folder)
-        deltars_write(local, pq.read_schema(files[-1]).empty_table())
-        condition = self._generate_merge_query("source", "updates", None)
-        for file in files:
-            (
-                DeltaRsTable(local)
-                .merge(
-                    source=pq.read_table(file),
-                    predicate=condition,
-                    source_alias="updates",
-                    target_alias="source",
-                    merge_schema=True,
-                )
-                .when_matched_update_all()
-                .when_not_matched_insert_all()
-                .execute()
-            )
-        return DeltaRsTable(local).file_uris()
+        table, schema = self._replace_target()
+        table.load_as_version(max(table.version() - 1, 0))
+        keys = self._feature_group.primary_key
+        columns = ", ".join(f'"{key}"' for key in keys)
+        # Not DeltaTable.to_pyarrow_table: a process that called it can abort when it exits, and its job then fails.
+        rows = (
+            QueryBuilder()
+            .register("before", table)
+            .execute(f"SELECT {columns} FROM before")
+            .read_all()
+        )
+        return pa.table(rows).cast(pa.schema([schema.field(key) for key in keys]))
 
     @staticmethod
     def _match_table_timestamp_zones(dataset, delta_table):
@@ -2685,11 +2700,15 @@ class DeltaEngine:
 
     @staticmethod
     def _get_last_commit_metadata(
-        spark_context, base_path, storage_options: dict | None = None
+        spark_context,
+        base_path,
+        storage_options: dict | None = None,
+        version: int | None = None,
     ):
         """Retrieve oldest and last data-changing commits (MERGE/WRITE) from a Delta table.
 
         Uses shared filtering logic for both Spark and delta-rs.
+        With `version` the last commit is that one, also when another writer has committed since.
         """
         data_ops = ["MERGE", "WRITE"]
         _logger.debug(f"Retrieving last commit metadata for Delta table at {base_path}")
@@ -2795,7 +2814,12 @@ class DeltaEngine:
             return None
 
         # --- Shared logic below ---
-        filtered = [c for c in history_records if c.get("operation") in data_ops]
+        filtered = [
+            c
+            for c in history_records
+            if c.get("operation") in data_ops
+            and (version is None or c["version"] <= version)
+        ]
         if not filtered:
             return None
 

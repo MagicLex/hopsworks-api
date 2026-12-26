@@ -17,14 +17,19 @@
 """A staged replace on a real Delta table on disk; only the backend's commit call is recorded."""
 
 import os
+import signal
+import subprocess
+import sys
+import textwrap
 
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 from hopsworks_common.client.exceptions import FeatureStoreException
-from hsfs import feature_group
+from hsfs import engine, feature_group
 from hsfs.core import feature_group_engine
 from hsfs.core.delta_engine import DeltaEngine
+from hsfs.engine import python as python_engine
 from hsfs.feature import Feature
 
 
@@ -155,8 +160,132 @@ def test_the_online_keys_that_are_gone_are_deleted(delta, stage, group, mocker):
     assert sorted(deleted["id"]) == [1, 7]
 
 
-def test_a_file_is_staged_whole_or_not_at_all(delta, stage, mocker):
-    mocker.patch.object(pq, "write_table", side_effect=OSError("disk full"))
-    with pytest.raises(OSError, match="disk full"):
-        delta._stage_batch(_rows([1]), stage)
-    assert not [f for f in os.listdir(stage) if f.endswith(".parquet")]
+def test_a_batch_whose_writer_dies_in_the_middle_is_no_batch(stage):
+    """The kernel ends the writer at 4 KB of a larger file, which leaves a part of it on disk."""
+    pytest.importorskip("resource")
+    writer = textwrap.dedent(
+        """
+        import resource, signal, sys
+        import pyarrow as pa, pyarrow.parquet
+        from hsfs.core.delta_engine import DeltaEngine
+
+        batch = pa.table({"id": range(20000), "v": [str(i * 7919) for i in range(20000)]})
+        delta = DeltaEngine.__new__(DeltaEngine)
+        delta._replace_target = lambda: (None, batch.schema)
+        signal.signal(signal.SIGXFSZ, signal.SIG_DFL)
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+        resource.setrlimit(resource.RLIMIT_FSIZE, (4096, 4096))
+        delta._stage_batch(batch, sys.argv[1])
+        """
+    )
+    ended = subprocess.run(
+        [sys.executable, "-B", "-c", writer, stage], capture_output=True, timeout=120
+    )
+    assert ended.returncode == -signal.SIGXFSZ, ended.stderr
+    (part,) = os.listdir(stage)
+    assert os.path.getsize(os.path.join(stage, part)) == 4096
+    assert DeltaEngine._staged_files(stage) == []
+
+
+def test_insert_with_a_stage_leaves_both_stores_as_they_are(
+    group, tmp_path, stage, monkeypatch, mocker
+):
+    """The whole way of `fg.insert` down to the staged file; only the calls to the backend and to Kafka are recorded."""
+    group._online_enabled = True
+    location = str(tmp_path / "table")
+    deltalake.write_deltalake(location, _rows([1], "old"))
+    executor = python_engine.Engine()
+    monkeypatch.setattr(engine, "_get_instance", lambda: executor)
+    monkeypatch.setattr(DeltaEngine, "_setup_delta_rs", lambda self: None)
+    monkeypatch.setattr(DeltaEngine, "_get_delta_rs_location", lambda self: location)
+    monkeypatch.setattr(DeltaEngine, "_get_delta_rs_storage_options", lambda self: {})
+    mocker.patch.object(group._great_expectation_engine, "_validate", return_value=None)
+    kafka = mocker.patch.object(executor, "_write_dataframe_kafka")
+    commit = mocker.patch("hsfs.core.feature_group_api.FeatureGroupApi._commit")
+    group.statistics_config = False
+
+    group.insert(
+        _rows([1, 2]).to_pandas(), write_options={"replace": True, "stage": stage}
+    )
+
+    (file,) = DeltaEngine._staged_files(stage)
+    assert pq.read_table(file).to_pydict() == {"id": [1, 2], "v": ["new", "new"]}
+    table = deltalake.DeltaTable(location)
+    assert table.version() == 0
+    assert table.to_pyarrow_table().to_pydict() == {"id": [1], "v": ["old"]}
+    kafka.assert_not_called()
+    commit.assert_not_called()
+
+
+def test_an_upsert_keeps_the_last_of_two_rows_in_one_batch(delta, stage):
+    deltalake.write_deltalake(delta._get_delta_rs_location(), _rows([1], "old"))
+    batch = pa.table({"id": [1, 1, 2, None], "v": ["a", "b", "c", "d"]})
+    delta._stage_batch(batch, stage)
+    delta._stage_batch(pa.table({"id": [2, None], "v": ["e", "f"]}), stage)
+
+    delta._publish_replace(stage, 6, RUN, merge=True)
+
+    assert _read(delta) == {1: "b", 2: "e", None: "f"}
+    assert _table(delta).version() == 1
+
+
+def test_an_upsert_holds_more_rows_than_the_reader_takes_at_once(delta, stage):
+    ids = [i % 3000 for i in range(5000)]
+    delta._stage_batch(pa.table({"id": ids, "v": [str(i) for i in range(5000)]}), stage)
+    delta._stage_batch(_rows(range(2500, 3500), "second"), stage)
+    delta._publish_replace(stage, 6000, RUN, merge=True)
+    assert _read(delta) == {
+        **{i: str(i + 3000 if i < 2000 else i) for i in range(2500)},
+        **dict.fromkeys(range(2500, 3500), "second"),
+    }
+
+
+@pytest.mark.parametrize("setting", ["clustered", "old layout"])
+def test_a_group_that_delta_rs_may_not_write_is_refused(delta, stage, setting, mocker):
+    delta._stage_batch(_rows([1]), stage)
+    if setting == "clustered":
+        mocker.patch.object(delta, "_cluster_columns", return_value=["v"])
+    else:
+        delta._feature_group._partitioned_by = ["day"]
+    for write in (
+        lambda: delta._stage_batch(_rows([2]), stage),
+        lambda: delta._publish_replace(stage, 1, RUN),
+    ):
+        with pytest.raises(FeatureStoreException, match="clustered|removed"):
+            write()
+    assert len(delta._staged_files(stage)) == 1
+    assert not os.path.exists(delta._get_delta_rs_location())
+
+
+def test_a_column_of_empty_lists_has_values(delta, stage):
+    delta._feature_group.features.append(Feature("tags", "array<string>"))
+    lists = pa.list_(pa.string())
+    deltalake.write_deltalake(
+        delta._get_delta_rs_location(),
+        _rows([1], "old").append_column("tags", pa.array([["a"]], lists)),
+    )
+    delta._stage_batch(
+        _rows([1, 2]).append_column("tags", pa.array([[], []], lists)), stage
+    )
+    delta._publish_replace(stage, 2, RUN)
+    # The file itself: delta-rs logs a null count for empty lists that to_pyarrow_table then takes for null lists.
+    (file,) = _table(delta).file_uris()
+    assert pq.read_table(file)["tags"].to_pylist() == [[], []]
+
+
+def test_our_own_commit_is_registered_after_another_writers(delta, stage, mocker):
+    location = delta._get_delta_rs_location()
+    deltalake.write_deltalake(location, _rows([1], "old"))
+    delta._stage_batch(_rows([1, 2, 3]), stage)
+    write = deltalake.write_deltalake
+
+    def and_another_writer(*args, **kwargs):
+        write(*args, **kwargs)
+        write(location, _rows([7], "theirs"), mode="append")
+
+    mocker.patch.object(deltalake, "write_deltalake", and_another_writer)
+    delta._publish_replace(stage, 3, RUN)
+
+    commit = delta._feature_group_api._commit.call_args.args[1]
+    assert commit.rows_inserted == 3
+    assert _table(delta).version() == 2
