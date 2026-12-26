@@ -470,6 +470,45 @@ def test_a_key_of_two_texts_is_compared_as_a_whole(delta, stage, group, online):
     assert set(table.rows) == {("oslo", "a"), ("bergen", "c")}
 
 
+def test_a_statement_holds_ten_thousand_of_the_longest_keys(online, group):
+    """max_allowed_packet is 64 MiB on MySQL 8 by default, and an online key has at most 768 letters."""
+    group._primary_key = ["v"]
+    group._features[1:] = [Feature("v", "string")]
+    table = online([])
+    sent = []
+    answer = table._stream_batches
+
+    def listen(statement, *args, **kw):
+        if not isinstance(statement, str) and "keys" in statement._bindparams:
+            sent.append(statement._bindparams["keys"].value)
+        return answer(statement, *args, **kw)
+
+    table._stream_batches = listen
+    keys = pa.table({"v": ["\U0001f363" * 768] * 10_001})
+    compared = feature_group_engine.FeatureGroupEngine._keys_as_compared_online(
+        group, keys, ["v"]
+    )
+    assert compared.num_rows == 10_001
+    assert [len(json.loads(keys)) for keys in sent] == [10_000, 1]
+    assert len(sent[0].encode()) < 32 * 1024 * 1024
+
+
+def test_a_key_of_an_unknown_type_is_refused_before_anything_is_read(
+    delta, stage, group, online, mocker
+):
+    group._primary_key = ["v"]
+    deltalake.write_deltalake(
+        delta._get_delta_rs_location(), _named("Rene", range(3), 1)
+    )
+    delta._stage_batch(_named("rene", range(3), 2), stage)
+    table = online(_named("Rene", range(3), 1).to_pylist())
+    before = pa.table({"v": pa.array(["Rene0"], pa.string_view())})
+    mocker.patch.object(delta, "_keys_before_replace", return_value=before)
+    with pytest.raises(FeatureStoreException, match="v has the type string_view"):
+        _publish(group, stage, 3)
+    assert not table.steps and _table(delta).version() == 0
+
+
 def test_a_column_that_tells_spellings_apart_loses_the_old_one(
     delta, stage, group, online
 ):

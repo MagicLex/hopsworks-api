@@ -435,6 +435,7 @@ class FeatureGroupEngine(feature_group_base_engine.FeatureGroupBaseEngine):
         # The version before covers rows of the last run that OnlineFS has not written yet.
         before = delta._keys_before_replace(commit_properties)
         schema = before.schema
+        texts = FeatureGroupEngine._text_keys(schema)
 
         def stored(tables):
             return FeatureGroupEngine._keys_as_stored_online(
@@ -481,11 +482,6 @@ class FeatureGroupEngine(feature_group_base_engine.FeatureGroupBaseEngine):
         held = distinct(pa.concat_tables([stored([before]), online]))
         # A null equals nothing, so it would stay, and the online store holds no null key.
         gone = without(held, new).drop_null().select(names).combine_chunks()
-        texts = [
-            field.name
-            for field in schema
-            if pa.types.is_string(field.type) or pa.types.is_large_string(field.type)
-        ]
         if not gone.num_rows or not texts:
             return gone
         # A key that a staged row has in another spelling is no key that is gone: its delete would meet that row.
@@ -499,6 +495,39 @@ class FeatureGroupEngine(feature_group_base_engine.FeatureGroupBaseEngine):
             compared(feature_group, distinct(new).select(names), texts),
         )
         return gone.take(kept[place]).combine_chunks()
+
+    @staticmethod
+    def _text_keys(schema: pa.Schema) -> list[str]:
+        """The key columns that MySQL compares by a collation; any other one is equal only to itself."""
+        import pyarrow as pa
+
+        def is_one_of(field, *kinds):
+            return any(getattr(pa.types, f"is_{kind}")(field.type) for kind in kinds)
+
+        texts = [f.name for f in schema if is_one_of(f, "string", "large_string")]
+        for field in schema:
+            if field.name not in texts and not is_one_of(
+                field,
+                *("integer", "floating", "decimal", "boolean", "temporal"),
+                *("binary", "large_binary", "fixed_size_binary"),
+            ):
+                raise exceptions.FeatureStoreException(
+                    f"The primary key column {field.name} has the type {field.type}, whose online keys cannot be compared. Nothing was written."
+                )
+        return texts
+
+    @staticmethod
+    def _compared_online(letters: str, charset: str, collation: str) -> str:
+        """The SQL for a digest of what a column with this collation compares of the text `letters`, itself SQL."""
+
+        def as_column(value):
+            return f"CONVERT({value} USING `{charset}`) COLLATE `{collation}`"
+
+        weights = f"WEIGHT_STRING({as_column(letters)})"
+        return (
+            f"MD5(IF({as_column(repr(''))} = {as_column(repr(' '))}, "
+            f"TRIM(TRAILING WEIGHT_STRING({as_column(repr(' '))}) FROM {weights}), {weights}))"
+        )
 
     @staticmethod
     def _keys_as_stored_online(feature_group, keys: pa.Table) -> pa.Table:
@@ -560,24 +589,20 @@ class FeatureGroupEngine(feature_group_base_engine.FeatureGroupBaseEngine):
             + f" FROM (SELECT 1) one LEFT JOIN (SELECT * FROM ({select}) held LIMIT 1) held ON TRUE"
         ).to_pylist()[0]
         for n, name in enumerate(texts):
-
-            def as_column(value, n=n):
-                return f"CONVERT({value} USING `{columns[f'charset_{n}']}`) COLLATE `{columns[f'collation_{n}']}`"
-
-            weights = f"WEIGHT_STRING({as_column('letters')})"
-            digest = (
-                f"MD5(IF({as_column(repr(''))} = {as_column(repr(' '))}, "
-                f"TRIM(TRAILING WEIGHT_STRING({as_column(repr(' '))}) FROM {weights}), {weights}))"
+            digest = FeatureGroupEngine._compared_online(
+                "letters", columns[f"charset_{n}"], columns[f"collation_{n}"]
             )
-            values = keys[name].to_pylist()
             size = FeatureGroupEngine._ONLINE_KEYS_A_DIGEST
             digests = [
                 answer(
                     f"SELECT {digest} AS digest FROM JSON_TABLE(:keys, '$[*]' COLUMNS ("
                     "place FOR ORDINALITY, letters LONGTEXT CHARACTER SET utf8mb4 PATH '$')) texts ORDER BY place",
-                    keys=json.dumps(values[start : start + size]),
+                    # As they are, since an escaped emoji has 12 bytes in place of 4, and MySQL bounds a statement by its bytes.
+                    keys=json.dumps(
+                        keys[name].slice(start, size).to_pylist(), ensure_ascii=False
+                    ),
                 )["digest"].cast(pa.string())
-                for start in range(0, len(values), size)
+                for start in range(0, keys.num_rows, size)
             ]
             keys = keys.set_column(
                 keys.schema.get_field_index(name),
