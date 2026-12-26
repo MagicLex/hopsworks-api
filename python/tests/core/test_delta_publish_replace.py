@@ -102,6 +102,17 @@ def test_the_first_write_makes_the_table(delta, stage):
     assert _table(delta).version() == 0
 
 
+def test_a_publish_writes_small_compressed_row_groups(delta, stage):
+    """The writer holds a row group in memory, so its rows go down as the columns go up."""
+    delta.PUBLISH_ROW_GROUP_VALUES = 4000
+    delta._stage_batch(_rows(range(5000)), stage)
+    delta._publish_replace(stage, 5000, RUN)
+    (file,) = _table(delta).file_uris()
+    written = pq.read_metadata(file)
+    assert [written.row_group(i).num_rows for i in range(3)] == [2000, 2000, 1000]
+    assert written.row_group(0).column(0).compression == "SNAPPY"
+
+
 def test_a_column_without_a_value_is_refused_unless_allowed(delta, stage):
     deltalake.write_deltalake(delta._get_delta_rs_location(), _rows([1], "old"))
     delta._stage_batch(pa.table({"id": [1, 2]}), stage)

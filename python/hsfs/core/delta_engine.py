@@ -147,9 +147,10 @@ class DeltaEngine:
     APPEND = "append"
     REPLACE = "replace"
     STAGE_ROW_GROUP_ROWS = 16384
-    # delta-rs queues a fixed number of batches before its writer, so their size sets the memory of a publish:
-    # 101 columns of 16 characters took 2.8 GB with 16384 rows a batch and 1.8 GB with 1024.
     PUBLISH_BATCH_ROWS = 1024
+    # delta-rs holds a row group in memory until it is full, by default 1,048,576 rows whatever their width.
+    PUBLISH_ROW_GROUP_VALUES = 4 * 1024 * 1024
+    PUBLISH_ROW_GROUP_ROWS = 128 * 1024
     RETENTION_CHECK_CONF = "spark.databricks.delta.retentionDurationCheck.enabled"
     OPTIMIZE_THREADS_CONF = "spark.databricks.delta.optimize.maxThreads"
     OPTIMIZE_FILE_SIZE_CONF = "spark.databricks.delta.optimize.maxFileSize"
@@ -1744,6 +1745,7 @@ class DeltaEngine:
         """
         import pyarrow.parquet as pq
         from deltalake import DeltaTable as DeltaRsTable
+        from deltalake import WriterProperties
         from deltalake import write_deltalake as deltars_write
 
         files = self._staged_files(folder)
@@ -1778,6 +1780,13 @@ class DeltaEngine:
                 storage_options=options,
                 commit_properties=self._commit_properties(
                     {"commit_properties": commit_properties}
+                ),
+                writer_properties=WriterProperties(
+                    compression="SNAPPY",
+                    max_row_group_size=min(
+                        self.PUBLISH_ROW_GROUP_ROWS,
+                        max(1, self.PUBLISH_ROW_GROUP_VALUES // len(schema)),
+                    ),
                 ),
                 **layout,
             )
@@ -1889,16 +1898,21 @@ class DeltaEngine:
         """
         import numpy as np
         import pyarrow as pa
-        import pyarrow.dataset as ds
+        import pyarrow.parquet as pq
 
         keys = self._upsert_keys()
-        staged = ds.dataset(files, schema=schema, format="parquet").to_table(
-            columns=keys
+        columns = pa.schema([schema.field(key) for key in keys])
+        staged = pa.concat_tables(
+            pq.ParquetFile(file, pre_buffer=False)
+            .read(columns=keys, use_threads=False)
+            .select(keys)
+            .cast(columns)
+            for file in files
         )
         row = "__staged_row"
         last = (
             staged.append_column(row, pa.array(np.arange(staged.num_rows)))
-            .group_by(keys)
+            .group_by(keys, use_threads=False)
             .aggregate([(row, "max")])
         )
         kept = np.zeros(staged.num_rows, dtype=bool)
@@ -1906,25 +1920,34 @@ class DeltaEngine:
         return pa.array(kept)
 
     def _staged_rows(self, files: list[str], schema, kept=None) -> pa.RecordBatchReader:
-        """The staged rows in the order they were staged, only the `kept` ones where given."""
-        import pyarrow as pa
-        import pyarrow.dataset as ds
+        """The staged rows in the order they were staged, only the `kept` ones where given.
 
-        # As one dataset: a batch that was staged before a column was added gets nulls for it.
-        scanner = ds.dataset(files, schema=schema, format="parquet").scanner(
-            batch_size=self.PUBLISH_BATCH_ROWS,
-            # The writer is the slow side, so reading ahead only fills the memory of the job.
-            batch_readahead=1,
-            fragment_readahead=1,
-        )
-        if kept is None:
-            return scanner.to_reader()
+        One file after the other in this thread: a dataset scanner reads ahead, which took 1.2 GB for 100 text columns where the job may have 2 GB in all.
+        """
+        import pyarrow as pa
+        import pyarrow.parquet as pq
 
         def batches():
             start = 0
-            for batch in scanner.to_batches():
-                yield batch.filter(kept.slice(start, batch.num_rows))
-                start += batch.num_rows
+            for file in files:
+                with pq.ParquetFile(file, pre_buffer=False) as staged:
+                    for batch in staged.iter_batches(
+                        batch_size=self.PUBLISH_BATCH_ROWS, use_threads=False
+                    ):
+                        rows = batch.num_rows
+                        if kept is not None:
+                            batch = batch.filter(kept.slice(start, rows))
+                        start += rows
+                        # A batch that was staged before a column was added gets nulls for it.
+                        yield pa.RecordBatch.from_arrays(
+                            [
+                                batch.column(field.name).cast(field.type)
+                                if field.name in batch.schema.names
+                                else pa.nulls(batch.num_rows, field.type)
+                                for field in schema
+                            ],
+                            schema=schema,
+                        )
 
         return pa.RecordBatchReader.from_batches(schema, batches())
 
