@@ -773,6 +773,7 @@ def test_insert_with_a_stage_leaves_both_stores_as_they_are(
     deltalake.write_deltalake(location, _rows([1], "old"))
     executor = python_engine.Engine()
     monkeypatch.setattr(engine, "_get_instance", lambda: executor)
+    monkeypatch.setattr(engine, "_get_type", lambda: "python")
     monkeypatch.setattr(DeltaEngine, "_setup_delta_rs", lambda self: None)
     monkeypatch.setattr(DeltaEngine, "_get_delta_rs_location", lambda self: location)
     monkeypatch.setattr(DeltaEngine, "_get_delta_rs_storage_options", lambda self: {})
