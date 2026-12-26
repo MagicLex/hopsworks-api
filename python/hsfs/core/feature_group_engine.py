@@ -391,7 +391,7 @@ class FeatureGroupEngine(feature_group_base_engine.FeatureGroupBaseEngine):
 
         `insert(df, write_options={"stage": folder})` checks and stages one batch and changes nothing a reader sees.
         The offline table changes in one commit.
-        The online table is never emptied: each new row is written over its old one, then the keys that are gone are deleted.
+        The online table is never emptied: each new row is written over its old one, and the keys that are gone are deleted in step with that.
         """
         delta = delta_engine.DeltaEngine(
             feature_group.feature_store_id,
@@ -414,17 +414,17 @@ class FeatureGroupEngine(feature_group_base_engine.FeatureGroupBaseEngine):
 
         python_engine = engine._get_instance()
         keys = feature_group.primary_key
+        files = delta._staged_files(folder)
         before = delta._keys_before_replace()
-        new_keys = before.slice(0, 0)
-        for file in delta._staged_files(folder):
-            batch = pq.read_table(file)
-            new_keys = pa.concat_tables([new_keys, batch.select(keys)])
-            python_engine._write_dataframe_kafka(
-                feature_group,
-                batch.to_pandas(),
-                write_options,
-                kafka_engine._STORAGE_ONLINE,
-            )
+        new_keys = pa.concat_tables(
+            [
+                before.slice(0, 0),
+                *(
+                    pq.read_table(file, columns=keys).select(keys).cast(before.schema)
+                    for file in files
+                ),
+            ]
+        )
         # The online table itself says what a run that ended early left there.
         # The version before covers rows of the last run that OnlineFS had not written yet at this read.
         online = pa.Table.from_pandas(
@@ -437,10 +437,27 @@ class FeatureGroupEngine(feature_group_base_engine.FeatureGroupBaseEngine):
             .aggregate([])
             .join(new_keys, keys, join_type="left anti")
         )
-        if gone.num_rows:
-            python_engine._delete_dataframe_kafka(
-                feature_group, gone.to_pandas(), write_options
+
+        def delete(rows):
+            if rows.num_rows:
+                python_engine._delete_dataframe_kafka(
+                    feature_group, rows.to_pandas(), write_options
+                )
+
+        # Keys leave in step with the rows that come, and before them. With every key new the online table would
+        # otherwise hold the old rows and the new ones at once, which a project near its memory limit has no room for.
+        sent = 0
+        for file in files:
+            batch = pq.read_table(file)
+            delete(gone.slice(sent, batch.num_rows))
+            sent += batch.num_rows
+            python_engine._write_dataframe_kafka(
+                feature_group,
+                batch.to_pandas(),
+                write_options,
+                kafka_engine._STORAGE_ONLINE,
             )
+        delete(gone.slice(sent))
 
     def _commit_details(self, feature_group, wallclock_time, limit):
         if (

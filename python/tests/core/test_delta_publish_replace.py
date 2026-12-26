@@ -233,6 +233,40 @@ def test_the_online_keys_that_are_gone_are_deleted(delta, stage, group, mocker):
     assert sorted(deleted["id"]) == [1, 7]
 
 
+@pytest.mark.parametrize(("kept", "rows"), [(0, 100), (40, 100), (10, 30)])
+def test_the_online_table_never_holds_the_old_rows_and_the_new_ones(
+    delta, stage, group, mocker, kept, rows
+):
+    """The writes and deletes in the order they are sent, played on a table of 100 keys, of which some stay."""
+    old = set(range(100))
+    deltalake.write_deltalake(delta._get_delta_rs_location(), _rows(sorted(old), "old"))
+    new = [*range(kept), *range(1000, 1000 + rows - kept)]
+    for start in range(0, rows, 20):
+        delta._stage_batch(_rows(new[start : start + 20]), stage)
+    delta._publish_replace(stage, rows, RUN)
+    engine = mocker.patch("hsfs.engine._get_instance").return_value
+    query = mocker.patch.object(group, "select").return_value
+    query.read.return_value = _rows(sorted(old)).select(["id"]).to_pandas()
+    table, seen = set(old), []
+
+    def write(_group, batch, *_):
+        table.update(batch["id"])
+        seen.append(set(table))
+
+    def delete(_group, batch, _options):
+        table.difference_update(batch["id"])
+        seen.append(set(table))
+
+    engine._write_dataframe_kafka.side_effect = write
+    engine._delete_dataframe_kafka.side_effect = delete
+
+    feature_group_engine.FeatureGroupEngine._replace_online(group, delta, stage, {})
+
+    assert table == set(new)
+    assert max(len(keys) for keys in seen) == 100
+    assert all(set(range(kept)) <= keys for keys in seen)
+
+
 def test_a_batch_whose_writer_dies_in_the_middle_is_no_batch(stage):
     """The kernel ends the writer at 4 KB of a larger file, which leaves a part of it on disk."""
     pytest.importorskip("resource")
