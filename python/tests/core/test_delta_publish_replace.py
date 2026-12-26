@@ -16,11 +16,13 @@
 
 """A staged replace on a real Delta table on disk; only the backend's commit call is recorded."""
 
+import datetime
 import os
 import signal
 import subprocess
 import sys
 import textwrap
+import unicodedata
 
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -29,6 +31,8 @@ from hopsworks_common.client.exceptions import FeatureStoreException
 from hsfs import engine, feature_group
 from hsfs.core import feature_group_engine
 from hsfs.core.delta_engine import DeltaEngine
+from hsfs.core.vector_db_client import VectorDbClient
+from hsfs.embedding import EmbeddingFeature, EmbeddingIndex
 from hsfs.engine import python as python_engine
 from hsfs.feature import Feature
 
@@ -214,57 +218,284 @@ def test_an_upsert_of_batches_keeps_the_last_row_of_a_key(delta, stage):
     assert _read(delta) == {1: "first", 2: "second", 3: "second"}
 
 
-def test_the_online_keys_that_are_gone_are_deleted(delta, stage, group, mocker):
+class _Online:
+    """An online table behind the engine's own calls: the key read, the lookup, and the writes and deletes in the order they are sent."""
+
+    def __init__(self, group, rows, stored=lambda key: key):
+        self.names, self.stored = group.primary_key, stored
+        self.rows = {self._key(row): row for row in rows}
+        self.seen, self.steps = [set(self.rows)], []
+
+    def _key(self, row):
+        return self.stored(tuple(row[name] for name in self.names))
+
+    def _stream_batches(self, statement, *_, **__):
+        written = getattr(statement, "_bindparams", {}).get("written")
+        keys = [tuple(row[name] for name in self.names) for row in self.rows.values()]
+        if written is not None:
+            asked = [v if isinstance(v, tuple) else (v,) for v in written.value]
+            asked = {self.stored(key) for key in asked}
+            keys = [key for key in keys if self.stored(key) in asked]
+        for start in range(0, len(keys), 3):
+            yield pa.RecordBatch.from_pylist(
+                [dict(zip(self.names, k, strict=True)) for k in keys[start : start + 3]]
+            )
+
+    def _write_dataframe_kafka(self, _group, rows, *_):
+        self.rows.update((self._key(row), row) for row in rows.to_dict("records"))
+        self.steps.append(("write", len(rows)))
+        self.seen.append(set(self.rows))
+
+    def _delete_dataframe_kafka(self, _group, rows, *_):
+        for row in rows.to_dict("records"):
+            self.rows.pop(self._key(row), None)
+        self.steps.append(("delete", len(rows)))
+        self.seen.append(set(self.rows))
+
+
+@pytest.fixture
+def online(group, delta, mocker):
+    """Makes the group an online one, whose publish goes to `delta` on disk and to an `_Online`."""
+
+    def make(rows, **kw):
+        group._online_enabled = True
+        table = _Online(group, rows, **kw)
+        mocker.patch("hsfs.engine._get_instance", return_value=table)
+        mocker.patch("hsfs.engine._get_type", return_value="python")
+        mocker.patch(
+            "hsfs.constructor.query.Query._prep_read",
+            return_value=("SELECT 1", mocker.Mock()),
+        )
+        mocker.patch.object(
+            feature_group_engine.delta_engine, "DeltaEngine", return_value=delta
+        )
+        return table
+
+    return make
+
+
+def _publish(group, stage, rows, **kw):
+    publisher = feature_group_engine.FeatureGroupEngine.__new__(
+        feature_group_engine.FeatureGroupEngine
+    )
+    return publisher._publish_replace(group, stage, rows, RUN, **kw)
+
+
+def _ids(table):
+    return sorted(key[0] for key in table.rows)
+
+
+def test_the_online_keys_that_are_gone_are_deleted(delta, stage, group, online):
     deltalake.write_deltalake(delta._get_delta_rs_location(), _rows([1, 2], "old"))
     delta._stage_batch(_rows([2, 3]), stage)
-    delta._publish_replace(stage, 2, RUN)
-    engine = mocker.patch("hsfs.engine._get_instance").return_value
-    # 7 was left online by a run that ended before its deletes; 1 is in the version before only.
-    query = mocker.patch.object(group, "select").return_value
-    query.read.return_value = _rows([2, 7]).select(["id"]).to_pandas()
+    # 7 was left online by a run that ended before its deletes. OnlineFS has not written 1 yet.
+    table = online(_rows([2, 7], "old").to_pylist())
+    deleted = []
+    delete = table._delete_dataframe_kafka
+    table._delete_dataframe_kafka = lambda g, rows, *a: (
+        deleted.extend(rows["id"]),
+        delete(g, rows),
+    )
 
-    feature_group_engine.FeatureGroupEngine._replace_online(group, delta, stage, {})
+    _publish(group, stage, 2)
 
-    written = [
-        c.args[1]["id"].tolist() for c in engine._write_dataframe_kafka.mock_calls
-    ]
-    assert written == [[2, 3]]
-    deleted = engine._delete_dataframe_kafka.call_args.args[1]
-    assert sorted(deleted["id"]) == [1, 7]
+    assert sorted(deleted) == [1, 7]
+    assert {key[0]: row["v"] for key, row in table.rows.items()} == {2: "new", 3: "new"}
 
 
 @pytest.mark.parametrize(("kept", "rows"), [(0, 100), (40, 100), (10, 30)])
 def test_the_online_table_never_holds_the_old_rows_and_the_new_ones(
-    delta, stage, group, mocker, kept, rows
+    delta, stage, group, online, kept, rows
 ):
-    """The writes and deletes in the order they are sent, played on a table of 100 keys, of which some stay."""
-    old = set(range(100))
-    deltalake.write_deltalake(delta._get_delta_rs_location(), _rows(sorted(old), "old"))
+    old = range(100)
+    deltalake.write_deltalake(delta._get_delta_rs_location(), _rows(old, "old"))
     new = [*range(kept), *range(1000, 1000 + rows - kept)]
     for start in range(0, rows, 20):
         delta._stage_batch(_rows(new[start : start + 20]), stage)
-    delta._publish_replace(stage, rows, RUN)
-    engine = mocker.patch("hsfs.engine._get_instance").return_value
-    query = mocker.patch.object(group, "select").return_value
-    query.read.return_value = _rows(sorted(old)).select(["id"]).to_pandas()
-    table, seen = set(old), []
+    table = online(_rows(old, "old").to_pylist())
 
-    def write(_group, batch, *_):
-        table.update(batch["id"])
-        seen.append(set(table))
+    _publish(group, stage, rows)
 
-    def delete(_group, batch, _options):
-        table.difference_update(batch["id"])
-        seen.append(set(table))
+    assert _ids(table) == sorted(new)
+    assert max(map(len, table.seen)) <= 100
+    # In steps of a tenth, so that a table whose keys all change is never empty.
+    assert min(map(len, table.seen)) > 0
+    assert all({(key,) for key in range(kept)} <= keys for keys in table.seen)
 
-    engine._write_dataframe_kafka.side_effect = write
-    engine._delete_dataframe_kafka.side_effect = delete
 
-    feature_group_engine.FeatureGroupEngine._replace_online(group, delta, stage, {})
+def test_small_batches_go_online_together(delta, stage, group, online):
+    for key in range(30):
+        delta._stage_batch(_rows([key]), stage)
+    table = online([])
+    _publish(group, stage, 30)
+    assert table.steps == [("write", 30)]
 
-    assert table == set(new)
-    assert max(len(keys) for keys in seen) == 100
-    assert all(set(range(kept)) <= keys for keys in seen)
+
+def test_an_online_step_is_bounded_in_rows_and_bytes(
+    delta, stage, group, online, mocker
+):
+    delta._stage_batch(_rows(range(50)), stage)
+    table = online([])
+    mocker.patch.object(
+        feature_group_engine.FeatureGroupEngine, "_ONLINE_STEP", (20, 10**9)
+    )
+    _publish(group, stage, 50)
+    assert table.steps == [("write", 20), ("write", 20), ("write", 10)]
+
+    delta.PUBLISH_BATCH = (10, 10**9)
+    mocker.patch.object(
+        feature_group_engine.FeatureGroupEngine, "_ONLINE_STEP", (10**9, 1)
+    )
+    table.steps.clear()
+    _publish(group, stage, 50)
+    assert table.steps == [("write", 10)] * 5
+
+
+def test_a_key_with_a_fraction_of_a_second_keeps_its_online_row(
+    delta, stage, group, online
+):
+    """The online column holds whole seconds, so the key comes back without its fraction."""
+    group._features.append(Feature("at", "timestamp", primary=True))
+    group._primary_key = ["id", "at"]
+    noon = datetime.datetime(2026, 12, 20, 12, tzinfo=datetime.timezone.utc)
+
+    def rows(ids, micros, v):
+        at = [noon + datetime.timedelta(seconds=i, microseconds=micros) for i in ids]
+        return _rows(ids, v).append_column(
+            "at", pa.array(at, pa.timestamp("us", tz="UTC"))
+        )
+
+    def cut(key):
+        return key[0], key[1].replace(microsecond=0, tzinfo=None)
+
+    deltalake.write_deltalake(
+        delta._get_delta_rs_location(), rows(range(20), 250000, "old")
+    )
+    delta._stage_batch(rows(range(5, 25), 750000, "new"), stage)
+    table = online(rows(range(20), 0, "old").to_pylist(), stored=cut)
+
+    _publish(group, stage, 20)
+
+    assert _ids(table) == list(range(5, 25))
+    assert {row["v"] for row in table.rows.values()} == {"new"}
+
+
+def test_a_key_that_the_online_table_takes_for_another_keeps_its_row(
+    delta, stage, group, online
+):
+    """The usual collation ignores case and accents, so a new spelling is written over the row of the old one."""
+    group._primary_key = ["v"]
+
+    def rows(names):
+        return pa.table({"id": range(len(names)), "v": names})
+
+    def collated(key):
+        plain = unicodedata.normalize("NFD", key[0]).encode("ascii", "ignore")
+        return (plain.decode().lower(),)
+
+    # In this order the delete of an old spelling would come after the write of the new one.
+    old = rows(["Gone", "Bo", "ANNA", "Rene"])
+    deltalake.write_deltalake(delta._get_delta_rs_location(), old)
+    delta._stage_batch(rows(["ren\u00e9", "Anna", "Bo", "Cleo"]), stage)
+    table = online(old.to_pylist(), stored=collated)
+
+    _publish(group, stage, 4)
+
+    assert {row["v"] for row in table.rows.values()} == {
+        "ren\u00e9",
+        "Anna",
+        "Bo",
+        "Cleo",
+    }
+
+
+def test_an_online_read_that_fails_leaves_both_stores(delta, stage, group, online):
+    deltalake.write_deltalake(delta._get_delta_rs_location(), _rows([1, 2], "old"))
+    delta._stage_batch(_rows([2, 3]), stage)
+    table = online(_rows([1, 2], "old").to_pylist())
+    read = table._stream_batches
+
+    def fails(*_, **__):
+        yield pa.RecordBatch.from_pylist([{"id": 1}])
+        raise ConnectionError("the online store went away")
+
+    table._stream_batches = fails
+    with pytest.raises(ConnectionError):
+        _publish(group, stage, 2)
+    assert _read(delta) == {1: "old", 2: "old"}
+    assert table.steps == []
+
+    table._stream_batches = read
+    _publish(group, stage, 2)
+    assert _ids(table) == [2, 3]
+
+
+def test_a_second_try_still_deletes_what_the_first_left_online(
+    delta, stage, group, online
+):
+    """The offline commit is made by then, and the keys before it are those of the version before."""
+    deltalake.write_deltalake(delta._get_delta_rs_location(), _rows([1, 2], "old"))
+    delta._stage_batch(_rows([2, 3]), stage)
+    table = online(_rows([2], "old").to_pylist())
+    delete, asked = table._delete_dataframe_kafka, []
+
+    def fails(*_):
+        raise ConnectionError("Kafka went away")
+
+    table._delete_dataframe_kafka = fails
+    with pytest.raises(ConnectionError):
+        _publish(group, stage, 2)
+    assert _read(delta) == {2: "new", 3: "new"}
+
+    table._delete_dataframe_kafka = lambda g, rows, *a: (
+        asked.extend(rows["id"]),
+        delete(g, rows),
+    )
+    _publish(group, stage, 2)
+    assert asked == [1]
+    assert _table(delta).version() == 1
+
+
+def test_a_null_key_of_the_version_before_is_no_online_key(delta, stage, group, online):
+    before = pa.table({"id": pa.array([1, None], pa.int64()), "v": ["old", "old"]})
+    deltalake.write_deltalake(delta._get_delta_rs_location(), before)
+    delta._stage_batch(_rows([1]), stage)
+    table = online(_rows([1], "old").to_pylist())
+    _publish(group, stage, 1)
+    assert table.steps == [("write", 1)]
+
+
+def test_the_keys_of_a_vector_index_are_read_past_one_page(
+    delta, stage, group, online, mocker
+):
+    """After a run that ended behind its offline commit, only the index knows the keys that are gone."""
+    group._embedding_index = EmbeddingIndex(
+        "vectors", [EmbeddingFeature("vec", 2)], col_prefix="7_"
+    )
+    mocker.patch.object(VectorDbClient, "_KEYS_A_PAGE", 10)
+    documents = list(range(35))
+
+    def search(body, index):
+        """OpenSearch's composite aggregation: the groups after a key, in order, one page of them."""
+        assert (index, body["size"]) == ("vectors", 0)
+        pages = body["aggs"]["keys"]["composite"]
+        assert pages["sources"] == [{"id": {"terms": {"field": "7_id"}}}]
+        after = pages.get("after", {"id": -1})["id"]
+        page = [d for d in documents if d > after][: pages["size"]]
+        answer = {"buckets": [{"key": {"id": d}, "doc_count": 1} for d in page]}
+        if page:
+            answer["after_key"] = {"id": page[-1]}
+        return {"aggregations": {"keys": answer}}
+
+    client = mocker.patch("hsfs.core.vector_db_client.OpenSearchClientSingleton")
+    client.return_value._search.side_effect = search
+    deltalake.write_deltalake(delta._get_delta_rs_location(), _rows(range(20)))
+    delta._stage_batch(_rows(range(20)), stage)
+    table = online(_rows(documents, "old").to_pylist())
+
+    _publish(group, stage, 20)
+
+    assert _ids(table) == list(range(20))
 
 
 def test_a_batch_whose_writer_dies_in_the_middle_is_no_batch(stage):

@@ -1986,14 +1986,19 @@ class DeltaEngine:
 
         return pa.RecordBatchReader.from_batches(schema, batches())
 
-    def _keys_before_replace(self) -> pa.Table:
-        """The primary keys of the version before the latest one."""
+    def _keys_before_replace(self, commit_properties: dict[str, Any]) -> pa.Table:
+        """The primary keys that the table held before the replace with these `commit_properties`, made or still to come."""
         import pyarrow as pa
         from deltalake import QueryBuilder
 
         table, schema = self._replace_target()
-        table.load_as_version(max(table.version() - 1, 0))
         keys = self._feature_group.primary_key
+        key_schema = pa.schema([schema.field(key) for key in keys])
+        own = self._version_of(table, commit_properties)
+        if table is None or own == 0:
+            return key_schema.empty_table()
+        if own is not None:
+            table.load_as_version(own - 1)
         columns = ", ".join(f'"{key}"' for key in keys)
         # Not DeltaTable.to_pyarrow_table: a process that called it can abort when it exits, and its job then fails.
         rows = (
@@ -2002,7 +2007,7 @@ class DeltaEngine:
             .execute(f"SELECT {columns} FROM before")
             .read_all()
         )
-        return pa.table(rows).cast(pa.schema([schema.field(key) for key in keys]))
+        return pa.table(rows).cast(key_schema)
 
     @staticmethod
     def _match_table_timestamp_zones(dataset, delta_table):
